@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 01:10
+更新时间：2026-11-18 01:46
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -8,10 +8,12 @@
 
 ## 现在的状态
 
-- **本机 12 GiB 层与未进上游的修复已全部重放到新的 `main` / `sheng` 上**（核心 `UniXNU` 比上游多 4 个提交、设备 `UniXNU-sheng` 多 4 个提交、固件 `uefi-sheng` 多 2 个提交，子模块 `AdrenoMetal` 在 `local/copy-in-fix` 上带 `0064`），所有提交均无 AI 署名。
-- **新增了 `iconservicesagent` 的 CoreImage / MPS 崩溃确定性修复**（`UniXNU-sheng` `203deb2`）：在 `package/BootWatchdogPolicy.c` 的 `PE_builtin_boot_args[]`（`#if XNU_TARGET_OS_OSX`）加入 `exec-env=iconservicesagent:CI_ENABLE_MPS=0`，在 `execve` 阶段写入 `iconservicesagent` 的初始环境，不占 1001 字节的引导命令行预算（当前 `kernel_args` 为 `905` 字节）。同时查清了系统图标"部分正常、部分为 `null`/空白"的三层根因，见下节。
-- **主机检查、策略预检和 UEFI 固件构建已全部通过**：核心单测（`local-tools` 114 个 + 核心回归 142 个）、设备主机检查（`porting-record.py check` 18 个领域 + 7 个主机测试脚本）、本机 9 个根卷策略 `root_policies.validate()`、`./unixnu build package firmware --os macos-27`（LLVM/LLD 23.1.5 直接通过工具链预检，产出 3,145,728 字节 `SILICIUM_UEFI.fd`）。
-- **还没有在新的 `main` 上构建内核和载荷（`build kernel payload`），也没有上过机（`Not run on hardware`）。** 平板上跑的还是归档时的镜像。下一步等用户确认后构建第一份新内核与载荷并打测试镜像。
+- **本机 12 GiB 层与未进上游的修复已全部重放到新的 `main` / `sheng` 上**（核心 `UniXNU` `6c5e1d8` +4、设备 `UniXNU-sheng` `214ab94` +4、固件 `uefi-sheng` `e8a70f33` +2，子模块 `AdrenoMetal` `0c9cc79` 带 `0064`），所有提交均无 AI 署名。
+- **新增了 `iconservicesagent` 的 CoreImage / MPS 崩溃确定性修复**（`UniXNU-sheng` `203deb2`）：在 `package/BootWatchdogPolicy.c` 的 `PE_builtin_boot_args[]`（`#if XNU_TARGET_OS_OSX`）加入 `exec-env=iconservicesagent:CI_ENABLE_MPS=0`，0 字节引导命令行开销。同时查清了系统图标"部分正常、部分为 `null`/空白"的三层根因，见下节。
+- **第一轮完整新构建（`cd18`：内核、GPU 运行时、载荷、固件模板与 3 份 v4 测试镜像）已全部构建并通过校验，全程无需 `sudo`**：
+  - 上游 `#304` 更新后的 `list-metal-libraries.py` 已跳过受保护目录，配合将 `141-22233-021.dmg` 只读预挂到系统盘临时目录（构建完已卸载），`build kernel` 与 `build payload` 均以普通用户退出码 `0` 完成。
+  - 产物已按规范只读归档并记录溯源（`cd18-build.json`、`cd18-images.json`）：内核 `kernel.macho`（`49dbf5ba`）、基础载荷 `payload.cd18-base.img`（`4a9905e2`）、12 GiB 固件模板 `boot-bigwin.img`（`a0a9f8aa`），以及 `UniXNU/out/flash/` 下三份就绪的 v4 内存启动镜像：`boot-v4-payload.bigwin-cd18-s2.img`（`681eaca8`）、`boot-v4-payload.bigwin-cd18-sleep.img`（`8ad5e9fc`）、`boot-v4-payload.bigwin-cd18-rbcpu.img`（`03faead8`）。
+- **还没有上过机（`Not run on hardware`）。** 平板上跑的还是归档时的镜像。下一步等用户当次同意后 `fastboot boot` 从内存启动验证。
 
 ## 接手时先做
 
@@ -19,13 +21,13 @@
 2. 构建盘没挂就挂上：`hdiutil attach /Volumes/12873/UniXNU-build.sparsebundle`（要关沙箱）。
 3. `scripts/check-env.sh`，应当全部是 `ok`，末行 `Environment is complete.`
 4. 固件的子模块：`git -C uefi-sheng submodule status --recursive | grep -c '^[-+]'` 应当是 0。不是 0 就重跑 `git -C uefi-sheng submodule update --init --recursive`（要关沙箱）。
-5. 进行阶段三（构建内核载荷或 `fastboot boot` 上机）前先得到用户当次明确同意。
+5. 往平板发任何东西（含 `fastboot boot`）前先得到用户当次明确同意；上机连 SSH 前将归档的 `ssh/` 拷回 `UniXNU/out/ssh/` 并 `chmod 600`。
 
 ## 等用户定的
 
-1. **是否现在进入阶段三**：在新的 `main` 上执行 `./unixnu build kernel payload --os macos-27 --data-ramdisk /Volumes/12873/UniXNU-archive-20261117/tablet-restore/build-inputs/data.dbr`（约 15 分钟，首次会挂载 29 GB 系统镜像），打 `cd18` v4 测试镜像并 `fastboot boot` 从内存启动回归。
+1. **上机测试许可（`fastboot boot`）**：三份 `cd18` v4 内存启动镜像已在 `UniXNU/out/flash/` 就绪，等用户将平板切到 fastboot 并给当次许可后启动验证（先核对 `slot-retry-count:a`，`<= 4` 时补 `fastboot set_active a`）。
 2. **推送和开 PR 先问**（`CLAUDE.md` "提交"一节现在是这么写的）。旧规则里"验证过的主题分支直接推到 fork"的许可没有沿用，要不要恢复由用户说。
-3. *(已解决)* 重放计划与本地 `main` 推进策略已由用户批准并执行完毕；本机 Homebrew LLVM/LLD 23.1.5 已通过固件预检并编出 `SILICIUM_UEFI.fd`，无需额外安装 `llvm@22`。
+3. *(已解决)* 重放计划、本地 `main` 推进、LLVM 23.1.5 固件构建与无 `sudo` 完整构建 `cd18` 均已完成。
 
 ## 历史在哪
 
@@ -64,10 +66,10 @@
 | `uefi-sheng/Binaries/sheng/` | `tablet-restore/build-inputs/uefi-sheng-Binaries-sheng/` | 319 个文件，数目一致。`Binaries` 是子模块，这个目录在它里面是没跟踪的 |
 
 - **根卷策略**：上游现在把 macOS 27.3 的策略文件（上游自己的所有者密钥）提交进了设备仓库。平板上的系统盘是按本机生成的策略做的，所以把本机那 9 个文件盖回了工作区，`git status` 会一直显示它们被改过，**不要提交**。这样新内核才和平板上现有的系统盘对得上，不用重刷 `userdata`。上游新加的预检（`scripts/unixnu/root_policies.py`）会核对策略、镜像哈希、卷 UUID 和密钥是否一致。21:5x 用它的 `validate()` 在主机上验过本机这份：OS、SystemOS、App 三个窗口都通过，是同一把密钥。构建时的完整预检要到第一次构建内核才跑。
+- 已拷回 `<output>/runtime/data.dbr`（`39f9ad3f`，同时另存只读备份 `data.daily-39f9ad3f.dbr`）。
 - 还没拷回：
-  - Data 种子 `build-inputs/data.dbr`：构建时用 `--data-ramdisk` 直接指向归档里的文件，或拷到 `<output>/runtime/data.dbr`。
-  - 平板的 SSH 密钥（归档的 `ssh/`）：要连平板时再拷回 `<out>/ssh/`，拷完 `chmod 600`。
-  - Claude 的项目本地设置（归档的 `local-settings/claude-settings.local.json`：放行 `./unixnu *` 并让它在沙箱外运行）。这是权限设置，由用户决定要不要恢复。
+  - 平板的 SSH 密钥（归档的 `ssh/`）：要连平板时再拷回 `UniXNU/out/ssh/`，拷完 `chmod 600`。
+  - Claude 的项目本地设置（归档的 `local-settings/claude-settings.local.json`）。这是权限设置，由用户决定要不要恢复。
 
 **构建盘**：`/Volumes/12873/UniXNU-build.sparsebundle` 已挂载在 `/Volumes/UniXNUBuild`（已用 36 GB，可用 163 GB）。重启或拔盘后要重新 `hdiutil attach`。
 
@@ -133,11 +135,11 @@
 ## 接下来
 
 1. *(已完成)* 把本机这一层重放到新的 `main` / `sheng` 上，加上 `BootWatchdogPolicy.c` 的 `iconservicesagent` 内建环境修复，跑通主机检查、策略预检并编出 `SILICIUM_UEFI.fd`。
-2. **构建第一份新镜像（等用户确认后执行）**：`cd UniXNU && ./unixnu build kernel payload --os macos-27 --data-ramdisk /Volumes/12873/UniXNU-archive-20261117/tablet-restore/build-inputs/data.dbr`（约 15 分钟，首次会挂载系统镜像），对照 cd17 的构建记录，并用 `local-tools/make-bootimg-v4.py` 打 `cd18` 测试镜像。
-3. **用户同意后只从内存启动（`fastboot boot`）**，对照 cd17 的上机结果：
-   - 验证 `iconservicesagent` 崩溃次数降为 `0`、Finder/Dock 图标无 `null`、Terminal 秒开；
-   - 验证开机自动连 Wi-Fi、时间戳、连着时扫描、睡眠第 1 级、WindowServer 稳定性；
-   - 用 `make-payload-variant.py` 做 `48×48` SF Symbol 渲染的 `exec-env` A/B 实验（测试时带 `setIgnoreCache:YES`）。
+2. *(已完成)* 构建第一份新镜像 `cd18`（全程无需 `sudo`）：内核 `49dbf5ba`、基础载荷 `4a9905e2`、固件模板 `a0a9f8aa`，以及 `UniXNU/out/flash/` 下的三份 v4 测试镜像（`s2` `681eaca8`、`sleep` `8ad5e9fc`、`rbcpu` `03faead8`），溯源已写入 `cd18-build.json` 与 `cd18-images.json`。
+3. **用户当次同意后只从内存启动（`fastboot boot`）**，对照 cd17 的上机结果：
+   - 先运行 `cd18-s2`（或直接 `cd18-sleep`）：验证 `iconservicesagent` 崩溃次数降为 `0`、Finder/Dock 图标无 `null`、Terminal 秒开；
+   - 验证开机自动连 Wi-Fi、时间戳、连着时扫描、睡眠第 1 级、WindowServer 稳定性（Metal `0064`）；
+   - 运行 `cd18-rbcpu`（带 `exec-env=iconservicesagent:CI_ENABLE_MPS=0,RB_DEVICE=1`，测试时加 `setIgnoreCache:YES`）做 `48×48` SF Symbol 渲染的 A/B 对照实验。
 4. 归档时没做完的其余事项（细节在归档的 `HANDOFF.md` "cd17 构建成功"一条）：
    - 连着网时 5 GHz 那一批 9 个信道的扫描每次都被固件拒绝（`received scan start failure event`，`status 9`），连在 2.4 GHz 上时列表里的 5 GHz 网络一分钟后消失。
    - 信道在扫描请求发出时就记成"扫过"，失败也照记，20 秒内不重试。先看上游收进去的版本里还有没有这个毛病。
@@ -196,3 +198,19 @@
   - **主机测试通过**：`UniXNU` 的 `local-tools/tests`（103 个，含跨三仓 `test_window_layout.py` 9 项）、`test_make_bootimg_v0_template.py`（5 个，跳过 1）、`test_record_build_provenance.py`（6 个）、`tests/build`（43 个）、`tests/macos`（41 个）、`tests/terminal`（45 个，跳过 1）、`test_boot_template.py`（13 个）、`check-unixnu.py`（PASS）、`docs` `npm run build`（通过）；`UniXNU-sheng` 的 `porting-record.py check --base upstream/main`（18 个领域通过）、`check-sheng-sleep-host.py`（467）、`check-wifi-scan-host.py`（45）、`check-wifi-scan-result-host.py`（19）、`check-wifi-scan-policy-host.py`（99）、`check-wifi-association.py`（PASS）、`check-wifi-log-export-host.py`（11）、`check-boot-watchdog-policy.py`（PASS）；`./unixnu status --json --os macos-27` 解析出 `0x240000000` / `0x8C0000000` / `16`，`kernel_args` 905 字节（≤ 1001）；`root_policies.validate()` 校验 OS/SystemOS/App 三窗口通过且为同一把密钥。
   - **单独编译与固件构建通过**：`BootWatchdogPolicy.c` 的 `PE_builtin_boot_args[]` 在 `-DXNU_TARGET_OS_OSX=1`（377 字节）和 `0`（189 字节）下通过 `clang -Wall -Wextra -Werror` 编译与边界断言；`./unixnu build package firmware --os macos-27` 退出码 `0`，产出 `uefi-sheng/Build/shengPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd`（3,145,728 字节）。
   - **上机验证**：`Not run on hardware`（尚未执行 `build kernel payload`，未连接平板）。
+
+### 2026-11-18 01:13–01:46 无 `sudo` 完成 `cd18` 内核、GPU 运行时、载荷构建与 v4 测试镜像打包
+
+- **无需 `sudo` 的构建路径验证**：
+  - 将 `data.dbr`（`39f9ad3f`）拷回 `<output>/runtime/data.dbr`（另存只读 `data.daily-39f9ad3f.dbr`），并用新编的 12 GiB `SILICIUM_UEFI.fd` 打包 `<output>/boot/boot-bigwin.img`（`a0a9f8aa`，1,191,936 字节）。
+  - 将 `141-22233-021.dmg` 只读预挂到系统盘 `/tmp/unixnu-os-26C5035r` 后实测：上游 `#304` 已令 `list-metal-libraries.py` 跳过受保护目录，普通用户直接扫出 406 个 `.metallib`（退出码 `0`），`build kernel` 与 `build payload` 全程无需 `sudo`，构建完成后已卸载 `/tmp/unixnu-os-26C5035r`。
+- **上游 `Ath12kWifi` 依赖拉取边界修复（仅在未跟踪 `deps/` 内切到锁提交，子模块保持 `f087c7d` 干净）**：
+  - `drivers/Ath12kWifi/tools/fetch-sources.py` 用 `--depth 1 --branch releng/15.1` 克隆 `freebsd-src`，而上游 `releng/15.1` 已前进到 `bb03631f`（锁文件 `source-lock.json` 要求 `95719d8a`）。在 `deps/freebsd` 中 `git fetch --depth 1 origin 95719d8a895bf8170851e9844d9b4092b1d2b6fe` 并检出后，`fetch-sources.sh` 校验通过（该脚本用移动分支浅克隆的问题后续可向上游 `Ath12kWifi` 提小修复）。
+- **`cd18` 构建产物与核对证据**：
+  - **内核与测试**：`./unixnu build kernel --os macos-27 --data-ramdisk <output>/runtime/data.dbr` 退出码 `0`，产出 `kernel.macho`（`49dbf5ba`，另存只读 `kernel.macho.cd18-49dbf5ba`）。核对二进制含字符串 `exec-env=iconservicesagent:CI_ENABLE_MPS=0`、`memory-outside-report`、`sheng sleep: woke by`、`panel back to its level` 及符号 `_nw_wifi_scan_frequencies`、`_sysctl__kern_unixnu_wifi_log`、`_arm64_platform_sleep_hook`、`_sheng_sleep_probe`、`_sheng_sigp_recover`、`_sheng_buttons_sleep_check`、`_native_keyboard_lid_closed`；补跑核心 `tests/codesign/test_text_fixup.py` 9/9 `OK`。
+  - **GPU 运行时与载荷**：`./unixnu build payload --os macos-27 --data-ramdisk <output>/runtime/data.dbr` 退出码 `0`，Mesa Turnip 与 `AdrenoMetal`（`0c9cc79`）编译通过，`libadreno_metal_bridge.a.json` 中运行库源码树为 `6ab46c88`（与 `cd17` 的 `46e7cc96 + 0063 + 0064` 完全一致）；产出 200 MiB `payload.img`（`4a9905e2`，另存只读 `payload.cd18-base.img`），`adt-chosen.py` 核对设备树窗口为 `0x240000000` / `0x8c0000000` / `16 empty pairs`；全部 31 份构建日志无异常 `Traceback` 或 `fatal error`。
+  - **三份 v4 内存启动镜像（`UniXNU/out/flash/`，`bootimg-contents.py` 全部核对一致，溯源 `cd18-build.json`、`cd18-images.json`）**：
+    1. `boot-v4-payload.bigwin-cd18-s2.img`（`681eaca8`，载荷 `bb3f10be`）：9 GiB 窗口标准镜像（`--arg enable-jobs=com.openssh.sshd`，保留 `log-gpu=1`）。
+    2. `boot-v4-payload.bigwin-cd18-sleep.img`（`8ad5e9fc`，载荷 `417ab26e`）：与 `cd17-sleep` 逐项对齐的睡眠测试镜像（`enable-jobs=com.openssh.sshd platform-sleep=1 platform-sleep-wake-after=60 darkwake=1`，`debug=334`，去 `log-gpu`）。
+    3. `boot-v4-payload.bigwin-cd18-rbcpu.img`（`03faead8`，载荷 `bf7ce530`）：用于系统设置侧边栏 `48×48` SF Symbol A/B 对照的镜像（`enable-jobs=com.openssh.sshd exec-env=iconservicesagent:CI_ENABLE_MPS=0,RB_DEVICE=1`，`debug=334`，去 `log-gpu`）。
+  - **上机验证**：`Not run on hardware`（未连接平板，未执行任何 `fastboot` 命令）。
