@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-17 22:25
+更新时间：2026-11-17 22:53
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -18,7 +18,7 @@
 1. 读本文件和 `CLAUDE.md`。
 2. 构建盘没挂就挂上：`hdiutil attach /Volumes/12873/UniXNU-build.sparsebundle`（要关沙箱）。
 3. `scripts/check-env.sh`，应当全部是 `ok`，末行 `Environment is complete.`
-4. 固件的子模块：`git -C uefi-sheng submodule status --recursive | grep -c '^[-+]'` 应当是 0。22:25 时还在下载（4.9 GB，剩 openssl 里嵌套的 10 个）。下载是在上一个会话的后台跑的，会话结束可能把它带走；不是 0 就重跑 `git -C uefi-sheng submodule update --init --recursive`（要关沙箱，可以接着下）。
+4. 固件的子模块：`git -C uefi-sheng submodule status --recursive | grep -c '^[-+]'` 应当是 0（22:53 下完后核对过是 0）。不是 0 就重跑 `git -C uefi-sheng submodule update --init --recursive`（要关沙箱）。
 5. 问用户"等用户定的"里的第 1 项。得到答复之前不要动四个检出里的提交。
 
 ## 等用户定的
@@ -49,7 +49,7 @@
 | `UniXNU/` | `main` | `429d337` | 一致，20 个子模块已初始化 |
 | `UniXNU-sheng/` | `main` | `6c42e10` | 一致，7 个子模块已初始化；工作区里有 9 个根卷策略文件是本机的（见下） |
 | `UniXNU-sm8550-common/` | `main` | `2dc650c` | 一致，和设备仓库 `feeds.toml` 钉的是同一个提交 |
-| `uefi-sheng/` | `sheng` | `b303410c` | 一致；子模块（含嵌套的，约 5.7 GB）21:33 起在下载，22:25 到 4.9 GB，49 个里还有 10 个（都是 openssl 里嵌套的）没到位。见"接手时先做"第 4 步 |
+| `uefi-sheng/` | `sheng` | `b303410c` | 一致；53 个子模块（含嵌套的，5.7 GB）都已初始化并停在记录的提交上，工作区干净 |
 
 **主机工具**：`scripts/check-env.sh` 全部通过。Xcode 27.2（iPhoneOS SDK 27.2）、Homebrew 的 llvm / lld 23.1.5、cmake、ninja、unifdef、dtc、mtools、glslang、shaderc、spirv-tools、bison 3.8.2、pkgconf、openssl@3、zstd、ipsw 3.1.745、fastboot，Rust 1.98.0 带 rust-src，Python 3.13。
 
@@ -173,4 +173,5 @@
   - 没有 `commit` skill 和 `TaskCreate` 可用，提交是照全局规范的规则手工做的（先看 `git status` 和差异，逐个列文件）。
   - `gh` 在沙箱里连不上（证书校验失败，还会报钥匙串里的令牌无效），关沙箱就正常，登录的是 `zus12873`。
   - 沙箱里 `git clone` / `init` / `commit` 都写不了 `.git/config`；核心的主机测试在沙箱里会多几个失败（伪终端、本地端口）。
+  - 固件的子模块 22:5x 下完（退出码 0）。22:53 核对：53 个都停在记录的提交上，`uefi-sheng` 工作区干净，5.7 GB；`scripts/check-env.sh` 全部 `ok`，末行 `Environment is complete.`。环境这一项到此没有欠的。
   - 读 `unixnu.local.toml` 时一条打码命令写错了，芯片号在那个会话的工具输出里出现过一次。22:2x 按这个值扫过本仓库跟踪的全部 7 个文件和所有提交（说明和差异），都没有。以后读这个文件用 `scripts/check-env.sh` 的办法（只报有没有设，不打印值）。
