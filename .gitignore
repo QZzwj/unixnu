@@ -1,0 +1,60 @@
+# Nested checkouts. Each is its own git repository with its own history and
+# remotes (see README.md). scripts/bootstrap.sh recreates them.
+/UniXNU/
+/UniXNU-sheng/
+/UniXNU-sm8550-common/
+/uefi-sheng/
+/UniXNU_macOS/
+/*-pr-*/
+
+# Private or large inputs and outputs. They stay on this Mac or the external disk.
+/out/
+/data/
+/local/
+unixnu.local.toml
+*.img
+*.dbr
+*.bundle
+*.ipsw
+*.dmg
+*.aea
+
+# Secrets
+.env
+.env.*
+credentials.json
+*.pem
+*.key
+*_ed25519
+*_ed25519.pub
+known_hosts
+
+# Claude Code local state
+/.claude/.cc-writes
+/.claude/settings.local.json
+/.superpowers/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+
+# Node
+node_modules/
+
+# Logs / databases
+*.log
+*.db
+*.sqlite
+logs/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
