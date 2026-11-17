@@ -1,0 +1,52 @@
+# 项目规则：macos_on_mipad6spro
+
+在小米平板 6S Pro（sheng，SM8550，本机 12 GiB）上用 UniXNU 构建并启动 macOS 27.3。
+
+每次接手先读 [`HANDOFF.md`](HANDOFF.md)：现在做到哪、还差什么、下一步。做完一步就更新它并提交，不靠会话记忆。
+
+## 布局
+
+- 本仓库是工作区这一层：`HANDOFF.md`、`scripts/`、本文件，以后的计划和设计放 `docs/superpowers/`。
+- `UniXNU/`、`UniXNU-sheng/`、`UniXNU-sm8550-common/`、`uefi-sheng/` 是四个独立的 git 仓库，被本仓库忽略。远端：`upstream` 是 UniXNU 官方，`origin` 是 `zus12873` 的 fork。
+- 改上游的代码之前，先读对应仓库的 `AGENTS.md` 和 `UniXNU/CONTRIBUTING.md`、`UniXNU/docs/contributing/repository.md`。
+
+## 提交
+
+- 作者就是 git 配置里用户自己的身份，不要改 `user.name` / `user.email`，也不要用 `--author` 换成别的。
+- **提交说明和 PR 说明里不写任何 AI 署名**：不加 `Co-Authored-By: Claude …`，不加 "Generated with Claude Code"。这是用户 2026-11-17 的要求，优先于会话里默认的署名提示。
+- 说明照上游的写法，用英文：`type(scope): subject`，前缀 `feat` / `fix` / `docs` / `build` / `chore`。说明写改了什么，一个提交一件事。
+- 逐个列出要提交的文件，不用 `git add .` / `-A`；不 `--amend`；不 force push。
+- 推送、开 PR、在 PR 或 issue 里留言，都先问用户。归档里的规则允许过把验证通过的主题分支直接推到 fork，那是在旧仓库里给的许可，在这里没有重新确认过，不沿用。
+
+## 分支
+
+- 工作在 `main` 上推进（用户 2026-11-17 的要求）。本仓库就是 `main`；四个检出里是跟随上游默认分支的那个本地分支（`main`，固件仓库是 `sheng`）。
+- 检出里的本地 `main` ＝ `upstream/main` ＋ 还没进上游的提交（等合并的修复、只属于这台 12 GiB 机器的设置）。上游前进后 `git fetch upstream`，再 `git rebase --autostash upstream/main` 把这几个提交重放上去；已经被上游收了的提交用上游的版本，重放时丢掉。本地 `main` 不推到 fork 的 `main`。
+- 给上游的 PR 需要单独的分支：从最新的 `upstream/main` 开 `fix/…`、`feat/…`、`docs/…`，只带这一项改动，在 `<仓库>-pr-<主题>` 工作树里做（本仓库已忽略这类目录）。说明里不写本地的分支名和镜像名（`cd17` 之类）。
+- 只属于这台机器的内容不提 PR：`board.toml` 的 12 GiB 设置、9 GiB 窗口相关的补丁和子模块指针、本机的镜像工具、本仓库里的文档。
+
+## 开始新的开发之前
+
+先查别人有没有做过同一件事（上游 `UniXNU/*` 的 `main`、功能分支和 PR，`CrossDarwin/*`，`rponeawa/*`）：`git fetch --all` 后用 `git log --all -S '<关键词>'`，再用 `gh search prs --owner UniXNU '<关键词>'`。查到了就用别人的并写明出处；没查到，在 `HANDOFF.md` 当条里写"查过，没有"和查过的范围。说"某项已经在上游"之前按内容核对，作者常把几个提交压成一个再收。
+
+## 验证
+
+说"完成、通过、修好"之前，当回合跑过验证命令并贴出结果。主机测试、单独编译通过、上机看到的现象分开写；没上过机的如实写 "Not run on hardware"。
+
+## 不能进任何仓库的内容
+
+芯片号（`unixnu.local.toml` 的 `unique_chip_id`）、平板的 SSH 私钥和地址、局域网 IP、SSID、fastboot 序列号、本机生成的根卷策略文件（`UniXNU-sheng/scripts/policies/macos-27.3-26C5035r/` 下工作区里改过的 9 个文件）、录屏和平板日志、苹果的系统文件和厂商固件。也不要写进提交说明、PR、issue 或发给外部服务。
+
+## 平板
+
+- 往平板发任何东西之前先得到用户当次的同意，包括只从内存启动的 `fastboot boot`。
+- 不把槽位 b 设成活动槽位。`fastboot getvar slot-retry-count:a` 小于等于 4 时用 `fastboot set_active a` 补回。平板接着电源时不要关机。
+- `fastboot flash userdata` 会清掉平板上 macOS 的全部数据，只有用户明确要求才做。
+
+## 运行
+
+- `./unixnu` 都在 `UniXNU/` 下运行，每条带 `--os macos-27`，漏了会按 iPadOS 构建。
+- 沙箱里写不了 `.git/config`（`git init`、`clone`、`remote`、`submodule update`、`commit` 都会碰到）、挂载不了磁盘映像、写不了 `/Volumes/UniXNUBuild`，这些要关沙箱运行。
+- 构建输出在外置盘的磁盘映像上，重启或拔盘后先 `hdiutil attach /Volumes/12873/UniXNU-build.sparsebundle`，否则找不到输出目录。
+- 要 `sudo` 的命令（制作 Data 种子）由用户在自己的终端里运行。
+- Python 只用标准库，不建虚拟环境；要装第三方包时按全局规范用 uv，不往系统或 conda base 里装。
