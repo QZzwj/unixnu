@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-17 21:55
+更新时间：2026-11-17 22:25
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -11,6 +11,23 @@
 - 工作区已建好：四个仓库都在上游最新的默认分支上，子模块、主机工具、本机输入、构建源码都就位，`./unixnu status --os macos-27` 能解析出配置。细节见"环境"。
 - **还没有在新的 `main` 上构建过，也没有上过机。** 平板上跑的还是归档时的镜像。
 - 上游在归档的同一刻（21:12）把我们的睡眠和 Wi-Fi 修复收进了 `main`（sheng #134）。本机这一层里还没进上游的内容列在"本机这一层还剩什么"，**还没有重放到新的 `main` 上**，这是下一步。
+- 重放的计划已写好并提交（`604e65d`），**一步都没执行**：四个检出都还和上游一模一样（设备仓库工作区里只多了 9 个本机的根卷策略文件）。22:00 前后把计划交给用户看，用户还没回复计划对不对、用哪种方式执行，见"等用户定的"。
+
+## 接手时先做
+
+1. 读本文件和 `CLAUDE.md`。
+2. 构建盘没挂就挂上：`hdiutil attach /Volumes/12873/UniXNU-build.sparsebundle`（要关沙箱）。
+3. `scripts/check-env.sh`，应当全部是 `ok`，末行 `Environment is complete.`
+4. 固件的子模块：`git -C uefi-sheng submodule status --recursive | grep -c '^[-+]'` 应当是 0。22:25 时还在下载（4.9 GB，剩 openssl 里嵌套的 10 个）。下载是在上一个会话的后台跑的，会话结束可能把它带走；不是 0 就重跑 `git -C uefi-sheng submodule update --init --recursive`（要关沙箱，可以接着下）。
+5. 问用户"等用户定的"里的第 1 项。得到答复之前不要动四个检出里的提交。
+
+## 等用户定的
+
+1. **重放的计划**（`docs/superpowers/plans/2026-11-17-replay-local-layer.md`）对不对；执行方式选哪种：在一个会话里逐个任务做（当时推荐的），还是每个任务派子代理再派审查。
+2. **本机提交放在各检出的本地 `main` 上**（`CLAUDE.md` "分支"一节现在是这么写的）。这是照"在 main 分支上推进"理解的，和 11-17 的旧规则"本地 `main` 只跟随上游、不在上面提交"不一样。用户没说对，也没说不对。
+3. **推送和开 PR 先问**（`CLAUDE.md` "提交"一节现在是这么写的）。旧规则里"验证过的主题分支直接推到 fork"的许可没有沿用，要不要恢复由用户说。
+4. 要不要恢复 Claude 的项目本地权限设置（归档的 `local-settings/claude-settings.local.json`：放行 `./unixnu *`、`../UniXNU-sheng/scripts/package.sh *` 并让它们在沙箱外运行）。没恢复的话，这些命令每次都要过一遍权限确认。
+5. 要不要装 `llvm@22` / `lld@22`（上游文档里编固件用的版本）。现在的打算是固件构建出问题再装。
 
 ## 历史在哪
 
@@ -32,7 +49,7 @@
 | `UniXNU/` | `main` | `429d337` | 一致，20 个子模块已初始化 |
 | `UniXNU-sheng/` | `main` | `6c42e10` | 一致，7 个子模块已初始化；工作区里有 9 个根卷策略文件是本机的（见下） |
 | `UniXNU-sm8550-common/` | `main` | `2dc650c` | 一致，和设备仓库 `feeds.toml` 钉的是同一个提交 |
-| `uefi-sheng/` | `sheng` | `b303410c` | 一致；子模块（含嵌套的，约 5.7 GB）21:33 起在下载，21:55 到 2.5 GB，还没完。下完以后 `git -C uefi-sheng submodule status --recursive` 不该有 `+` 或 `-` 开头的行；中断了就重跑 `git -C uefi-sheng submodule update --init --recursive` |
+| `uefi-sheng/` | `sheng` | `b303410c` | 一致；子模块（含嵌套的，约 5.7 GB）21:33 起在下载，22:25 到 4.9 GB，49 个里还有 10 个（都是 openssl 里嵌套的）没到位。见"接手时先做"第 4 步 |
 
 **主机工具**：`scripts/check-env.sh` 全部通过。Xcode 27.2（iPhoneOS SDK 27.2）、Homebrew 的 llvm / lld 23.1.5、cmake、ninja、unifdef、dtc、mtools、glslang、shaderc、spirv-tools、bison 3.8.2、pkgconf、openssl@3、zstd、ipsw 3.1.745、fastboot，Rust 1.98.0 带 rust-src，Python 3.13。
 
@@ -147,3 +164,13 @@
 - 写了 `docs/superpowers/plans/2026-11-17-replay-local-layer.md`，6 个任务：核心的 12 GiB 窗口和本机工具、核心回归、Metal 0064 接到新的钉、设备的 `board.toml` 和 Wi-Fi 日志导出、固件的内存表、收尾检查。**还没执行**，等用户看过。
 - 为计划查的（都是只读，或在临时索引里试）：设备的 `8ca560d`、`a28b056` 和固件的两个提交在上游最新分支上能干净打上；Wi-Fi 模块两边只差扫描日志；固件按 ABL 的修正只对 `ddr_size` 为 8 的机器起作用；本机的根卷策略通过上游的 `validate()`；Metal 组件新的钉上补丁序列仍到 0063。
 - 没查：上游 Metal 组件的新版本里有没有等价于 0064 的修复（计划任务 3 第 1 步）；平板的 ABL 给的 `ddr_size` 实际是多少。
+
+### 2026-11-17 21:55–22:25 交接
+
+- 22:00 前后向用户汇报了工作区、核对结果、上游的变化和计划，问计划对不对、用哪种方式执行。用户没有回答这两个问题，22:2x 要求把交接落到文档里，就是这一条和上面"接手时先做"、"等用户定的"两节。
+- 这段时间没有改任何检出，没有构建，没有连平板。22:25 核对：四个检出相对上游都是 0/0，核心、SoC、固件工作区干净，设备仓库只有那 9 个策略文件；构建盘挂着。
+- 这个会话里做过、换个会话要知道的：
+  - 没有 `commit` skill 和 `TaskCreate` 可用，提交是照全局规范的规则手工做的（先看 `git status` 和差异，逐个列文件）。
+  - `gh` 在沙箱里连不上（证书校验失败，还会报钥匙串里的令牌无效），关沙箱就正常，登录的是 `zus12873`。
+  - 沙箱里 `git clone` / `init` / `commit` 都写不了 `.git/config`；核心的主机测试在沙箱里会多几个失败（伪终端、本地端口）。
+  - 读 `unixnu.local.toml` 时一条打码命令写错了，芯片号在那个会话的工具输出里出现过一次。22:2x 按这个值扫过本仓库跟踪的全部 7 个文件和所有提交（说明和差异），都没有。以后读这个文件用 `scripts/check-env.sh` 的办法（只报有没有设，不打印值）。
