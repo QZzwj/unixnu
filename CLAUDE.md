@@ -27,7 +27,7 @@
 
 ## 开始新的开发之前
 
-先查别人有没有做过同一件事（上游 `UniXNU/*` 的 `main`、功能分支和 PR，`CrossDarwin/*`，`rponeawa/*`）：`git fetch --all` 后用 `git log --all -S '<关键词>'`，再用 `gh search prs --owner UniXNU '<关键词>'`。查到了就用别人的并写明出处；没查到，在 `HANDOFF.md` 当条里写"查过，没有"和查过的范围。说"某项已经在上游"之前按内容核对，作者常把几个提交压成一个再收。
+先查别人有没有做过同一件事（上游 `UniXNU/*` 的 `main`、功能分支和 PR，`CrossDarwin/*`，`rponeawa/*`，以及图形翻译层 `steelbrain/metal2vulkan` 的 `development`/`master`、PR/issue 和 `rponeawa/metal2vulkan`）：`git fetch --all` 后用 `git log --all -S '<关键词>'`，再用 `gh search prs --owner UniXNU '<关键词>'`（图形相关同步查 `--repo steelbrain/metal2vulkan`）。查到了就用别人的并写明出处；没查到，在 `HANDOFF.md` 当条里写"查过，没有"和查过的范围。说"某项已经在上游"之前按内容核对，作者常把几个提交压成一个再收。
 
 ## 验证
 
