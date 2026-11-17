@@ -43,43 +43,43 @@
 **Interfaces:**
 - Produces: `board.toml` 的 `owned_memory_floor`、`owned_memory_outside_ranges`、`owned_memory_outside_reserved` 由 `scripts/unixnu/devicetree.py` 接受（任务 4 依赖）；`local-tools/` 的镜像工具（文末的构建和上机依赖）。
 
-- [ ] **Step 1: 确认起点**
+- [x] **Step 1: 确认起点**
 
 Run: `git -C UniXNU status --short --branch`
 Expected: `## main...upstream/main`，没有改动。
 
-- [ ] **Step 2: 搬 12 GiB 的提交**
+- [x] **Step 2: 搬 12 GiB 的提交**
 
 Run: `git -C UniXNU cherry-pick -n 29e63b4`，再 `git -C UniXNU submodule update drivers/Adreno740 drivers/DarwinBoot`
 Expected: 没有冲突（已在临时索引里试过文件部分）；`git -C UniXNU submodule status drivers/Adreno740 drivers/DarwinBoot` 两行开头是 `fd7a0ca4`、`bdb6ff71`，前面没有 `+` 或 `-`。
 
-- [ ] **Step 3: 跑随提交来的测试**
+- [x] **Step 3: 跑随提交来的测试**
 
 Run: `cd UniXNU && python3 -I -B -m unittest discover -s local-tools/tests -v`
 Expected: 6 个测试文件全部通过，末行 `OK`。
 
-- [ ] **Step 4: 提交**
+- [x] **Step 4: 提交**
 
 用 Global Constraints 里的办法生成说明并提交，文件就是 `git -C UniXNU diff --cached --name-only` 列出的那 16 项。
 
-- [ ] **Step 5: 搬 `--auto-login` 的文档行**
+- [x] **Step 5: 搬 `--auto-login` 的文档行**
 
 Run: `git -C UniXNU cherry-pick -n c0f8627`，然后 `cd UniXNU/docs && npm run build`
 Expected: 没有冲突；`build complete`，没有断链报错。按同样办法提交 `docs/porting/macos.md`、`docs/zh/porting/macos.md`。
 
-- [ ] **Step 6: 搬其余本机工具**
+- [x] **Step 6: 搬其余本机工具**
 
 `29e63b4` 之后到归档分支末尾，`local-tools/` 的改动分散在 6 个提交里（其中 3 个是记录提交顺带改的），合成一个提交搬：
 
 Run: `git -C UniXNU diff 29e63b4 origin/local/on-main-20261117 -- local-tools | git -C UniXNU apply --index`
 Expected: 没有输出。上游在归档基点之后没有改过 `local-tools/`，所以不会冲突。
 
-- [ ] **Step 7: 跑全部本机工具测试**
+- [x] **Step 7: 跑全部本机工具测试**
 
 Run: `cd UniXNU && python3 -I -B -m unittest discover -s local-tools/tests -v && python3 -I -B local-tools/test_make_bootimg_v0_template.py && python3 -I -B local-tools/test_record_build_provenance.py`
 Expected: 都是 `OK`。
 
-- [ ] **Step 8: 提交**
+- [x] **Step 8: 提交**
 
 说明：`local-tools: test image, flashing and inspection tools of the 12 GiB unit`，正文一句话列出包含的工具。文件逐个列出（`git -C UniXNU diff --cached --name-only`）。
 
@@ -88,7 +88,7 @@ Expected: 都是 `OK`。
 **Files:**
 - Test: `UniXNU/tests/build`、`tests/macos`、`tests/terminal`、`scripts/check-unixnu.py`、`scripts/unixnu/test_boot_template.py`
 
-- [ ] **Step 1: 跑核心的主机测试**
+- [x] **Step 1: 跑核心的主机测试**
 
 Run（关沙箱）: `cd UniXNU && for d in build macos terminal; do python3 -B -m unittest discover -s tests/$d; done; python3 -B scripts/unixnu/test_boot_template.py; python3 -B scripts/check-unixnu.py`
 Expected: 和搬之前一样：43、41、45 个测试通过（terminal 跳过 1 个），后两个 `OK` / `PASS`。
@@ -99,22 +99,22 @@ Expected: 和搬之前一样：43、41、45 个测试通过（terminal 跳过 1 
 - Modify（子模块 `UniXNU/drivers/AdrenoMetal`）: 新增 `bridge/patches/0064-copies-leave-unreachable-pages-alone.patch`，改 `README.md`
 - Modify（`UniXNU/`）: `scripts/build-adreno-metal-bridge.py`（补丁列表末尾加 0064）、子模块指针 `drivers/AdrenoMetal`
 
-- [ ] **Step 1: 先查上游有没有同样的修复**
+- [x] **Step 1: 先查上游有没有同样的修复**
 
 Run: `git -C UniXNU/drivers/AdrenoMetal fetch --all`，再 `git -C UniXNU/drivers/AdrenoMetal log --all --oneline -S'unreachable' -- bridge/patches` 和 `gh search prs --owner UniXNU 'copied buffer'`、`gh search prs --owner CrossDarwin 'copied buffer'`
 Expected: 没有等价的修复。查到了就停下，改用上游的，把出处记进 `HANDOFF.md`，本任务其余步骤不做。
 
-- [ ] **Step 2: 在子模块里把修复放到新的钉上**
+- [x] **Step 2: 在子模块里把修复放到新的钉上**
 
 Run: `git -C UniXNU/drivers/AdrenoMetal switch -c local/copy-in-fix 8c7f9502`，再 `git -C UniXNU/drivers/AdrenoMetal cherry-pick -n 685f37cf`
 Expected: 补丁文件是新增的，不会冲突；`README.md` 冲突时保留上游的内容，把这次修复的那 6 行接在对应小节后面。按 Global Constraints 的办法提交。
 
-- [ ] **Step 3: 核心里选上 0064**
+- [x] **Step 3: 核心里选上 0064**
 
 Run: `git -C UniXNU cherry-pick -n 471172b`
 Expected: `scripts/build-adreno-metal-bridge.py` 干净打上；子模块指针冲突（两边都改了），用 `git -C UniXNU add drivers/AdrenoMetal` 取第 2 步新提交的那个。
 
-- [ ] **Step 4: 核对序列和文件对得上**
+- [x] **Step 4: 核对序列和文件对得上**
 
 Run: `cd UniXNU && python3 - <<'PY'
 import pathlib, re
@@ -125,7 +125,7 @@ assert names[-1] == '0064-copies-leave-unreachable-pages-alone.patch' and not mi
 PY`
 Expected: `missing: []`，不报断言错误。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 核心里提交 `scripts/build-adreno-metal-bridge.py` 和 `drivers/AdrenoMetal`，说明取自 `471172b`。
 
@@ -140,31 +140,31 @@ Expected: `missing: []`，不报断言错误。
 **Interfaces:**
 - Consumes: 任务 1 的 `devicetree.py`（`owned_memory_floor` 等键）。
 
-- [ ] **Step 1: 搬 12 GiB 的板级设置**
+- [x] **Step 1: 搬 12 GiB 的板级设置**
 
 Run: `git -C UniXNU-sheng cherry-pick -n 8ca560d`
 Expected: 没有冲突，只改 `board.toml`。
 
-- [ ] **Step 2: 配置能解析，窗口是 9 GiB**
+- [x] **Step 2: 配置能解析，窗口是 9 GiB**
 
 Run（关沙箱）: `cd UniXNU && ./unixnu status --json --os macos-27 > /Volumes/UniXNUBuild/unixnu-out/status-replay.json`，再用 Python 读出 `board` 里 `owned_memory_size`、`owned_memory_floor`、`owned_memory_outside_ranges` 三个值和 `patch_order` 的长度
 Expected: 退出码 0；三个值是 `0x240000000`、`0x8C0000000`、`16`。记下补丁数（搬之前是 155）。这个文件里有芯片号，不要拷进仓库或贴进文档。
 
-- [ ] **Step 3: 量内核参数行**
+- [x] **Step 3: 量内核参数行**
 
 Run: 从同一个 JSON 里取 macOS 载荷的 `kernel_args`，用空格连起来量字节数
 Expected: 不超过 1001。超了就停下，记进 `HANDOFF.md`。
 
-- [ ] **Step 4: 提交 `board.toml`**
+- [x] **Step 4: 提交 `board.toml`**
 
-- [ ] **Step 5: 搬 Wi-Fi 日志导出，先看检查失败再看它通过**
+- [x] **Step 5: 搬 Wi-Fi 日志导出，先看检查失败再看它通过**
 
 Run: `python3 UniXNU-sheng/scripts/check-wifi-log-export-host.py`（搬之前）
 Expected: 文件不存在。
 Run: `git -C UniXNU-sheng cherry-pick -n a28b056`，再 `python3 UniXNU-sheng/scripts/check-wifi-log-export-host.py`
 Expected: 没有冲突；检查通过。
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
 
 提交这 4 个文件。说明取自 `a28b056`，末尾加一行 `Open upstream as UniXNU-sheng#130.`
 
@@ -173,22 +173,22 @@ Expected: 没有冲突；检查通过。
 **Files:**
 - Modify（`uefi-sheng/`，分支 `sheng`）: `Platforms/Xiaomi/shengPkg/Library/MemoryMapLib/MemoryMapLib.c`
 
-- [ ] **Step 1: 确认子模块下载完了**
+- [x] **Step 1: 确认子模块下载完了**
 
 Run: `git -C uefi-sheng submodule status --recursive | grep -c '^[-+]'`
 Expected: `0`。不是 0 就先 `git -C uefi-sheng submodule update --init --recursive`。
 
-- [ ] **Step 2: 依次搬两个提交**
+- [x] **Step 2: 依次搬两个提交**
 
 Run: `git -C uefi-sheng cherry-pick -n 5dfcc572`，提交；`git -C uefi-sheng cherry-pick -n 20331338`，提交
 Expected: 都没有冲突（按这个顺序在临时索引里试过）。
 
-- [ ] **Step 3: 读上游按 ABL 修正内存表的那段，确认 12 GiB 的布局会让它直接返回**
+- [x] **Step 3: 读上游按 ABL 修正内存表的那段，确认 12 GiB 的布局会让它直接返回**
 
 读 `MemoryMapLib.c` 里设置 `HasHighBank` 的函数（上游 `ac0466db` 加的）。要确认的是：搬完两个提交之后，`ddr_size` 不是 8 时函数仍然在写入任何修正之前返回（`mPreparedCount` 保持 0），而且两个提交改的静态表项没有被这个函数之外的新代码覆盖。
 Expected: 是。不是的话停下：这要重新设计 12 GiB 的表怎么接到按 ABL 推导的做法上，先和用户定方案。
 
-- [ ] **Step 4: 构建固件**
+- [x] **Step 4: 构建固件**
 
 Run（关沙箱）: `cd UniXNU && ./unixnu build package firmware --os macos-27`
 Expected: 退出码 0；`uefi-sheng/Build/shengPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd` 是 3145728 字节。上游新加的工具链预检（#300）不过时，照 `UniXNU/docs/porting/uefi-firmware.md` 装 `llvm@22`、`lld@22` 并设 `clang_bin`，装之前先问用户。
@@ -198,17 +198,17 @@ Expected: 退出码 0；`uefi-sheng/Build/shengPkg/DEBUG_CLANGPDB/FV/SILICIUM_UE
 **Files:**
 - Modify（本仓库）: `HANDOFF.md`
 
-- [ ] **Step 1: 扫提交说明**
+- [x] **Step 1: 扫提交说明**
 
 Run: 对 `UniXNU`、`UniXNU-sheng`（`upstream/main..main`）和 `uefi-sheng`（`upstream/sheng..sheng`）各跑 `git log --format='%an <%ae>%n%B' <范围> | grep -i -c -E 'co-authored|claude|anthropic'`
 Expected: 三个都是 `0`；作者都是用户。
 
-- [ ] **Step 2: 设备仓库的记录检查和主机检查**
+- [x] **Step 2: 设备仓库的记录检查和主机检查**
 
 Run: `cd UniXNU && python3 scripts/porting-record.py check --device ../UniXNU-sheng --base upstream/main`，再跑 `../UniXNU-sheng/scripts/` 下的 `check-sheng-sleep-host.py`、`check-wifi-scan-host.py`、`check-wifi-scan-result-host.py`、`check-wifi-scan-policy-host.py`、`check-wifi-association.py`
 Expected: 记录检查通过。主机检查的结果和在干净的 `upstream/main` 上跑的一样（先 `git stash` 不行，工作区有策略文件；在 `git worktree add ../sheng-base upstream/main` 里跑对照，跑完删掉这个工作树）。
 
-- [ ] **Step 3: 在主机上先验一遍根卷策略**
+- [x] **Step 3: 在主机上先验一遍根卷策略**
 
 Run: `cd UniXNU && python3 - <<'PY'
 import sys, tomllib, pathlib
@@ -225,7 +225,7 @@ print('windows valid; one owner key:', len(keys) == 1)
 PY`
 Expected: `windows valid; one owner key: True`。profile 文件名或 `[root]` 的键名对不上时，以 `scripts/unixnu/root_policies.py` 的 `prepare()` 实际读的为准改这段脚本。报 `do not match` 就停下记进 `HANDOFF.md`：那说明平板上的系统盘和上游现在的镜像记录对不上，要和用户定是重做策略还是重刷系统盘。
 
-- [ ] **Step 4: 更新 `HANDOFF.md` 并提交**
+- [x] **Step 4: 更新 `HANDOFF.md` 并提交**
 
 "现在的状态"改成已重放；"检出"表填三个检出的新提交和各自比上游多几个；"本机这一层还剩什么"里搬完的行删掉或改成"已在 main 上（提交号）"；"记录"加一条，写清每个任务跑了什么、结果是什么、哪些没上机。在本仓库提交 `HANDOFF.md` 和本计划（勾上做完的步骤）。
 
