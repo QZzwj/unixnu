@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-17 21:45
+更新时间：2026-11-17 21:55
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -32,7 +32,7 @@
 | `UniXNU/` | `main` | `429d337` | 一致，20 个子模块已初始化 |
 | `UniXNU-sheng/` | `main` | `6c42e10` | 一致，7 个子模块已初始化；工作区里有 9 个根卷策略文件是本机的（见下） |
 | `UniXNU-sm8550-common/` | `main` | `2dc650c` | 一致，和设备仓库 `feeds.toml` 钉的是同一个提交 |
-| `uefi-sheng/` | `sheng` | `b303410c` | 一致；子模块（含嵌套的，约 5.7 GB）21:33 起在下载，写这一条时还没完 |
+| `uefi-sheng/` | `sheng` | `b303410c` | 一致；子模块（含嵌套的，约 5.7 GB）21:33 起在下载，21:55 到 2.5 GB，还没完。下完以后 `git -C uefi-sheng submodule status --recursive` 不该有 `+` 或 `-` 开头的行；中断了就重跑 `git -C uefi-sheng submodule update --init --recursive` |
 
 **主机工具**：`scripts/check-env.sh` 全部通过。Xcode 27.2（iPhoneOS SDK 27.2）、Homebrew 的 llvm / lld 23.1.5、cmake、ninja、unifdef、dtc、mtools、glslang、shaderc、spirv-tools、bison 3.8.2、pkgconf、openssl@3、zstd、ipsw 3.1.745、fastboot，Rust 1.98.0 带 rust-src，Python 3.13。
 
@@ -46,10 +46,10 @@
 | `UniXNU-sheng/firmware/wcn7850/` 三个 `.bin` | `tablet-restore/build-inputs/firmware-wcn7850/` | 大小和 sha256 都与同目录 `manifest.json` 一致 |
 | `UniXNU-sheng/.cache/firmware/` | `tablet-restore/build-inputs/sheng-cache-firmware/` | 2005 个文件，没逐个比 |
 | `UniXNU-sheng/scripts/policies/macos-27.3-26C5035r/` 9 个文件 | `root-policies/working-tree-macos-27.3-26C5035r/` | 见下一条 |
+| `uefi-sheng/Binaries/sheng/` | `tablet-restore/build-inputs/uefi-sheng-Binaries-sheng/` | 319 个文件，数目一致。`Binaries` 是子模块，这个目录在它里面是没跟踪的 |
 
-- **根卷策略**：上游现在把 macOS 27.3 的策略文件（上游自己的所有者密钥）提交进了设备仓库。平板上的系统盘是按本机生成的策略做的，所以把本机那 9 个文件盖回了工作区，`git status` 会一直显示它们被改过，**不要提交**。这样新内核才和平板上现有的系统盘对得上，不用重刷 `userdata`。上游新加的预检（`scripts/unixnu/root_policies.py`）会核对策略、镜像哈希、卷 UUID 和密钥是否一致；本机这份能不能过预检，要到第一次构建内核才知道。
+- **根卷策略**：上游现在把 macOS 27.3 的策略文件（上游自己的所有者密钥）提交进了设备仓库。平板上的系统盘是按本机生成的策略做的，所以把本机那 9 个文件盖回了工作区，`git status` 会一直显示它们被改过，**不要提交**。这样新内核才和平板上现有的系统盘对得上，不用重刷 `userdata`。上游新加的预检（`scripts/unixnu/root_policies.py`）会核对策略、镜像哈希、卷 UUID 和密钥是否一致。21:5x 用它的 `validate()` 在主机上验过本机这份：OS、SystemOS、App 三个窗口都通过，是同一把密钥。构建时的完整预检要到第一次构建内核才跑。
 - 还没拷回：
-  - `uefi-sheng/Binaries/sheng/`（归档的 `build-inputs/uefi-sheng-Binaries-sheng/`，319 个文件）。`Binaries` 是子模块，等子模块下载完再拷。
   - Data 种子 `build-inputs/data.dbr`：构建时用 `--data-ramdisk` 直接指向归档里的文件，或拷到 `<output>/runtime/data.dbr`。
   - 平板的 SSH 密钥（归档的 `ssh/`）：要连平板时再拷回 `<out>/ssh/`，拷完 `chmod 600`。
   - Claude 的项目本地设置（归档的 `local-settings/claude-settings.local.json`：放行 `./unixnu *` 并让它在沙箱外运行）。这是权限设置，由用户决定要不要恢复。
@@ -62,6 +62,8 @@
 - `./unixnu fetch`：退出码 0，`out/feeds/` 里 10 个源码（xnu、libplatform、libdispatch、libpthread、AvailabilityVersions、corecrypto-2023、IOStorageFamily、IOHIDFamily、mu_basecore、UniXNU-sm8550-common），`unixnu.lock` 没有变化。
 - `./unixnu status --json`：设备 sheng，profile `macos-27.3-26C5035r`，配置 `sheng_macos_defconfig`，155 个补丁，20 个组件，输出目录 `/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos`。
 - 输出放在仓库外时原来要补的符号链接 `/Volumes/UniXNUBuild/scripts` 不用再建：设备仓库脚本里写死的 `parents[4]` 路径上游已经去掉了。
+
+**文档站**：`UniXNU/docs` 下 `npm install`、`npm run build` 通过（41 秒，没有断链）。沙箱里 npm 写不了 `~/.npm`，装的时候加 `--cache "$TMPDIR/npm-cache"`。
 
 **主机测试（核心仓库 `main`，沙箱外）**：`tests/build` 43 个、`tests/macos` 41 个、`tests/terminal` 45 个（跳过 1 个）、`scripts/unixnu/test_boot_template.py`、`scripts/check-unixnu.py` 都通过。`tests/codesign` 9 个报错，是因为它要读构建过一次的内核源码树（`--source TREE/.cache/xnu-work/…`），现在还没有。沙箱里跑会多出几个失败（开不了伪终端、绑不了本地端口），不是代码的问题。
 
@@ -104,10 +106,11 @@
 
 ## 接下来
 
-1. **把本机这一层重放到新的 `main` 上**（核心、设备、固件）。先定设计再动手，要用户确认的地方：
-   - `local-tools/` 和以后的计划、设计文档放哪：放本仓库（核心的 `main` 上只留代码），还是照旧放在核心仓库里。
-   - Wi-Fi 模块用上游的 `f087c7d` 还是 fork 的 `f677aa4`。
-   - 固件的 12 GiB 内存表怎么接到上游按 ABL 推导的做法上。
+1. **把本机这一层重放到新的 `main` 上**（核心、设备、固件）。计划已写好，等用户看过再执行：[`docs/superpowers/plans/2026-11-17-replay-local-layer.md`](docs/superpowers/plans/2026-11-17-replay-local-layer.md)。写计划时查清的：
+   - 要搬的提交在各自上游的最新分支上都能干净打上（核心 `29e63b4`、`c0f8627`、`471172b` 的文件部分；设备 `8ca560d`、`a28b056`；固件 `5dfcc572` 再 `20331338`）。只有 Metal 的子模块指针要重做。
+   - Wi-Fi 模块用上游钉的 `f087c7d`。fork 的 `f677aa4` 比它只多几条扫描日志（30 行），功能相同；查 5 GHz 扫描被拒时要这些日志再加回来（fork 的 `0d8758a`）。
+   - 固件：上游按 ABL 修正内存表的那段只在 `ddr_size` 是 8 时起作用，12 GiB 机器走静态表，我们的两个提交改的就是静态表，可以直接搬。
+   - `local-tools/` 照旧放在核心仓库里（上游自己也有这个目录，文件不重名）；计划和设计文档放本仓库。
 2. 重放后跑主机检查：核心的测试、设备仓库的 `porting-record.py check --base upstream/main` 和主机检查、改过的内核侧源文件单独编译。
 3. 构建第一份新镜像（内核和载荷约 15 分钟，`sudo` 的部分由用户在自己的终端里跑），和 cd17 的构建记录对照。
 4. 用户同意后只从内存启动，和 cd17 的上机结果对照：开机自己连 Wi-Fi、时间戳、连着时扫描、睡眠第 1 级、WindowServer 稳不稳。
@@ -138,3 +141,9 @@
 - 环境按上面"环境"一节搭好并核对。
 - 试过（没提交）：`29e63b4`、`c0f8627`、`471172b` 三个核心提交的文件改动在 `upstream/main` 上都能干净打上。三个只在 fork 上的子模块提交都能取到。
 - 没做：重放本机这一层、构建、上机。
+
+### 2026-11-17 21:45–21:55 重放的计划
+
+- 写了 `docs/superpowers/plans/2026-11-17-replay-local-layer.md`，6 个任务：核心的 12 GiB 窗口和本机工具、核心回归、Metal 0064 接到新的钉、设备的 `board.toml` 和 Wi-Fi 日志导出、固件的内存表、收尾检查。**还没执行**，等用户看过。
+- 为计划查的（都是只读，或在临时索引里试）：设备的 `8ca560d`、`a28b056` 和固件的两个提交在上游最新分支上能干净打上；Wi-Fi 模块两边只差扫描日志；固件按 ABL 的修正只对 `ddr_size` 为 8 的机器起作用；本机的根卷策略通过上游的 `validate()`；Metal 组件新的钉上补丁序列仍到 0063。
+- 没查：上游 Metal 组件的新版本里有没有等价于 0064 的修复（计划任务 3 第 1 步）；平板的 ABL 给的 `ddr_size` 实际是多少。
