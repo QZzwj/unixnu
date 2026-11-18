@@ -41,6 +41,7 @@
 2. **推送和开 PR 先问**（`CLAUDE.md` "提交"一节现在是这么写的）。旧规则里"验证过的主题分支直接推到 fork"的许可没有沿用，要不要恢复由用户说。
    - 2026-11-18 用户说"推到 unixnu 的 main"。核对后两条路都不能直接走：官方 `UniXNU/*` 仓库 `zus12873` 没有推送权限；fork 的 `main` 还是 11-13 的旧历史，和本地 `main` 分叉（`UniXNU` 落后 385 / 超前 624，`UniXNU-sheng` 落后 660 / 超前 799），要强推才能覆盖。问过用户，选的是**给官方开 PR**。这个选择只覆盖当次列出的几项（触控基线、触控诊断、图标缓存任务、文档），以后的推送和 PR 仍然先问。强推 fork 的 `main` 没有得到许可。
 3. *(已解决)* 重放计划、本地 `main` 推进、固件构建、无 `sudo` 构建 `cd18` 及 `cd18` 首次上机验证均已完成。
+4. **在平板上跑 `scripts/tablet-fix-library-apple.sh`**（要 `sudo`，改的是平板 Data 卷上的 `/Library/Apple`，重启后仍然在，可以撤销）。命令在 2026-11-18 18:50 之后的那一轮回复里给了用户，跑没跑、结果如何还没有回音。命令和撤销办法在"待解决的新增实机问题记录"第 1 条。
 
 ## 历史在哪
 
@@ -157,7 +158,28 @@
 
 ## 待解决的新增实机问题记录
 
-### 1. 设备 Terminal 安装 Command Line Tools 报错（卷组那一关在 `cd20` 上过了；现在卡在安装阶段的授权，原因没查清）
+### 1. 设备 Terminal 安装 Command Line Tools 报错（卷组那一关在 `cd20` 上过了；现在的失败点是 PackageKit 建不出安装沙箱目录，修复脚本待用户在平板上跑）
+
+- **根因（2026-11-18 18:30–18:50 定位；修复只在这台 Mac 的假目录上演练过，Not run on hardware）**：报的是"需要授权"，实际和授权无关。`system_installd` 要在 `/Library/Apple/System/Library/InstallerSandboxes` 下建安装沙箱，而平板上 `/Library/Apple` 是一个指向只读系统卷的链接，建不出来。
+  - **推翻之前推论的证据（On hardware）**：用户 18:34 前后跑了处理办法 ②（`sudo installer -verbose -pkg CLTools_Executables.pkg -target /`，五个包已下到平板的 `~/clt`），第一个包就报同一条 `PKInstallErrorDomain Code=100`。这一次 `authd` 在安装的那一秒（平板时钟 02:33:58.661）收到了 `system_installd` 的校验（8 项权限、flags 4），`system.install.apple-software`、`system.install.software`、`system.install.software.iap` 都是 `Succeeded`。授权到了、权限也给了，错误照旧。所以下面"推论"和"断点收窄"两段（授权没传到 `system_installd`）不成立；那里对授权代码路径的解读本身没错，只是报错的不是那一段。
+  - **错误 100 的另一个出处**（这台 Mac 27.2 的 PackageKit 反汇编，`scripts/pk-disasm.sh`；平板是 27.3，没在平板的二进制上核对）：整个框架里有十来处返回错误 100，文字都是这一句。其中 `-[PKInstallSandboxManager sandboxForRequest:created:error:]` 在 `_sandboxRepositoryForDestination:forSystemSoftware:create:error:` 返回空时返回 `errorWithCode:100`，**不写任何日志**。后者的逻辑：
+    - 请求只含苹果签名的包（`_containsAppleSoftwareOnly`）、进程是 root 且代码签名状态带安装器标志（`PKSIPCurrentProcessCanModifySystemIntegrityProtectionFiles`：`csops` 状态的 `0x8` 位）时，沙箱仓库放在 `/Library/Apple/System/Library/InstallerSandboxes`；否则放在 `/Library/InstallerSandboxes`。
+    - 先 `access(上一级目录, W_OK|X_OK)`。不可写时，前一种情况退到目标卷的根目录建 `/.PKInstallSandboxManager-SystemSoftware`（`rootless_mkdir_restricted`），再失败就返回空，没有日志。
+    - 可写时：`InstallerSandboxes` 必须是真目录（用 `O_SYMLINK` 打开，是链接就删掉重建）、属主 root:wheel、权限正好 0755；写一个 `.metadata_never_index`；再用 `O_NOFOLLOW_ANY` 打开它（整条路径上不能有任何链接），在里面建 `.PKInstallSandboxManager-SystemSoftware`（`rootless_mkdir_restricted`）或 `.PKInstallSandboxManager`（`mkdirat`）。
+  - **平板上的实际情况（On hardware，只读查看）**：
+    - `/Library/Apple -> /System/Library/Templates/Data/Library/Apple`，`df` 显示它落在根挂载上，`mount` 里根是 `sealed, read-only`。这个链接是 Data 种子做的：`UniXNU/scripts/make-macos-data-seed.py:70` 的 `READONLY` 把 `Library/Apple` 整个换成一个指向模板的链接（上游 `eed4b37`，为了不让链接落在签名包内部）。上游 `main` 现在也是这样，按代码看所有用这个种子的 macOS 设备都会这样，别的设备没验过。
+    - `/Library/Apple/System/Library/InstallerSandboxes` 是空的；这台 Mac 上同一个目录里有 `.PKInstallSandboxManager-SystemSoftware`。平板根目录下也没有退路的那个目录（根是只读的）。
+    - `/Library/InstallerSandboxes` 里只有 `.metadata_never_index`，没有 `.PKInstallSandboxManager`：走另一条分支的话，在可写的 Data 卷上 `mkdirat` 应当成功并留下它，所以判断走的是 `/Library/Apple` 那一条。安装器标志没能直接读到（`csops` 读别的进程，非 root 被拒）。
+    - `install.log` 里 `packages=(…)` 和 `Install Failed` 之间一行都没有，和这条不写日志的路径对得上。六次失败（安装程序、root 的 `softwareupdate`、设置页、两批后台配置数据、root 的 `installer`）装的都是苹果签名的包，都走这条路径。
+  - **修复**：`scripts/tablet-fix-library-apple.sh`。它把平板上的 `/Library/Apple`、`System`、`System/Library` 换成 Data 卷上的真目录，`InstallerSandboxes` 和 `Receipts`（安装时要写的两个目录）也是真目录，其余各项仍然各是一个指向模板的链接（签名包保持完整）。旧链接留作 `/Library/Apple.template-link`。要 root，由用户在 `UniXNU/` 下跑：
+    - `python3 -I local-tools/tablet-ssh.py -t "sudo sh -c '$(cat ../scripts/tablet-fix-library-apple.sh)'"`
+    - 然后重装：`python3 -I local-tools/tablet-ssh.py -t 'cd ~/clt && sudo sh -c "for p in *.pkg; do installer -verbose -pkg \$p -target / || exit 1; done"; xcode-select -p && clang --version'`
+    - 撤销：`python3 -I local-tools/tablet-ssh.py -t 'sudo sh -c "cd /Library && mv Apple Apple.real && mv Apple.template-link Apple"'`
+  - **验证到哪一步**：主机演练（2026-11-18 18:48，这台 Mac 上照平板的结构造一棵假目录，模板设成只读，用和上面同样的引号写法经 `zsh -c` 运行）：运行前建沙箱目录被拒；运行后五层目录都是 `drwxr-xr-x` 的真目录，沙箱目录能建，用 `O_NOFOLLOW_ANY` 打开 `InstallerSandboxes` 成功（对照：经过链接的路径报 `Too many levels of symbolic links`），`Extensions` 里的包和 `Receipts` 里的模板清单都还读得到；第二次运行拒绝（退出码 1）；撤销后恢复成原来的链接。**上机：Not run on hardware。**
+  - **没把握的地方**：① `rootless_mkdir_restricted` 在平板上能不能成功没验证。旁证是 Data 卷上有运行时写过的带 `restricted` 标志的目录（`/Library/Updates` 02:07:33、`/private/var/db/datadetectors`）。② 沙箱建出来之后还有解包、挪到目标位置、写收据、跑脚本几步，都没在这种分盘布局上走过。这台 Mac 上苹果签名的包的收据在 `/Library/Apple/System/Library/Receipts`，所以脚本把它也做成了真目录。③ `LaunchDaemons` 等目录现在是"目录本身是链接"，以前是上一级是链接；`launchd` 下次开机认不认没验证（里面是 MobileDevice 一类的任务，SSH 不在这里）。
+  - **留着没做的**：XProtect、MRT、Gatekeeper 这类后台更新要把内容装进 `/Library/Apple/System/Library/CoreServices`，那里仍然是指向只读模板的链接，它们会在后面的步骤失败（现在也是失败，只是换了位置）。根上的修法是改种子脚本：`Library/Apple` 保留真目录，只把签名包整包做成链接。这是上游的脚本，等平板上确认这个根因之后再做，提 PR 前先问用户。
+  - **查过别人有没有碰到**（2026-11-18 18:45）：`git log --all -S'InstallerSandboxes'` 四个检出都没有；`gh search issues`（含 PR）在 `UniXNU`、`CrossDarwin`、`rponeawa` 下查 `InstallerSandboxes`、`Authorization is required to install`、`system_installd` 都是 0 条；`gh search code --owner UniXNU 'Library/Apple'` 只有种子脚本自己；上游没有改这个脚本的未合并 PR。查过，没有。
+  - 证据（`UniXNU/out/boot-logs/cd20-20261118-1550/`，不入库）：`clt-install-log-3.txt`、`clt-auth-log-6.txt`（`installer` 那一次）、`clt-sandbox-dirs.txt`、`clt-library-apple.txt`、`clt-sip-state.txt`（平板和这台 Mac 的目录对比）。
 
 - **`cd20` 上的新情况（2026-11-18 16:30 读平板日志，On hardware）**：下面记的"找不到可用软件"这一关过了。`00:04:34`（平板时钟）`1 recommended products match: 142-50405`，9 个包两分钟下载并校验完；`00:06:34` 开始安装的同一秒，`system_installd` 报 `PKInstallErrorDomain Code=100 "Authorization is required to install the packages."`，弹窗就是这个（弹窗里的字是花的，见"记录"里 16:30 那一条）。
   - 授权本身是给了的：`00:04:33` `authd` 对 `softwareupdated`、`system_installd`、`installd` 三个进程都 `Succeeded authorizing right 'system.install.apple-software'`（依据是会话用户属于 `admin` 组）。
@@ -177,15 +199,15 @@
     - `_isRequestCompatibleWithRights:`：有 `system.install.software` 直接通过；`system.install.apple-software` 要包的信任级别是 500/501；`system.install.apple-config-data` 要 500/501 且包的 content-type 是 `config-data` / `critical-update`；不匹配时往 `install.log` 写 `PackageKit: request (at …) not compatible with right(s) …`。
     - `Registered a global authorization to daemon`：带着授权发一个空请求，让守护进程先校验并缓存。`Unregistered …` 每次调用都打印，不代表之前登记过（之前拿这两行的先后推原因是不成立的）。
   - 平板上看到的：每次登记，`system_installd` 都向 `authd` 校验了一次并拿到权限（一共 5 次；root 那次含 `system.install.software`，按上面的逻辑本应直接通过）。5 次安装的那一秒，`authd` 都没有收到 `system_installd` 的权限校验，`install.log` 里也没有 "not compatible" 那一行。
-  - 推论（没有直接证据）：安装请求到 `system_installd` 时没有可用的授权引用，所以既没命中缓存、也没走到 `authd` 的规则评估。为什么 `softwareupdated` 发的安装请求是这样、登记请求却正常，**没查清**。安装那一秒 `authd` 做了三次代码签名检查（`Error checking with notarization daemon: 3`），登记成功时也有这几行，不能当原因。
+  - 推论（没有直接证据；**18:34 的 `sudo installer` 结果已经推翻它，见本条开头的"根因"**）：安装请求到 `system_installd` 时没有可用的授权引用，所以既没命中缓存、也没走到 `authd` 的规则评估。为什么 `softwareupdated` 发的安装请求是这样、登记请求却正常，**没查清**。安装那一秒 `authd` 做了三次代码签名检查（`Error checking with notarization daemon: 3`），登记成功时也有这几行，不能当原因。
   - 查过别人有没有碰到：`git log --all` 按 `system_installd` / `softwareupdate` / `PackageKit` 查四个检出，`gh search issues --owner UniXNU`（`"Authorization is required"`、`system_installd`、`softwareupdate`、`Command Line Tools`）：没有相关的（`installd` 的几条是 iPadOS 的 AppSync，无关）。
   - 接着读了发请求的一侧（2026-11-18 18:20–18:28，同样是这台 Mac 27.2 的反汇编）：
     - `softwareupdated` 是把客户端的授权带进安装请求的：`-[SUInstallOperation _performInstallTimeChecks]` 里 `[request setAuthorization:_overrideAuthorization]`，这个值为空时会以 `SUError 309` 提前返回，不会走到 `system_installd`。平板上走到了，所以请求发出时带着授权。
     - 请求过 XPC 时，`-[PKInstallRequest encodeWithCoder:]` 用 `AuthorizationMakeExternalForm` 把授权写成 `PK.authExternalForm`；`system_installd` 的 `initWithCoder:` 用 `AuthorizationCreateFromExternalForm` 还原。任一步失败，守护进程手里就没有授权，表现正是现在这样。
-    - 所以断点收窄到：安装那一刻，这份授权在 `softwareupdated` → `system_installd` 之间没能传过去；同一份授权在登记时传过去了。安装请求和登记请求的一个差别是前者用 `initWithRequest:inUserContext:…` 发出（会先把 `USER` / `HOME` 换成控制台用户），有没有关系没验证。
+    - （**已推翻**，同上）所以断点收窄到：安装那一刻，这份授权在 `softwareupdated` → `system_installd` 之间没能传过去；同一份授权在登记时传过去了。安装请求和登记请求的一个差别是前者用 `initWithRequest:inUserContext:…` 发出（会先把 `USER` / `HOME` 换成控制台用户），有没有关系没验证。
     - `authd` 里有 `server: AuthorizationCreateFromExternalForm %d` 和 `server: AuthorizationMakeExternalForm %d` 两条日志，默认级别下平板上没出现，要开调试级别才能确认是哪一步、什么错误码。
     - 用户 18:21 前后发来两张照片：从 `System Settings` → `Software Update` 点 `Update Now`，下载后弹窗 "Authorization is required to install the packages."，就是日志里 02:07:16 那一次。这个弹窗的字是正常的，花字只出现在 `Install Command Line Developer Tools` 那个窗口。
-  - **下一步**：处理办法 ② `sudo installer -pkg`（不经 `softwareupdated`，授权由 root 的 `installer` 自己带；五个包的地址 2026-11-18 18:15 前后用 `curl -I` 核对过，都是 200，大小和 `softwareupdated` 记的一致）。它能不能过这一关没验证。要查 `softwareupdated` 这条路的根因，用上一条的 `log config` 打开 `authd` 的调试日志后再装一次。
+  - **下一步（已做，结果是同样失败，见本条开头的"根因"）**：处理办法 ② `sudo installer -pkg`（不经 `softwareupdated`，授权由 root 的 `installer` 自己带；五个包的地址 2026-11-18 18:15 前后用 `curl -I` 核对过，都是 200，大小和 `softwareupdated` 记的一致）。它能不能过这一关没验证。要查 `softwareupdated` 这条路的根因，用上一条的 `log config` 打开 `authd` 的调试日志后再装一次。
 
 - **用户报告现象（2026-11-18 08:2x）**：在平板系统的 Terminal 中尝试安装 Command Line Tools（`xcode-select --install`），弹窗提示安装错误（找不到可用软件）。
 - **实机日志与探针证据**：
@@ -319,7 +341,7 @@
    1. **触控（要用户动手）**：单指点按、拖动、双指缩放、手掌压上去再抬起、整只手握住屏幕边缘再松开（`cd19` 出事前是两指按了 3.2 秒）。之后 `tablet-ssh.py 'sysctl -n kern.unixnu_touch_diag' | head -8`：抬手后不应有 `slot` 行，`over300` 应为 0，`quiet` 回到 8，`reference-frames` 在涨。放 3 秒以上等它休眠再点一下，看唤醒那几帧。`touch doze` 一行里 `wakes` 是上次请求休眠之后的帧数，`announced` 是最近一帧的类型（2 是休眠时的帧，4 是有触摸时的帧）。
    2. *(已完成)* **设置图标**：用户 16:18 确认侧边栏图标全部正常。剩一项没看：同一个插件第二次开机，`/private/var/db/unixnu/icon-cache-build` 不变、缓存不应再被清（开机后看 `/Library/Caches/com.apple.iconservices.store` 的修改时间是不是早于这次开机）。
    3. **长时间**：`cd19` 的 Finder 是登录后 3 分钟内崩的，幽灵触点是开机 13 分钟后出的；`cd20` 至少看过半小时再下结论。
-   4. 原来 `cd19` 要验的其余几项：终端装 Command Line Tools、`Privacy & Security` 密码弹窗、桌面没有黄色 `Data` 盘图标。
+   4. 原来 `cd19` 要验的其余几项：`Privacy & Security` 密码弹窗、桌面没有黄色 `Data` 盘图标。终端装 Command Line Tools：根因找到了（`/Library/Apple` 是只读链接），等用户在平板上跑 `scripts/tablet-fix-library-apple.sh` 再重装，命令在"待解决的新增实机问题记录"第 1 条；装成功后再改上游的种子脚本。
 4. **PR 的后续**（`UniXNU/ShengNovatekTouch#5`、`UniXNU/UniXNU#307`、`#308`，2026-11-18 开）：
    1. `#5` 合并后，在 `UniXNU-sheng` 开一个 PR：把 `drivers/ShengNovatekTouch` 的子模块指针挪到上游合并后的提交（上游常常压成一个提交，哈希会变，不能用本地的 `0b392ed`），`porting.toml` 触控那一条改成新的指针和规则，同一个 PR 或紧接着的 PR 带上 `kern.unixnu_touch_diag`（本地 `5386ce7`）。诊断读 `core.quiet_frames`，这个字段是 `#5` 才有的，所以排在指针之后；它改的 `BootDiagExport.c` 和还没合的 `UniXNU-sheng#130`（Wi-Fi 日志）是同一个文件，谁后合谁变基。
    2. 诊断进了设备仓库之后，文档页再补 `sysctl -n kern.unixnu_touch_diag` 那一段（本地 `df208f8` 里有，`#308` 没带）。
@@ -552,3 +574,10 @@
 - **定位结论**（详见"待解决的新增实机问题记录"第 5 条）：
   - 主板侧 WN8030 I2C 桥接芯片（`0x18`）全程正常（`stage = 7`、`i2c failures = 0`、`reloads = 0`、`frames = 8932`、`interrupts = 8219`），失灵发生在经 3 针磁吸 Pogo Pin 取电与通信的键盘壳内 MCU（Nanosic WN8012/176X，`0x38`，键盘矩阵与触控板均挂在其后）。
   - 根因由四处机制叠加：① 壳内 MCU 静默休眠/瞬时掉电上报 `0xa2` `frame[12] = 0x01`（`f.attached = -1` `"changing"`）并恢复 `0x03`（`f.attached = 1`）时，因未经过 `0x00` 物理断开，`kb->attached` 始终为 `true`，`KeyboardProbe.cpp:606` 跳过 `attachCover()` 与 `applyInputState()`，未重发 `WN8030_CMD_TOUCHPAD (0x21 = 1)`；② `ShengBattmgr.c:70` 对 `SHENG_BATTMGR_KEYBOARD_PLUGIN (0xe4 = 1)` 仅在 `keyboard_wanted` 跳变时发一次，ADSP/PMIC 在充放电切换或 39 次 `0x24` 认证未回复切掉 Pogo 供电后不会重开；③ `KeyboardService.h:40` 每 12 秒保活写 `0x25` 后 0 ms 无中断盲读 `0x4c`，叠加 2 分钟灭屏 `Set LED 0x2: 0` 连续无间隔发送 4 条 67 字节命令；④ `d8e8165` 将 `kCoverLog` 移入 `__DATA_CONST,__const` 导致 `os_log` 丢弃了 `sheng keyboard: cover ...` 诊断日志。物理分离再吸合强制走过 `0x00 → 0x03` 完整上电复位、PMIC 供电重开与 `0x21 = 1` 重发，故立即恢复。**代码修复尚未实施**。
+
+### 2026-11-18 18:28–18:50 `sudo installer` 同样失败；根因是 `/Library/Apple` 是只读链接，PackageKit 建不出沙箱目录
+
+- 用户经 `tablet-ssh.py -t` 把五个包下到平板的 `~/clt`，逐个 `sudo installer -verbose -pkg … -target /`，第一个包（`CLTools_Executables`）就报 "Authorization is required to install the packages."（平板时钟 02:33:58，On hardware）。我之前说这条路"多半能过授权这一关"，说错了。
+- 这一次 `authd` 明确给了权限，于是回头找错误 100 的其他出处，定位到 `PKInstallSandboxManager` 建沙箱仓库失败。结论、代码路径、平板上的对照和修复命令写在"待解决的新增实机问题记录"第 1 条开头的"根因"。
+- 新增 `scripts/tablet-fix-library-apple.sh`（只属于这台平板现有的 Data 卷，不提 PR）。主机演练通过，没上过机。演练时抓到一处：脚本注释里原来抄了一行带单引号的用法，整份脚本是夹在单引号里传给 `sh -c` 的，那一行会把引号提前闭合、让平板上的 shell 去执行注释里的命令替换。已经去掉，脚本头部写明不能出现单引号。
+- 我这边对平板只读；往平板写的命令（下载、`sudo installer`）都是用户自己跑的。
