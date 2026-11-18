@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 13:38
+更新时间：2026-11-18 13:55
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -8,18 +8,17 @@
 
 ## 现在的状态
 
-- **本机 12 GiB 层与两项系统图标修复已全部提交到本地默认分支**（核心 `UniXNU` `cd3e00f` +5、设备 `UniXNU-sheng` `214ab94` +4、固件 `uefi-sheng` `e8a70f33` +2，子模块 `AdrenoMetal` `0b9ed7d` 带 `0064` 与 16 字节 `IOSurface` 行对齐修复），所有提交均无 AI 署名。
+- **本机 12 GiB 层与四项系统层/内核层组件修复均已提交到本地默认分支，且已无需 `sudo` 编出并打包 `cd19` v4 内存启动镜像**（核心 `UniXNU` `bea0f51` +9、设备 `UniXNU-sheng` `4dbc47b` +5、固件 `uefi-sheng` `e8a70f33` +2，子模块 `AdrenoMetal` `0b9ed7d`、`ShengNovatekTouch` `d01f9f7`），所有提交均无 AI 署名。
 - **`cd18` 已上机验证（`boot-v4-payload.bigwin-cd18-rbcpu.img`）**：
   - 12 GiB 内存窗口（`hw.memsize = 10,141,614,080`）、原生 4K 代码签名（`bad 0 err 0`）、开机自动连 Wi-Fi 与 `kern.unixnu_wifi_log` 导出均实机通过。
   - **图标机制一（`iconservicesagent` 的 `CoreImage`/`MPS` 崩溃与 `null` 图标）实机验证修复通过**：`BootWatchdogPolicy.c` 内建 `exec-env=iconservicesagent:CI_ENABLE_MPS=0` 生效，`iconservicesagent` `runs = 1` 零崩溃，816 张位图压测 `0 failed`。
-- **图标机制二（设置侧边栏 `24pt@2x` 缺白色前景 SF Symbol）已完成代码修复并编出 `cd19` 基础载荷（`565f5e1f`），待打包 v4 镜像并上机验收**：
-  - 实机排除 `RenderBox` 假说后定位真因：`CoreImage` 的 `CIMetalTextureCreateFromPaddedIOSurface` 要求 `IOSurface` 行距整除 `iosurfaceReadOnlyTextureAlignmentBytes` / `iosurfaceTextureAlignmentBytes`，此前 `AdrenoMetal` 返回 `64` 导致非 64 倍数行距（如 `288`、`160`）被静默返回 `nil` 跳过缩放。改为 `16` 后平板进程内探针实测侧边栏 `ISGraphicSymbolResource` 图标由 `5/22` 提升至 **`22/22` 全部正常**。
-  - 新 `payload.img`（`565f5e1f`）已无需 `sudo` 构建完成；**`cd19` v4 启动镜像尚未打包、尚未上机（`Not run on hardware`）**。
-- **四项新增实机问题均已完成日志采集与 100% 根因定位（见"待解决的新增实机问题记录"）**：
-  1. **设备 Terminal 安装 Command Line Tools 报错**：已完成实机日志采集与 100% 根因定位（`/` 与独立挂载的 `/System/Volumes/Data` 不在同一 APFS `VolGroupUUID`，被 `IASFilesystemUtils` 判为外部卷拦截 `/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress`）。
-  2. **触摸屏任意位置点击时有概率触发 `Apps`（应用启动器）弹出**：已完成全量实机日志与 `WindowServer` `EventLogBinary` 触点解码，**100% 定位为 `TouchProbe.cpp` 的 3 秒 doze 模式与 `NvtTouchCore.c` 全局 `if (!peak_active)` 基线漂移跟踪相互锁死，导致长时间运行温升后触控矩阵局部漂移节点 `(row=0, col=4)` 越过阈值，在任意点击唤醒控制器时生成精确落到 Dock 栏 `Apps` 图标坐标 `(115, 1015)` 的幽灵触点**。
-  3. **`System Settings` → `Privacy & Security`（如 `Device Control and Data Access`）密码弹窗拒绝正确密码（而 `sudo` 与锁屏解锁均正常）**：已完成实机日志采集与 100% 根因定位——**并非密码不一致，而是密码到达校验步骤前就因内核缺少 `AppleCredentialManager` IOKit 服务导致 `coreauthd` 的 `ACMContextCreateWithFlags` 返回 `-5`（`Code=-10 "ACMContextCreate failed: -5"`），且 `Privacy & Security` 的 TCC 授权代理不像 `loginwindow` 那样降级到 OpenDirectory 校验，直接以 `accepted: 0` 拒绝未验凭据**。
-  4. **桌面壁纸黑屏**：已完成实机日志、`JetsamEvent` 与窗口栈采集并 100% 定位两段式根因——**一段（内存暴涨被杀）：锁屏播放 4K 10-bit HEVC 动态壁纸超过约 15–30 秒后，`QcomIris` 的 `VtHost.cpp` 因 `s->known[48]` 固定 48 槽上限丢弃第 49 个 `IOSurfaceID` 缓存，二次复用触发 `SurfaceLookup` `-536870206`（`stage 41`）并误置位 `s->holder` 永久旁路正常查找，转走 macOS 27 下返回空结果的 selector `0x22`（`stage 40`），且 `takeSurface` / `emitFrame` 在 `!s->replyHasSurface` 时未发 `Dfub`（`forgetSurfaces`）归还缓冲，导致每帧失控泄漏多个 `23.91 MiB` 4K P010 `IOSurface` 直至 `WallpaperAerialsExtension` 涨到 `12.25 GiB`（`3,211,637` 页）被 XNU Jetsam（`vm-pageshortage`）强杀；二段（桌面残留纯黑）：进程被杀 2 秒后解锁回桌面，`WallpaperAgent` 判定壁纸配置未变（`Computed lifecycle action nothing`）未拉起扩展，向死连接发属性更新报 `NSCocoaErrorDomain (4099)` 后释放离屏过渡窗口 `420`，桌面底层仅剩空的 `WindowManager` `"Wallpaper"` 容器窗口（`wid = 37`）而呈纯黑**；**代码修复尚未实施**。
+- **`cd19`（合入设置侧边栏图标 + CLT 卷组对等 + 触控温漂跟踪 + 内核 `AppleCredentialManager` 共四项系统层组件修复）已完成主机单测、内核（`94c0a29b`）与载荷（`26521e66`）重编，并打包好两份 v4 内存启动镜像（`s2` `eab8dcd8`、`sleep` `8e5ecc08`），待用户同意后 `fastboot boot` 上机验收（`Not run on hardware`）**：
+  1. **设置侧边栏 `24pt@2x` 缺白色前景 SF Symbol（`AdrenoMetal` `0b9ed7d` / `UniXNU` `cd3e00f`）**：`iosurfaceTextureAlignmentBytes` 与 `iosurfaceReadOnlyTextureAlignmentBytes` 返回 `16`；主机单测通过，平板进程内探针实测 `22/22` 侧边栏符号渲染正常。
+  2. **设备 Terminal 安装 Command Line Tools 报错 & 桌面黄色 `Data` 外置盘图标（`UniXNU` `e77c6b9`、`bea0f51`）**：新增 `macos-owner-volume-group.patch`（Data 底层块设备补 `Internal` + `MNT_DONTBROWSE` + `vfs_setmntsystemdata` + IORegistry `VolGroupUUID`/`RoleValue`/`gIOServicePlane` 双向子项关联 + 根卷共享容器可用空间与 `VOL_CAP_FMT_VOL_GROUPS`）；主机单测与 156 补丁构建通过，待 `cd19` 上机验收。
+  3. **触摸屏任意位置点击概率触发 Dock `Apps` 弹出（`ShengNovatekTouch` `d01f9f7` / `UniXNU-sheng` `4dbc47b` / `UniXNU` `5bfa8c2`）**：用活跃触点与手掌 `±3` 邻域外逐帧 `1/32` 跟踪 + 保护区内余数累积共模跟随替代全局 `if (!peak_active)`，并加 `area >= 2` 新触点耦合门限；4 套触控测试在 ASan+UBSan 下全绿并编入 `cd19` 内核，待上机验收。
+  4. **`System Settings` → `Privacy & Security` 密码弹窗拒绝正确密码（`UniXNU` `0d89526`）**：在 `profile.toml` 预链接纳入苹果原生 `com.apple.driver.AppleCredentialManager`（排除 `!com.apple.driver.AppleSEPManager`）并置 `adt.defaults.u32.insecure_hpr = 1` 启用无 SEP 内核态凭据引擎（`KE[0]`）；预链接零未解析符号编入 `cd19` 内核与设备树，待上机验收。
+- **另一项已定位待修的实机问题（见"待解决的新增实机问题记录"第 4 条）**：
+  - **桌面壁纸黑屏**：已完成实机日志、`JetsamEvent` 与窗口栈采集并 100% 定位两段式根因——**一段（内存暴涨被杀）：锁屏播放 4K 10-bit HEVC 动态壁纸超过约 15–30 秒后，`QcomIris` 的 `VtHost.cpp` 因 `s->known[48]` 固定 48 槽上限丢弃第 49 个 `IOSurfaceID` 缓存，二次复用触发 `SurfaceLookup` `-536870206`（`stage 41`）并误置位 `s->holder` 永久旁路正常查找，转走 macOS 27 下返回空结果的 selector `0x22`（`stage 40`），且 `takeSurface` / `emitFrame` 在 `!s->replyHasSurface` 时未发 `Dfub`（`forgetSurfaces`）归还缓冲，导致每帧失控泄漏多个 `23.91 MiB` 4K P010 `IOSurface` 直至 `WallpaperAerialsExtension` 涨到 `12.25 GiB`（`3,211,637` 页）被 XNU Jetsam（`vm-pageshortage`）强杀；二段（桌面残留纯黑）：进程被杀 2 秒后解锁回桌面，`WallpaperAgent` 判定壁纸配置未变（`Computed lifecycle action nothing`）未拉起扩展，向死连接发属性更新报 `NSCocoaErrorDomain (4099)` 后释放离屏过渡窗口 `420`，桌面底层仅剩空的 `WindowManager` `"Wallpaper"` 容器窗口（`wid = 37`）而呈纯黑**；**代码修复尚未实施**。
 
 ## 接手时先做
 
@@ -48,12 +47,12 @@
 
 ## 环境（2026-11-17 21:2x 到 21:4x 搭建，逐项核对过）
 
-**检出（2026-11-18 09:31 核对）**
+**检出（2026-11-18 13:55 核对）**
 
 | 目录 | 分支 | 提交 | 相对上游 |
 | --- | --- | --- | --- |
-| `UniXNU/` | `main` | `cd3e00f` | 比 `upstream/main`（`429d337`）超前 5 个提交；子模块 `Adreno740` 在 `fd7a0ca4`、`DarwinBoot` 在 `bdb6ff71`、`AdrenoMetal` 在 `local/copy-in-fix`（`0b9ed7d`，基于 `8c7f9502`） |
-| `UniXNU-sheng/` | `main` | `214ab94` | 比 `upstream/main`（`6c42e10`）超前 4 个提交；工作区里保留 9 个未暂存的本机根卷策略文件（不提交） |
+| `UniXNU/` | `main` | `bea0f51` | 比 `upstream/main`（`429d337`）超前 9 个提交；子模块 `Adreno740` 在 `fd7a0ca4`、`DarwinBoot` 在 `bdb6ff71`、`AdrenoMetal` 在 `local/copy-in-fix`（`0b9ed7d`，基于 `8c7f9502`） |
+| `UniXNU-sheng/` | `main` | `4dbc47b` | 比 `upstream/main`（`6c42e10`）超前 5 个提交；子模块 `ShengNovatekTouch` 在 `d01f9f7`；工作区里保留 9 个未暂存的本机根卷策略文件（不提交） |
 | `UniXNU-sm8550-common/` | `main` | `2dc650c` | 一致（0/0），和设备仓库 `feeds.toml` 钉的是同一个提交 |
 | `uefi-sheng/` | `sheng` | `e8a70f33` | 比 `upstream/sheng`（`b303410c`）超前 2 个提交；53 个子模块对齐（0 个 `+/-`），工作区干净，`SILICIUM_UEFI.fd` 已编出（3,145,728 字节） |
 
@@ -110,6 +109,9 @@
 | 本机工具 `local-tools/`（测试镜像、刷机、检查，带单测） | `84b25de` | 归档 `29e63b4..2130c59` 中 `local-tools/` 变更合并 | 本机，不提 PR |
 | Metal 修复 0064（拷贝时不碰没映射的页） | `6c5e1d8`（子模块 `AdrenoMetal` `0c9cc79`） | 归档 `471172b` / `685f37cf` | 要提 PR（查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`、`steelbrain/metal2vulkan` 全部提交与 PR，没有等价修复） |
 | `AdrenoMetal` `IOSurface` 纹理行对齐返回 `16`（修设置侧边栏 SF Symbol 缺失，带单测 `tools/test-iosurface-alignment.mm`） | `cd3e00f`（子模块 `AdrenoMetal` `local/copy-in-fix` `0b9ed7d`） | 新增（查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`、`steelbrain/metal2vulkan`、`rponeawa/metal2vulkan`，没有） | `cd19` 整包上机验收通过后提独立 PR |
+| 双语触控文档同步局部基线漂移跟踪与双节点起手门限 | `5bfa8c2` | 新增 | 随触控 PR 一并提交 |
+| `macos-owner-volume-group.patch`（owner System+Data 卷组对等、Data 内置盘属性、`MNT_DONTBROWSE`、`MNTK_SYSTEMDATA`、共享容器可用空间与 `VOL_CAP_FMT_VOL_GROUPS`） | `e77c6b9`、`bea0f51` | 新增（查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`，没有） | `cd19` 上机验收通过后提独立 PR |
+| `macos-27.3-26C5035r/profile.toml` 预链接 `AppleCredentialManager`（排除 `!AppleSEPManager`）并设 `adt.defaults.u32.insecure_hpr = 1`（带单测 `test_macos27_system_integration.py`） | `0d89526` | 新增（查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`，没有） | `cd19` 上机验收通过后提独立 PR |
 
 **设备 `UniXNU-sheng`**（基点 `upstream/main` `6c42e10`，Wi-Fi 模块保持上游 `f087c7d`）
 
@@ -119,6 +121,7 @@
 | Wi-Fi 日志导出 `kern.unixnu_wifi_log` | `ad17448` | 归档 `a28b056` | 等上游 PR #130；本机联调先带着 |
 | 在 `PE_builtin_boot_args` 内建 `exec-env=iconservicesagent:CI_ENABLE_MPS=0` | `203deb2` | 新增（查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`，没有） | `cd18` 已上机验证通过，可提独立 PR |
 | `porting.toml` 记录同步（`configuration`、`usb`、`network`、`packaging`、`diagnostics`） | `214ab94` | 新增 | 随本机层保留 |
+| `ShengNovatekTouch` 局部温漂基线跟随 + 保护区余数共模步进 + 双节点起手门限（修点击概率误弹 Dock `Apps`） | `4dbc47b`（子模块 `ShengNovatekTouch` `d01f9f7`） | 新增（查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`，没有） | `cd19` 上机验收通过后分别在 `ShengNovatekTouch` 与 `UniXNU-sheng` 提 PR |
 
 **固件 `uefi-sheng`**（基点 `upstream/sheng` `b303410c`）
 
@@ -143,7 +146,7 @@
 
 ## 待解决的新增实机问题记录
 
-### 1. 设备 Terminal 安装 Command Line Tools 报错（根因已 100% 定位，代码/脚本修复待实施）
+### 1. 设备 Terminal 安装 Command Line Tools 报错（根因已定位，系统层卷组修复已合入 `cd19`，待上机验收）
 
 - **用户报告现象（2026-11-18 08:2x）**：在平板系统的 Terminal 中尝试安装 Command Line Tools（`xcode-select --install`），弹窗提示安装错误（找不到可用软件）。
 - **实机日志与探针证据**：
@@ -154,9 +157,9 @@
   - `DistributionKit` 校验路径安全性时要求路径每级目录的 `st_dev` 等于根卷 `"/"` 或系统数据卷 `dataVolPath`，其中 `dataVolPath` 由 `IASUtilitiesCore` 的 `+[IASFilesystemUtils dataVolumePathGivenSystemPath:@"/"]` 解析。
   - `IASFilesystemUtils` 读取 `"/"` 的 APFS `VolGroupUUID`，只接纳**同一 APFS 容器内拥有相同 `VolGroupUUID` 的 Data 角色卷**。而 UniXNU 的分盘挂载方案（`macos-owner-data-firmlinks.patch`）中，`"/"` 为只读 OS 镜像容器，`/System/Volumes/Data` 挂载自独立块设备并由内核手工建立 `/usr/share/firmlinks`，二者不在同一 APFS Volume Group。
   - 因此 `dataVolumePathGivenSystemPath:@"-"` 返回 `nil`，经 firmlink 落到 Data 卷上的 `/tmp`（`/private/tmp`）、`/var`、`/Library`、`/Applications` 全被判为非受信外部卷，`fileExistsAtPath` 返回 `false`。
-- **下一步动作**：查重上游仓库后，在平板实测 `sudo installer -pkg` 直接安装 `142-50405` 子包时 `installd` / `PackageKit` 写入阶段是否同样受 `VolGroupUUID` 限制，据此决定实施 UniXNU 卷组层修复或官方 CLT 包安装方案。
+- **系统层修复与构建状态（`UniXNU` `e77c6b9`、`bea0f51`）**：查重 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*` 无同类修复后，新增 `macos-owner-volume-group.patch`，补齐 Data 底层块设备 `Internal`/`Virtual Interface`/`Solid State`、以 `MNT_DONTBROWSE` 挂载并置 `vfs_setmntsystemdata`、在 IORegistry 绑定共享 `VolGroupUUID`/`RoleValue`/`gIOServicePlane` 跨容器子项视图、并令 `/` 汇报共享数据卷容量与 `VOL_CAP_FMT_VOL_GROUPS`。主机单测与 `cd19` 内核构建通过，**上机验证：`Not run on hardware`（待 `cd19` `fastboot boot` 验收）**。
 
-### 2. 触摸屏任意位置点击有概率触发 `Apps`（应用启动器）弹出（日志采集与 100% 根因定位已完成，代码修复待实施）
+### 2. 触摸屏任意位置点击有概率触发 `Apps`（应用启动器）弹出（根因已定位，`ShengNovatekTouch` 修复已合入 `cd19`，待上机验收）
 
 - **用户报告现象（2026-11-18 09:34）**：在平板触摸屏任意位置点击时，有概率误触发 macOS `Apps`（应用启动器）弹出。
 - **上游查重**：查过 `UniXNU/*`（含 `UniXNU-sheng`、`ShengNovatekTouch`、`ShengHidInput`）、`CrossDarwin/*`、`rponeawa/*` 全部提交、PR 与 issue，没有同类修复。
@@ -177,10 +180,10 @@
      - **空闲时**：不进 `nvt_touch_process`，面板温漂期间 `reference` 完全冻结在开机初值；同时 doze 下不发 `type = 4` 帧，因此不碰屏幕时不会自发乱点。
      - **触摸时**：用户手指自身 `delta >= 900 >= 220` 令全局 `peak_active = 1`，连带禁止了其余远端安静节点的 `reference` 更新；且一旦温漂使任一热点节点越过 `220`，即便收到空闲帧也会因 `peak_active == 1` 永久锁死基线更新。
      - 当用户点击屏幕任意位置唤醒控制器输出 `type = 4` 矩阵时，已漂移到 `NVT_DOWN_THRESHOLD`（`300`）边缘的 `(row=0, col=4)` 节点随热噪声越过阈值 ≥2 帧，即生成落在 `(115, 1015)` Dock `Apps` 图标上的幽灵点击。
-- **下一步修复方向（待用户确认进入修复阶段后实施）**：
-  - 在 `NvtTouchCore.c` 将全局一刀切的 `if (!peak_active)` 基线更新改为**逐节点局部静默更新**（仅排除峰值及其邻域内的活跃触点区域，允许远离触点的安静/慢漂节点持续慢速跟随，并在长时间空闲唤醒后或发送 `0x19` idle baseline update / 重采样无触点基线时消除累积温漂），配合主机单测验证不吞真实长按手指且能收敛局部 >300 温漂。
+- **系统层修复与构建状态（`ShengNovatekTouch` `d01f9f7`、`UniXNU-sheng` `4dbc47b`、`UniXNU` `5bfa8c2`）**：
+  - 在 `NvtTouchCore` 用活跃触点与手掌 `±3` 节点保护区外逐帧 `1/32` 慢速跟随 + 保护区内带余数累积的共模跟随替代全局 `if (!peak_active)`，并要求新建触点满足 `area >= 2` 耦合节点门限。4 套主机测试在 ASan+UBSan 下全绿并已编入 `cd19` 内核，**上机验证：`Not run on hardware`（待 `cd19` `fastboot boot` 验收）**。
 
-### 3. `System Settings` → `Privacy & Security`（`Device Control and Data Access` 等）密码弹窗拒绝正确密码（日志采集与 100% 根因定位已完成，修复待实施）
+### 3. `System Settings` → `Privacy & Security`（`Device Control and Data Access` 等）密码弹窗拒绝正确密码（根因已定位，内核 `AppleCredentialManager` 集成已合入 `cd19`，待上机验收）
 
 - **用户报告现象（2026-11-18 11:00）**：在 `System Settings` → `Privacy & Security` → `Device Control and Data Access` 弹出的 `Modify Settings` 密码框中输入密码始终无法通过，表现为与 `sudo` 密码、锁屏解锁密码"不一致"（而 `sudo` 密码和锁屏密码相同且均可正常使用）。
 - **上游查重**：查过 `UniXNU/*`（含 `AppleKeyStoreState`）、`CrossDarwin/*`、`rponeawa/*` 全部仓库、提交、PR 与 issue，均无 `AppleCredentialManager` 实现或修复。
@@ -193,8 +196,8 @@
     2. `LocalAuthenticationRemoteService` 连接 `coreauthd`（PID `461`）建 `LAContext` 并调 `setCredential:type:-5` 编码口令；`coreauthd` 的 `LocalAuthenticationCore` 调用 `ACMLib` 查找内核 `AppleCredentialManager` IOKit 服务，连续返回 `ACMLib: init: returning, err = -5`、`ACMLib: ioKitTransport: returning, err = -5`、`ACMContextCreateWithFlags: returning, err = -5`（苹果原生 `AppleCredentialManager.kext` 依赖硬件 SEP，未纳入 `profile.toml` 预链接集合，且 UniXNU 尚无自有 `AppleCredentialManager` 组件，`ioreg` 与 `kmutil showloaded` 均无此服务）。
     3. `LocalAuthenticationRemoteService` 记录 `Not handling password verification.`，只能将未校验口令回传给 `SecurityPrivacyExtension`（PID `6617`）：`did submit unverified password` → `Asking delegate to process unverified credential from mechanism:1`。
     4. 修改受保护 TCC 项（如 `Device Control and Data Access`）时，`SecurityPrivacyExtension` 需要向 `tccd` 提交有效的 `LAContext.externalizedContext` 凭据句柄，没有实现 OpenDirectory 回退分支；其代理调 `externalizedContext`（`cid:28`、`cid:29`）再次因 `ACMContextCreate failed: -5` 返回 `0`，遂判定 **`Delegate processing of unverified credential from mechanism:1 accepted: 0`**，重置表单并重新聚焦密码框，UI 上表现为密码错误。
-- **下一步方向（待与用户确认优先级）**：
-  - 长期系统层修复需像 `AppleKeyStoreState` 一样在内核提供最小自有 `AppleCredentialManager` IOKit 服务与 user client（满足 `ACMLib` 的 `ioKitTransport` / 上下文与凭据句柄契约，配合 OpenDirectory 校验）；临时绕过具体应用的 TCC 授权需求（如 Clash Verge / 终端辅助功能或全盘访问）则在用户授权后可在命令行按需维护 TCC 数据库。
+- **系统层修复与构建状态（`UniXNU` `0d89526`）**：
+  - 核验 `26C5035r` `kernelcache.decompressed` 发现苹果原生 `com.apple.driver.AppleCredentialManager` 自带完整内核态 C 凭据引擎（`KE[0]`），仅经 `OSDynamicCast` 元类引用 `AppleSEPManager`，且 `ACMKernelUtils::useSEPDevice()` 在 `/defaults/insecure_hpr == 1` 时返回 `false` 切入无 SEP 内核引擎模式。已在 `profile.toml` 预链接纳入 `com.apple.driver.AppleCredentialManager`（排除 `!com.apple.driver.AppleSEPManager`，0 未解析闭包引用）并设 `adt.defaults.u32.insecure_hpr = 1`，保留 OpenDirectory 真实口令校验。主机单测与 `cd19` 内核/载荷构建通过，**上机验证：`Not run on hardware`（待 `cd19` `fastboot boot` 验收）**。
 
 ### 4. 平板桌面壁纸黑屏（日志采集与 100% 根因定位已完成，代码修复待实施）
 
@@ -223,13 +226,13 @@
 ## 接下来
 
 1. *(已完成)* 重放 12 GiB 本机层与 `BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0`，构建 `cd18` 并在实机验证 12 GiB 窗口、Wi-Fi 与图标机制一修复通过。
-2. *(已完成代码与载荷，待打包镜像)* 完成 `AdrenoMetal` 16 字节 `IOSurface` 行对齐修复与单测（`0b9ed7d` / `cd3e00f`），构建 `cd19` 基础 `payload.img`（`565f5e1f`）。
-3. **按用户确认的优先级推进四项已定位实机问题的修复（可与 `cd19` 合并打包后再重启上机）**：
-   - **触控温漂误弹 `Apps`**：在 `NvtTouchCore.c` 修复局部静默基线漂移跟踪死锁并补齐主机单测；
-   - **Command Line Tools 安装报错**：实测 `sudo installer -pkg` 或实施卷组层修复，打通 CLT 与 Homebrew 安装；
-   - **`Privacy & Security` `LocalAuthentication` 弹窗**：评估内核最小 `AppleCredentialManager` 服务实现或按需提供命令行 TCC 授权方案；
-   - **锁屏 4K HEVC 动态壁纸 `VtHost.cpp` `IOSurface` 失控泄漏致桌面壁纸黑屏**：修复 `VtHost.cpp` 的 `s->known[48]` 上限、`s->holder` 误置位锁死及 `!s->replyHasSurface` 漏发 `Dfub` 泄漏。
-4. **打包下一版 v4 内存启动镜像并上机验收**：另存只读基础载荷，用 `local-tools/` 生成启动镜像并记录溯源；获用户当次明确同意后 `fastboot boot`，清理两处 `com.apple.iconservices.store` 旧缓存，验收设置侧边栏 28/28 图标与新增修复。
+2. *(已完成主机修复与 `cd19` 打包，待上机验收)* 完成以下四项系统层组件修复、全套主机测试、内核（`94c0a29b`）与载荷（`26521e66`）无 `sudo` 重编，并已打包出 `boot-v4-payload.bigwin-cd19-s2.img`（`eab8dcd8`）与 `boot-v4-payload.bigwin-cd19-sleep.img`（`8e5ecc08`）：
+   - `AdrenoMetal` 16 字节 `IOSurface` 行对齐（`0b9ed7d` / `cd3e00f`）；
+   - `ShengNovatekTouch` 局部静默基线温漂跟踪与双节点起手门限（`d01f9f7` / `4dbc47b` / `5bfa8c2`）；
+   - `macos-owner-volume-group.patch` 系统/数据卷组对等、内置盘属性与根卷容器空间映射（`e77c6b9`、`bea0f51`）；
+   - 内核预链接 `AppleCredentialManager` 无 SEP 引擎（`0d89526`）。
+3. **`cd19` 上机内存启动验收（需用户当次明确同意 `fastboot boot`）**：核查槽位与电量后加载 `cd19-s2`（或 `cd19-sleep`），清理两处 `com.apple.iconservices.store` 旧缓存，逐项实机验证：① 设置侧边栏全部图标正常显示白色 SF Symbol 且桌面无黄色 `Data` 外置盘图标；② `IASFilesystemUtils` 双向识别 `/` ↔ `/System/Volumes/Data`、`df -h /` 汇报共享空间、Terminal 安装 Command Line Tools 通过；③ `Privacy & Security` 密码弹窗以真实管理员口令正常通过；④ 触控长时间温升无误弹 `Apps`。
+4. **修复第 4 项新增实机问题（锁屏 4K HEVC 动态壁纸 `VtHost.cpp` `IOSurface` 失控泄漏致桌面壁纸黑屏）**：按用户确认推进 `UniXNU-sheng` `VtHost.cpp` 的 `s->known[48]` 上限、`s->holder` 误置位锁死及 `!s->replyHasSurface` 漏发 `Dfub` 修复。
 5. 归档时没做完的其余事项（细节在归档的 `HANDOFF.md` "cd17 构建成功"一条）：
    - 连着网时 5 GHz 那一批 9 个信道的扫描每次都被固件拒绝（`received scan start failure event`，`status 9`），连在 2.4 GHz 上时列表里的 5 GHz 网络一分钟后消失。
    - 信道在扫描请求发出时就记成"扫过"，失败也照记，20 秒内不重试。先看上游收进去的版本里还有没有这个毛病。
@@ -343,3 +346,18 @@
 - **定位结论**：
   - **触发直接原因**：用户解锁前锁屏界面由 `WallpaperAerialsExtension`（PID `447`）通过 `VtParavirt` → `VtHost` → `QcomIris` 连续播放 4K 10-bit HEVC 动态壁纸（会话 `vt 16`，`21:16:12`–`21:17:29` PST）；运行约 `28 s` 后 `VtHost.cpp` 的 `s->known[48]` 槽满丢弃第 49 个 `IOSurfaceID` 缓存，二次复用报 `stage 41`（`-536870206`）并误设 `s->holder` 永久旁路 selector `4` 查找，转走返回全零结构体的 selector `0x22`（`stage 40`），叠加 `takeSurface` / `emitFrame` 在 `!s->replyHasSurface` 时漏发 `Dfub` 归还缓冲，导致每帧失控新建并泄漏 `23.91 MiB` 的 4K P010 `IOSurface`，48 秒内累积约 `525` 个表面（`rpages = 3,211,637` ≈ `12.25 GiB`，`mem_regions = 750`），耗尽压缩池与交换区后在 `21:17:29.132` PST 被 XNU Jetsam（`vm-pageshortage`）强杀。
   - **黑屏持续原因**：2 秒后（`21:17:33.148` PST）解锁切回桌面时，`WallpaperAgent`（PID `431`）因壁纸配置项未变判定 `Computed lifecycle action nothing`，未重新拉起已死的 `WallpaperAerialsExtension`，仅向失效连接发属性更新并报错 `NSCocoaErrorDomain (4099)`，随后释放离屏窗口 `420`；当前 `WallpaperAgent` 无任何窗口，桌面图标层下仅剩空的 `WindowManager` `"Wallpaper"` 背景容器窗口（`wid = 37`）而显示纯黑。**代码修复尚未实施**。
+
+### 2026-11-18 12:30–13:55 三项系统层组件修复落地、全套测试与 `cd19` 无 `sudo` 完整构建打包
+
+- **用户决策**：明确要求按**系统层组件**实施三项新增实机问题的修复（计划已落盘 `docs/superpowers/plans/2026-11-18-system-fixes-touch-clt-acm.md`）。
+- **代码实现与分仓提交（全部 TDD 先红后绿、零 AI 署名）**：
+  1. **触控温漂幽灵点击修复**：`ShengNovatekTouch` `d01f9f7`（`UniXNU-sheng` `4dbc47b`、`UniXNU` 文档 `5bfa8c2`）在 `NvtTouchCore` 实现活跃触点/手掌 `±3` 保护区外逐帧 `1/32` 跟踪、保护区内 Bresenham 余数累积共模步进、以及 `area >= 2` 起手耦合面积门限；`geni-spi`、`nvt-protocol`、`touch-core`、`touch-board` 4 套测试在 ASan+UBSan 下全绿，`porting-record.py check` 18 项通过。
+  2. **owner System + Data APFS Volume Group 对等修复**：`UniXNU` `e77c6b9`、`bea0f51` 新增 `macos-owner-volume-group.patch`（`bsd/kern/kern_exec.c`、`iokit/bsddev/IOKitBSDInit.cpp`、`bsd/vfs/{vfs_subr.c,vfs_syscalls.c,vfs_attrlist.c}`），补齐 Data 底层块设备 `Internal`/`Virtual Interface`/`Solid State`、以 `MNT_DONTBROWSE` 挂载并置 `vfs_setmntsystemdata`（`MNT_EXT_ROOT_DATA_VOL`）、绑定共享 `VolGroupUUID`/`RoleValue`（`1`/`64`）/`Role`（`System`/`Data`）/`VolGroupMntFromName` 与 `gIOServicePlane` 跨容器子项关联、以及根卷共享数据卷可用空间与 `VOL_CAP_FMT_VOL_GROUPS`（关机卸载 Data 自动回退）。
+  3. **内核 `AppleCredentialManager` 无 SEP 引擎集成**：`UniXNU` `0d89526` 在 `macos-27.3-26C5035r/profile.toml` 预链接纳入苹果原生 `com.apple.driver.AppleCredentialManager`（排除 `!com.apple.driver.AppleSEPManager`）并设 `adt.defaults.u32.insecure_hpr = 1`，新增单测 `tests/macos/test_macos27_system_integration.py`。
+- **主机回归与 `cd19` 构建核验（严格区分层级）**：
+  - **主机测试通过**：`tests/macos`（43）、`tests/build`（43）、`tests/terminal`（45，跳过 1）、`test_boot_template.py`（13）、`kits/XnuPrelink`（65）、`local-tools/tests`（103）、`tests/codesign/test_text_fixup.py`（9）、`check-unixnu.py`（PASS）、`docs` `npm run build`（通过）。
+  - **无 `sudo` 内核与载荷构建通过**：`./unixnu build kernel --os macos-27` 与 `./unixnu build payload --os macos-27` 退出码 `0`（31 份日志零异常错误）。产出 `kernel.macho`（`94c0a29b`，另存只读 `kernel.macho.cd19-94c0a29b`）与 `payload.img`（`26521e66`，另存只读 `payload.cd19-base.img`），核验内含 `AppleCredentialManager`（无 `AppleSEPManager`）、全部 7 个卷组与空间符号、`_nvt_touch_process`、`/defaults/insecure_hpr = 1`、9 GiB 窗口及 `AdrenoMetal` `0b9ed7d`。
+  - **两份 `cd19` v4 内存启动镜像（`UniXNU/out/flash/`，`bootimg-contents.py` 核对一致，溯源 `cd19-build.json`、`cd19-images.json`）**：
+    1. `boot-v4-payload.bigwin-cd19-s2.img`（`eab8dcd8`，载荷 `d2dbfafa`）：9 GiB 窗口标准镜像（`enable-jobs=com.openssh.sshd`）。
+    2. `boot-v4-payload.bigwin-cd19-sleep.img`（`8e5ecc08`，载荷 `f79168d5`）：9 GiB 窗口睡眠/低日志镜像（`enable-jobs=com.openssh.sshd platform-sleep=1 platform-sleep-wake-after=60 darkwake=1`，`debug=334`，去 `log-gpu`）。
+  - **上机验证**：`Not run on hardware`（待用户当次明确同意后执行 `fastboot boot` 上机验收）。

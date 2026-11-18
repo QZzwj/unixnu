@@ -21,11 +21,11 @@
 - Modify: `UniXNU-sheng/porting.toml`
 - Modify: `UniXNU/docs/drivers/sheng-novatek-touch.md`, `UniXNU/docs/zh/drivers/sheng-novatek-touch.md`
 
-- [ ] **Step 1 (Red)**: 在 `Test/touch-core.c` 新增两项合成矩阵回归用例：
+- [x] **Step 1 (Red)**: 在 `Test/touch-core.c` 新增两项合成矩阵回归用例：
   1. 存在驻留手指 `(20, 30)` 按住期间，面板其余区域发生 `+400` 慢速温漂——验证远端节点 `reference` 持续收敛而驻留手指不被吸收、坐标偏移 `< 20`；
   2. 模拟长时静置后 `(row=0, col=4)` 已漂移至 `250` 及单节点热刺 `340` 时用户在 `(20, 30)` 多次点击——验证 `(row=0, col=4)` 不产生第 2 个触点且基线在点击及抬指帧内收敛归零。编译运行确认旧代码失败（红灯）。
-- [ ] **Step 2 (Green)**: 在 `NvtTouchCore.h` 定义 `NVT_REF_PROTECT_SPAN 4` 与 `NVT_MIN_ONSET_AREA 2`；在 `NvtTouchCore.c` 要求新触点激活满足 `found[c].area >= NVT_MIN_ONSET_AREA`，并在触点与手掌识别后对所有不在活跃 `slot` / 手掌峰值 `±NVT_REF_PROTECT_SPAN` 邻域内的节点执行 `1/NVT_REFERENCE_RATE` 基线跟随（保留 `peak_active` 供局部掉帧保持判断）。
-- [ ] **Step 3 (Verify & Commit)**: 运行 `clang -Wall -Wextra -Werror` 编译并执行 `Test/touch-core.c` 通过（绿灯）；更新 `README.md`、`UniXNU-sheng/porting.toml` 并跑通 `porting-record.py check`；在 `ShengNovatekTouch` 与 `UniXNU-sheng` 分别提交（零 AI 署名）。
+- [x] **Step 2 (Green)**: 在 `NvtTouchCore.h` 定义 `NVT_REF_PROTECT_SPAN 3`、`NVT_MIN_ONSET_AREA 2` 与 `long common_rem`；在 `NvtTouchCore.c` 要求新触点激活满足 `found[c].area >= NVT_MIN_ONSET_AREA`，并在触点与手掌识别后对不在活跃 `slot` / 手掌峰值 `±NVT_REF_PROTECT_SPAN` 邻域内的节点执行 `1/NVT_REFERENCE_RATE` 基线跟随，对保护区内节点施加带余数累积的共模步进（保留 `peak_active` 供局部掉帧保持判断）。
+- [x] **Step 3 (Verify & Commit)**: 运行 `clang -Wall -Wextra -Werror -fsanitize=address,undefined` 编译并执行全部 4 套触控主机测试通过（绿灯）；更新 `README.md`、`UniXNU-sheng/porting.toml` 并跑通 `porting-record.py check`；在 `ShengNovatekTouch`（`d01f9f7`）与 `UniXNU-sheng`（`4dbc47b`）分别提交（零 AI 署名）。
 
 ---
 
@@ -33,15 +33,15 @@
 
 **Files:**
 - Create: `UniXNU/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-owner-volume-group.patch`
-- Modify: `UniXNU/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/series`
-- Modify: `UniXNU/tests/macos/`（新增补丁与配置校验单测）
+- Modify: `UniXNU/profiles/os/macos-27.3-26C5035r/patches/xnu/series`
+- Create: `UniXNU/tests/macos/test_macos27_system_integration.py`
 
-- [ ] **Step 1 (Red)**: 在 `UniXNU/tests/macos/` 新增主机测试，断言 `macos-27.3-26C5035r` 补丁序列包含 `macos-owner-volume-group.patch`，且补丁覆盖 `vfs_setmntsystemdata`、IORegistry `VolGroupUUID` / `RoleValue`（`1` & `64`）/ `Physical Interconnect Location` 以及根 union 空间映射。运行确认失败（红灯）。
-- [ ] **Step 2 (Green)**: 基于 `tree/.cache/xnu-work` 编写 `macos-owner-volume-group.patch`：
-  1. `bsd/kern/kern_exec.c`：在 `native_owner_macos_data_prepare` 完成 firmlinks 后调用 `vfs_setmntsystemdata(data_mount)` 并调用 `native_owner_macos_volume_group` 绑定根卷（含上层 SystemOS union 与下层 OS 根卷）与 Data 卷的 IORegistry 属性与容器可见性；
-  2. `iokit/Kernel/IOBSD.cpp`：实现 `native_owner_macos_volume_group`，按 `BSD Name` 查找 `AppleAPFSVolume`，写入共享 `VolGroupUUID`（取 Data 卷 `UUID`）、`RoleValue`（`1` / `64`）、`Role`（`System` / `Data`）、`VolGroupMntFromName`，为 Data 底层 `IOBlockStorageDevice` 补齐缺失的 `Internal` / `Solid State` 属性，并在 `gIOServicePlane` 将 System 与 Data 卷互相挂入对方 `AppleAPFSContainer` 子集合（保留各自 `parents[0]` 不变）；
-  3. `bsd/vfs/vfs_subr.c`、`bsd/vfs/vfs_syscalls.c`、`bsd/vfs/vfs_attrlist.c`：提供 `native_owner_root_space` 辅助函数，在锁安全地遍历 `mountlist` 找到活动 `MNTK_SYSTEMDATA` 挂载时，将根 union `"/"` 的 `f_blocks` / `f_bfree` / `f_bavail` 与 `ATTR_VOL_SIZE` / `ATTR_VOL_SPACEFREE` / `ATTR_VOL_SPACEAVAIL` 映射为数据卷容器空间（关机卸载 Data 后自动回退为根卷自身统计值）。
-- [ ] **Step 3 (Verify)**: 运行 `./unixnu status --json --os macos-27` 与 `tests/macos` 主机单测确认通过（绿灯）。
+- [x] **Step 1 (Red)**: 在 `UniXNU/tests/macos/test_macos27_system_integration.py` 新增主机测试，断言 `macos-27.3-26C5035r` 补丁序列包含 `macos-owner-volume-group.patch`，且补丁覆盖 `MNT_DONTBROWSE`、`vfs_setmntsystemdata`、IORegistry `VolGroupUUID` / `RoleValue`（`1` & `64`）/ `Physical Interconnect Location`、`VOL_CAP_FMT_VOL_GROUPS` 以及根 union 空间映射。运行确认失败（红灯）。
+- [x] **Step 2 (Green)**: 基于预组装 XNU 源码树导出 `macos-owner-volume-group.patch`：
+  1. `bsd/kern/kern_exec.c`：在 `native_owner_macos_data_prepare` 挂载前调用 `native_owner_macos_data_device_internal`，以 `MNT_DONTBROWSE` 挂载 `/System/Volumes/Data`，完成 firmlinks 后调用 `vfs_setmntsystemdata(data_mount)` 与 `native_owner_macos_volume_group`；
+  2. `iokit/bsddev/IOKitBSDInit.cpp`：实现 `native_owner_macos_data_device_internal` 与 `native_owner_macos_volume_group`，按 `BSD Name` 查找 `AppleAPFSVolume`，写入共享 `VolGroupUUID`（取 Data 卷 `UUID`）、`RoleValue`（`1` / `64`）、`Role`（`System` / `Data`）、`VolGroupMntFromName`，为 Data 底层 `IOBlockStorageDevice` 补齐缺失的 `Internal` / `Virtual Interface` / `Solid State` 属性，并在 `gIOServicePlane` 将 Data 与上层活跃 System 卷互相挂入对方 `AppleAPFSContainer` 子集合（保留各自 `parents[0]` 不变）；
+  3. `bsd/vfs/vfs_subr.c`、`bsd/vfs/vfs_syscalls.c`、`bsd/vfs/vfs_attrlist.c`：提供 `native_owner_root_space` / `native_owner_root_vfsattr` / `VOL_CAP_FMT_VOL_GROUPS`，在锁安全地遍历 `mountlist` 找到活动 `MNTK_SYSTEMDATA` 挂载时，将根 union `"/"` 的容量与可用空间映射为数据卷容器空间（关机卸载 Data 后自动回退为根卷自身统计值）。
+- [x] **Step 3 (Verify)**: 运行 `./unixnu status --json --os macos-27`（156 补丁全序列校验通过）与 `tests/macos` 主机单测确认通过（绿灯），提交 `e77c6b9`、`bea0f51`。
 
 ---
 
@@ -50,11 +50,11 @@
 **Files:**
 - Modify: `UniXNU/profiles/os/macos-27.3-26C5035r/profile.toml`
 - Modify: `UniXNU/docs/drivers/sheng-novatek-touch.md`, `UniXNU/docs/zh/drivers/sheng-novatek-touch.md`
-- Modify: `UniXNU/tests/macos/`
+- Modify: `UniXNU/tests/macos/test_macos27_system_integration.py`
 
-- [ ] **Step 1 (Red)**: 在 `tests/macos` 单测中断言 `profile.toml` 的 `kernel.prelink.roots` 包含 `com.apple.driver.AppleCredentialManager` 与 `!com.apple.driver.AppleSEPManager`，且 `adt.defaults.u32.insecure_hpr == 1`。运行确认失败（红灯）。
-- [ ] **Step 2 (Green)**: 更新 `UniXNU/profiles/os/macos-27.3-26C5035r/profile.toml` 写入上述配置并附上清晰英文工程注释；同步更新 `UniXNU/docs` 双语触控文档说明局部基线跟踪与耦合面积门限。
-- [ ] **Step 3 (Verify & Commit)**: 跑通 `UniXNU` 全套主机单测（`tests/build`、`tests/macos`、`tests/terminal`、`kits/XnuPrelink`、`local-tools/tests`、`docs` `npm run build`），在 `UniXNU` 分主题干净提交（零 AI 署名）。
+- [x] **Step 1 (Red)**: 在 `tests/macos` 单测中断言 `profile.toml` 的 `kernel.prelink.roots` 包含 `com.apple.driver.AppleCredentialManager` 与 `!com.apple.driver.AppleSEPManager`，且 `adt.defaults.u32.insecure_hpr == 1`。运行确认失败（红灯）。
+- [x] **Step 2 (Green)**: 更新 `UniXNU/profiles/os/macos-27.3-26C5035r/profile.toml` 写入上述配置并附上清晰英文工程注释；同步更新 `UniXNU/docs` 双语触控文档说明局部基线跟踪与耦合面积门限。
+- [x] **Step 3 (Verify & Commit)**: 跑通 `UniXNU` 全套主机单测（`tests/build` 43、`tests/macos` 43、`tests/terminal` 45、`kits/XnuPrelink` 65、`local-tools/tests` 103、`docs` `npm run build`），在 `UniXNU` 分主题干净提交（`5bfa8c2`、`0d89526`，零 AI 署名）。
 
 ---
 
@@ -64,7 +64,7 @@
 - Build outputs in `/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/` and `UniXNU/out/flash/`
 - Modify: `HANDOFF.md`, `walkthrough.md`
 
-- [ ] **Step 1**: 只读预挂 OS DMG 到 `/tmp/unixnu-os-26C5035r`，在 `UniXNU/` 执行 `./unixnu build kernel --os macos-27 --data-ramdisk <output>/runtime/data.dbr` 与 `./unixnu build payload --os macos-27 --data-ramdisk <output>/runtime/data.dbr`，卸载临时 DMG；补跑 `tests/codesign/test_text_fixup.py`。
-- [ ] **Step 2**: 校验新 `kernel.macho` 与 `payload.img`：确认 `__PRELINK_INFO` 含 `com.apple.driver.AppleCredentialManager`、符号表含 `_native_owner_macos_volume_group` 与更新后的 `_nvt_touch_process`、ADT `/defaults` 含 `insecure_hpr = 1`、GPU 运行时含 `AdrenoMetal` `0b9ed7d`（16 字节 `IOSurface` 对齐）。
-- [ ] **Step 3**: 另存只读基础载荷 `payload.cd19-base.img`，用 `local-tools/` 打包 `boot-v4-payload.bigwin-cd19-s2.img` 与 `boot-v4-payload.bigwin-cd19-sleep.img`，写出溯源 JSON 并通过 `bootimg-contents.py` 校验。
-- [ ] **Step 4**: 更新并提交 `HANDOFF.md`（主机测试与编译通过标注清楚，硬件项如实标 `Not run on hardware`），向用户汇报构建产物并征求当次 `fastboot boot` 上机验收许可。
+- [x] **Step 1**: 只读预挂 OS DMG 到 `/tmp/unixnu-os-26C5035r`，在 `UniXNU/` 执行 `./unixnu build kernel --os macos-27 --data-ramdisk <output>/runtime/data.dbr` 与 `./unixnu build payload --os macos-27 --data-ramdisk <output>/runtime/data.dbr`，卸载临时 DMG；补跑 `tests/codesign/test_text_fixup.py`（9/9 OK）。
+- [x] **Step 2**: 校验新 `kernel.macho`（`94c0a29b`）与 `payload.img`（`26521e66`）：确认 `__PRELINK_INFO` 含 `com.apple.driver.AppleCredentialManager`（排除 `AppleSEPManager`）、符号表含 `_native_owner_macos_volume_group` / `_native_owner_root_space` / `_nvt_touch_process`、ADT `/defaults` 含 `insecure_hpr = 1` 且 `/chosen` 保持 9 GiB 窗口、GPU 运行时含 `AdrenoMetal` `0b9ed7d`（16 字节 `IOSurface` 对齐）。
+- [x] **Step 3**: 另存只读 `kernel.macho.cd19-94c0a29b` 与 `payload.cd19-base.img`，用 `local-tools/` 打包 `boot-v4-payload.bigwin-cd19-s2.img`（`eab8dcd8`）与 `boot-v4-payload.bigwin-cd19-sleep.img`（`8e5ecc08`），写出 `cd19-build.json` / `cd19-images.json` 溯源并通过 `bootimg-contents.py` 校验。
+- [x] **Step 4**: 更新并提交 `HANDOFF.md`（主机测试与编译通过标注清楚，硬件项如实标 `Not run on hardware`），向用户汇报构建产物并征求当次 `fastboot boot` 上机验收许可。
