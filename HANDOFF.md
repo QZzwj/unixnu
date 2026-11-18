@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 16:12
+更新时间：2026-11-18 16:19
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -8,7 +8,7 @@
 
 ## 现在的状态
 
-- **`cd20-s2` 正在平板上跑**（用户同意后 2026-11-18 15:48 `fastboot boot`，只从内存启动；启动前槽位 a、重试次数 6、4062 mV）。开机头 4 分钟远程看到的：空闲时没有触点、一次触摸抬起后没有幽灵触点、Finder 和终端没有新的崩溃报告、`osascript` 能用、图标缓存被清掉并在重建。开机 21 分钟时（已过 `cd19` 出事的 13 分钟）：42 次抬指、最多 3 个峰，抬起后都没有残留触点，空闲差值在 ±15 以内，没有新的崩溃报告。**还没验的**：设置里的图标是不是都出来了（屏幕截不了，用户还没说）、两小时以上的温漂（旧规则是开机约 2 小时后才出固定位置的幽灵触点）。细节见"记录"里 15:48 和 16:10 两条。**三项改动已给官方开 PR**：`UniXNU/ShengNovatekTouch#5`（触控基线）、`UniXNU/UniXNU#307`（图标缓存任务）、`UniXNU/UniXNU#308`（触控文档）。它是 `cd19b` 的源码加三项改动：
+- **`cd20-s2` 正在平板上跑**（用户同意后 2026-11-18 15:48 `fastboot boot`，只从内存启动；启动前槽位 a、重试次数 6、4062 mV）。开机头 4 分钟远程看到的：空闲时没有触点、一次触摸抬起后没有幽灵触点、Finder 和终端没有新的崩溃报告、`osascript` 能用、图标缓存被清掉并在重建。开机 21 分钟时（已过 `cd19` 出事的 13 分钟）：42 次抬指、最多 3 个峰，抬起后都没有残留触点，空闲差值在 ±15 以内，没有新的崩溃报告。**设置图标：用户 16:18 确认全部正常**（用户原话："设置图标都正常了"）。**还没验的**：两小时以上的温漂（旧规则是开机约 2 小时后才出固定位置的幽灵触点）、同一个插件第二次开机时缓存应当保留。细节见"记录"里 15:48、16:10、16:18 三条。**三项改动已给官方开 PR**：`UniXNU/ShengNovatekTouch#5`（触控基线）、`UniXNU/UniXNU#307`（图标缓存任务）、`UniXNU/UniXNU#308`（触控文档）。它是 `cd19b` 的源码加三项改动：
   1. **触控基线**：只在没有触摸的帧里更新（`ShengNovatekTouch` `0b392ed`，`UniXNU-sheng` `c84b64b`），取代让触控失灵的 `d01f9f7`。
   2. **触控实时诊断**：`sysctl -n kern.unixnu_touch_diag`（`UniXNU-sheng` `5386ce7`），输出触控线程的一帧：计数、休眠计数、触点、每个节点相对基线的差值。
   3. **图标缓存自动失效**：GPU 插件的构建记录变了就在开机时清两处 `com.apple.iconservices.store`（`UniXNU` `e1fec27`）。
@@ -152,6 +152,7 @@
    - 修复前生成的空白符号 `48×48` 图是合法 `CGImage`，已被写入 `/var/folders/.../com.apple.iconservices.store` 与 `/Library/Caches/com.apple.iconservices.store`。`cd19` 启动后须清理这两处缓存并重启 `iconservicesagent` / `System Settings`。
    - **`cd19` 上没有清过**（2026-11-18 15:10 核对）：系统那一处有 1302 项、要 root 才能动；用户那一处的 `store.index` 还是 11-16 的；上游的自动清理只在实验室模式的 `scripts/macos-lab/daemon.sh` 里，手动会话（`/private/var/ngpu/test/share/manual-session` 为 `1`）在那之前就退出，平板上也没有 `/private/var/db/unixnu-lab`。所以 `cd19` 的插件虽然已经是 `0b9ed7d`（平板上 `gpu-build.json` 的 `component` 核对过），设置里看到的仍是修复前存下的空白图。
    - **改成开机自动做**：`UniXNU` `e1fec27` 给桌面镜像加了 root 开机任务 `org.unixnu.icon-cache.generation`，`gpu-build.json` 的 SHA-256 和上次记的不一样就删这两处缓存、重启 `iconservicesagent` / `iconservicesd`（查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`：只有上面那个实验室脚本，没有手动会话用的）。主机测试通过，Not run on hardware。首次带这个任务开机一定会清一次。清的时候 Dock、Finder 已经起来了，它们手里的旧图要 `killall Dock Finder` 或重新登录才换。
+   - **`cd20` 上证实了**（2026-11-18 16:18，On hardware）：`cd19` 和 `cd20` 两次开机平板上的 `gpu-build.json` 逐字段相同（22 个字段，`component` 都是 `0b9ed7d8…`），`cd19` 带着旧缓存时设置侧边栏仍有空白底板，`cd20` 开机任务清掉缓存后用户看到全部正常。所以 `cd19` 上剩下的空白确实是旧缓存里的图，不是渲染。两次开机之间内核也变了（卷组修正），这一点没有单独排除，但它不碰图标渲染。
 
 ## 待解决的新增实机问题记录
 
@@ -250,13 +251,13 @@
 2. *(已完成)* `cd19` 的四项改动：上机后触控（`d01f9f7`）和卷组（`e77c6b9`/`bea0f51`）两项出了故障，见"现在的状态"；`AdrenoMetal` 行对齐（`0b9ed7d`）在平板上核对过已装上；`AppleCredentialManager`（`0d89526`）服务在，密码弹窗没验。
 3. **`cd20` 上机验收（进行中，15:48 起在跑）**。已经看过的写在"记录"里 15:48 那一条，剩下的：
    1. **触控（要用户动手）**：单指点按、拖动、双指缩放、手掌压上去再抬起、整只手握住屏幕边缘再松开（`cd19` 出事前是两指按了 3.2 秒）。之后 `tablet-ssh.py 'sysctl -n kern.unixnu_touch_diag' | head -8`：抬手后不应有 `slot` 行，`over300` 应为 0，`quiet` 回到 8，`reference-frames` 在涨。放 3 秒以上等它休眠再点一下，看唤醒那几帧。`touch doze` 一行里 `wakes` 是上次请求休眠之后的帧数，`announced` 是最近一帧的类型（2 是休眠时的帧，4 是有触摸时的帧）。
-   2. **设置图标（要用户看）**：打开系统设置看侧边栏。Dock / Finder 是在缓存清掉之后才起来的，这次不用 `killall`。如果仍有空白底板，那就不是旧缓存，是渲染还有问题：`log show --predicate 'process == "iconservicesagent" OR process == "System Settings"'` 里看 `native-metal:` 行。
+   2. *(已完成)* **设置图标**：用户 16:18 确认侧边栏图标全部正常。剩一项没看：同一个插件第二次开机，`/private/var/db/unixnu/icon-cache-build` 不变、缓存不应再被清（开机后看 `/Library/Caches/com.apple.iconservices.store` 的修改时间是不是早于这次开机）。
    3. **长时间**：`cd19` 的 Finder 是登录后 3 分钟内崩的，幽灵触点是开机 13 分钟后出的；`cd20` 至少看过半小时再下结论。
    4. 原来 `cd19` 要验的其余几项：终端装 Command Line Tools、`Privacy & Security` 密码弹窗、桌面没有黄色 `Data` 盘图标。
 4. **PR 的后续**（`UniXNU/ShengNovatekTouch#5`、`UniXNU/UniXNU#307`、`#308`，2026-11-18 开）：
    1. `#5` 合并后，在 `UniXNU-sheng` 开一个 PR：把 `drivers/ShengNovatekTouch` 的子模块指针挪到上游合并后的提交（上游常常压成一个提交，哈希会变，不能用本地的 `0b392ed`），`porting.toml` 触控那一条改成新的指针和规则，同一个 PR 或紧接着的 PR 带上 `kern.unixnu_touch_diag`（本地 `5386ce7`）。诊断读 `core.quiet_frames`，这个字段是 `#5` 才有的，所以排在指针之后；它改的 `BootDiagExport.c` 和还没合的 `UniXNU-sheng#130`（Wi-Fi 日志）是同一个文件，谁后合谁变基。
    2. 诊断进了设备仓库之后，文档页再补 `sysctl -n kern.unixnu_touch_diag` 那一段（本地 `df208f8` 里有，`#308` 没带）。
-   3. 平板继续跑到两小时以上、用户确认设置图标之后，把结果补进 `#5` 和 `#307` 的说明（现在写的是"还没跑到出问题的温度""图标前后的样子没看"）。先问用户再改 PR。
+   3. `#307` 的说明已在 16:20 补上"设置图标全部正常"和两次开机插件相同这一点。平板跑到两小时以上之后，把触控的结果补进 `#5`（现在写的是 21 分钟、"还没跑到出问题的温度"）。先问用户再改 PR。
    4. 审阅意见在三个工作树里改：`ShengNovatekTouch-pr-reference/`、`UniXNU-pr-icon-cache/`、`UniXNU-pr-touch-docs/`（工作区仓库已忽略）。触控驱动的 fork 是这次新建的 `zus12873/ShengNovatekTouch`，在子模块检出里叫 `fork`（`origin` 仍是官方）。
    5. 没有提 PR 的：Antigravity 的卷组（`e77c6b9`/`bea0f51`/`0f5117d`）、`AppleCredentialManager`（`0d89526`）、`AdrenoMetal` 行对齐（`cd3e00f` 和子模块 `0b9ed7d`）、内建 `CI_ENABLE_MPS=0`（`203deb2`）。卷组那一组在 `cd20` 上看着是好的，要不要提由用户定。
 4. **修复第 4 项新增实机问题（锁屏 4K HEVC 动态壁纸 `VtHost.cpp` `IOSurface` 失控泄漏致桌面壁纸黑屏）**：按用户确认推进 `UniXNU-sheng` `VtHost.cpp` 的 `s->known[48]` 上限、`s->holder` 误置位锁死及 `!s->replyHasSurface` 漏发 `Dfub` 修复。
@@ -453,3 +454,10 @@
 - **`UniXNU/UniXNU#307`** `fix(runtime): drop the icon stores when the GPU plugin's build changes`：分支 `fix/icon-cache-generation`（`e23dc5a`），本地 `e1fec27` 摘到官方 `main` 上，提交说明去掉了"设置里的空白就是旧缓存"这句没证实的话。这个分支上 `tests/build` 46 项、`tests/macos` 41 项通过。
 - **`UniXNU/UniXNU#308`** `docs(touch): …`：分支 `docs/touch-reference-rule`（`6ac34ba`），中英文页面第 9、11 步；`sysctl` 那一段没带（设备仓库的诊断还没提）。`npm run build` 没跑。说明里写了它要在 `#5` 之后合。
 - 三个 PR 都是 `OPEN`、`MERGEABLE`、作者 `zus12873`、各 1 个提交；仓库没有配检查。
+
+### 2026-11-18 16:18–16:25 用户确认设置图标正常，`cd20` 开机 30 分钟
+
+- 用户："设置图标都正常了"。用户报的三个问题里，这一个到此在实机上确认解决。
+- 核对了"是不是同一个插件"：从平板取回 `cd20` 的 `gpu-build.json`（2663 字节，SHA-256 `0f1ae60e…`，和 `/private/var/db/unixnu/icon-cache-build` 里记的一致），和 `cd19` 那次存下的逐字段比较，22 个字段全部相同。`cd19` 证据目录里那份是带格式存的（3813 字节），所以文件哈希不同，内容相同。
+- `cd20` 开机 30 分钟（平板时钟 00:18 PST，充电中）：`frames=10075`、43 次抬指、`contacts=0`、差值 −8…+5、`over100=0`；Finder、Dock、两个 `iconservicesagent` 都是登录时起的，没重启过；没有新的崩溃报告；系统图标缓存链接数 166。On hardware，远程读到的。
+- `UniXNU/UniXNU#307` 的 Device Test 一段改了：加上设置侧边栏前后两次开机的对比，"没看过图标前后的样子"去掉，只留"同一个插件第二次开机没验"。三个 PR 都还没有评论和审阅。
