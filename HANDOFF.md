@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 18:28
+更新时间：2026-11-18 18:42
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -23,8 +23,9 @@
   2. **设备 Terminal 安装 Command Line Tools 报错 & 桌面黄色 `Data` 外置盘图标（`UniXNU` `e77c6b9`、`bea0f51`）**：新增 `macos-owner-volume-group.patch`（Data 底层块设备补 `Internal` + `MNT_DONTBROWSE` + `vfs_setmntsystemdata` + IORegistry `VolGroupUUID`/`RoleValue`/`gIOServicePlane` 双向子项关联 + 根卷共享容器可用空间与 `VOL_CAP_FMT_VOL_GROUPS`）；主机单测与 156 补丁构建通过，待 `cd19` 上机验收。
   3. **触控（`ShengNovatekTouch` `d01f9f7` / `UniXNU-sheng` `4dbc47b` / `UniXNU` `5bfa8c2`）**：`d01f9f7` 上机后是故障源，已由 `0b392ed` 取代（见"待解决的新增实机问题记录"第 2 条的更正）。此前在这里列的三个猜测（充电器共模纹波、回落 `boot_a`、开机前 8 帧被污染）都没有证据：当时平板用电池、跑的是 `cd19`，`14:27` 的"触控明显变差"就是 `d01f9f7` 的幽灵触点。
   4. **`System Settings` → `Privacy & Security` 密码弹窗拒绝正确密码（`UniXNU` `0d89526`）**：在 `profile.toml` 预链接纳入苹果原生 `com.apple.driver.AppleCredentialManager`（排除 `!com.apple.driver.AppleSEPManager`）并置 `adt.defaults.u32.insecure_hpr = 1` 启用无 SEP 内核态凭据引擎（`KE[0]`）；预链接零未解析符号编入 `cd19` 内核与设备树，待上机验收。
-- **另一项已定位待修的实机问题（见"待解决的新增实机问题记录"第 4 条）**：
+- **另外两项已定位待修的实机问题（见"待解决的新增实机问题记录"第 4、5 条）**：
   - **桌面壁纸黑屏**：已完成实机日志、`JetsamEvent` 与窗口栈采集并 100% 定位两段式根因——**一段（内存暴涨被杀）：锁屏播放 4K 10-bit HEVC 动态壁纸超过约 15–30 秒后，`QcomIris` 的 `VtHost.cpp` 因 `s->known[48]` 固定 48 槽上限丢弃第 49 个 `IOSurfaceID` 缓存，二次复用触发 `SurfaceLookup` `-536870206`（`stage 41`）并误置位 `s->holder` 永久旁路正常查找，转走 macOS 27 下返回空结果的 selector `0x22`（`stage 40`），且 `takeSurface` / `emitFrame` 在 `!s->replyHasSurface` 时未发 `Dfub`（`forgetSurfaces`）归还缓冲，导致每帧失控泄漏多个 `23.91 MiB` 4K P010 `IOSurface` 直至 `WallpaperAerialsExtension` 涨到 `12.25 GiB`（`3,211,637` 页）被 XNU Jetsam（`vm-pageshortage`）强杀；二段（桌面残留纯黑）：进程被杀 2 秒后解锁回桌面，`WallpaperAgent` 判定壁纸配置未变（`Computed lifecycle action nothing`）未拉起扩展，向死连接发属性更新报 `NSCocoaErrorDomain (4099)` 后释放离屏过渡窗口 `420`，桌面底层仅剩空的 `WindowManager` `"Wallpaper"` 容器窗口（`wid = 37`）而呈纯黑**；**代码修复尚未实施**。
+  - **磁吸键盘壳静默久后键盘与触控板同时失灵、分离重吸即恢复**：已在 `cd20-s2` 实机采集 `ShengTouchpadTiming`（17 个内核计数器）与统一日志时间线并定位四层机制——**主板侧 WN8030 I2C 桥接芯片（`0x18`）全程正常（`stage = 7`、`i2c failures = 0`、`reloads = 0`），失灵发生在通过 3 针 Pogo Pin 供电与通信的键盘壳内 MCU（Nanosic WN8012/176X，`0x38`，同时承载键盘矩阵 `0x05`/`0x06` 与触控板 `0x19`）：① 壳内 MCU 休眠/掉电状态变化（`0xa2` 帧 `frame[12] = 0x01` `"changing"` → `0x03`）未经过 `0x00` 断开时，`KeyboardProbe.cpp:606` 因 `kb->attached` 已为 `true` 跳过 `attachCover()` 与 `applyInputState()`，未重发 `WN8030_CMD_TOUCHPAD (0x21 = 1)`；② `ShengBattmgr.c:70` 对 `SHENG_BATTMGR_KEYBOARD_PLUGIN (0xe4 = 1)` 仅在 `keyboard_wanted` 跳变时发送一次，ADSP/PMIC 在充放电切换或 `0x24` 认证超时（实机 `auth = 39`）切掉 Pogo 供电后不会自愈；③ `KeyboardService.h:40` 12 秒保活写完 `0x25` 后 0 ms 无中断盲读 `0x4c`，叠加 2 分钟灭屏 `Set LED 0x2: 0` 时连续无间隔下发 4 条 67 字节命令；④ `d8e8165` 将 `kCoverLog` 移入 `__DATA_CONST,__const` 导致 `os_log` 丢弃了 `sheng keyboard: cover ...` 诊断日志**；**代码修复尚未实施**。
 
 ## 接手时先做
 
@@ -273,6 +274,43 @@
   - **代码根治（`UniXNU-sheng` `VtHost.cpp`）**：① 扩容或改为可淘汰/动态表管理 `s->known`（或按需释放不再使用的 surface client 引用），避免 48 槽上限溢出；② 不让跨进程回退逻辑污染本进程池的 `s->holder`（仅在无 `holder` 查找报 `kIOReturnNotPermitted` 时尝试 `holder`，且不阻断后续正常 selector `4` 查找，核对 macOS 27 下 selector `0x22` 参数契约）；③ 在 `takeSurface()` 与 `emitFrame()` 中只要 `replied && !s->replyError && uuid 有效` 但 `!s->replyHasSurface`，必须调 `forgetSurfaces` 发送 `Dfub` 归还用户态像素缓冲。
   - **当前运行态临时恢复**：获用户同意后，在平板上重启 `WallpaperAgent`（`killall WallpaperAgent` 或 `launchctl kickstart -k gui/501/com.apple.wallpaper.agent`）即可立即重新拉起壁纸扩展恢复桌面显示；或在系统设置中切换为静态图片壁纸（走 `WallpaperImageExtension`）避开未打补丁内核下的锁屏长时 HEVC 视频解码泄漏。
 
+### 5. 磁吸键盘壳静默一段时间后键盘与触控板同时失灵，分离重吸即恢复（实机计数器与日志时间线已采集、四层机制已定位，代码修复待实施）
+
+- **用户报告现象（2026-11-18 16:17、18:10）**：键盘壳静默久了之后，键盘和触控板同时失灵；将键盘壳从磁吸触点分离一次再重新吸上，两者立即恢复正常。
+- **上游查重**：查过 `UniXNU/*`（含 `UniXNU-sheng` 的 `KeyboardProbe.cpp`、`KeyboardService.h`、`Wn8030.c`、`ShengBattmgr.c` 及 PR `#70`/`#93`/`#111`/`#127`）、`CrossDarwin/*`、`rponeawa/*` 全部提交、分支、PR 与 issue，对照过 Linux `ianchb/sm8550-mainline` 的 `drivers/hid/hid-nanosic-wn8030.c` 与小米原厂 `drivers/input/keyboard/nanosic_driver_v2/`；上游 `docs/zh/devices/sheng.md` 第 523/528 行列有待办 `"keyboard/touchpad response after extended idle"`，`e0fbcad`（`#93`）只做了 I2C 传输失败后的重试与固件重载，**没有处理 I2C 零报错下壳内 MCU 休眠/掉电状态变化、PMIC 单次供电未刷新与保活盲读问题**。
+- **硬件链路拓扑（双 MCU 架构）**：
+  - **平板端桥接 MCU（Nanosic WN8030，协议地址 `0x18`）**：焊在平板主板上，挂 `I2C9 (0x884000, slave 0x4c)`，由主板 `vreg_l12b_1p8` / `vreg_l13b_3p3` 常电供电，带 `reset_gpio`（GPIO 58）、`sleep_gpio`（GPIO 57）、`irq_gpio`（GPIO 62）、`status_gpio`（GPIO 56）。
+  - **键盘壳内 MCU（Nanosic WN8012 / 176X，协议地址 `0x38`）**：位于可拆卸键盘壳内，经背部 3 针磁吸 Pogo Pin 取电（由高通 PMIC/ADSP `BATTMGR_XM_KEYBOARD_PLUGIN` `0xe4` 控制 5V 供电）并与主板 WN8030（`0x18`）单线通信。**键盘矩阵（Report `0x05`/`0x06`）和触控板（Report `0x19`）全部挂在壳内 MCU（`0x38`）后面**。只要壳内 MCU 掉电、进入休眠未重发使能、或单线透传失步，键盘与触控板必然同时失灵，而主板侧 WN8030（`0x18`）的 I2C 应答依然全部成功。
+- **`cd20-s2` 实机 `ShengTouchpadTiming` 计数器与统一日志时间线证据（18:11 CST / 02:11 PST 只读采集，On hardware）**：
+  1. **`ShengTouchpadTiming`（`native_keyboard_stats[0..16]`）实测值**：
+     - `stage = 7`（serving），固件加载耗时 `587 ms`，`reloads = 0`，`i2c failures = 0 (+0)`，`last i2c error = 0x0`，`engine irqs = 48642`：**证明开机 142 分钟内主板侧 WN8030（`0x18`）与 Geni I2C9 从未发生任何 I2C 通信错误或控制器死机**（因此 `e0fbcad` 针对 I2C 失败的 `wake()` + `reload()` 恢复路径一次都不会触发）。
+     - `controller interrupts = 8219`，`frames = 8932`（差值 `713` 帧恰好对应 142 分钟内每 12 秒一次的保活轮询盲读），`commands = 781`（713 次 `0x25` 保活 + 68 次 `applyInputState` 命令），`auth = 39`（收到 39 次 `0x24` `Wn8030AuthRequest` 身份认证请求未回复），`other frames = 1563`（`0x61b` 状态响应帧），`attached = 1 after 5 attaches`。
+  2. **5 次 `ShengKeyboardCover` 连接与静默失灵窗口时间线（PST = CST − 16h）**：
+     - **Attach #1（`23:48` PST / `15:48` CST）**：开机首次连接（`0x1000001e1`）。
+     - **Attach #2（`00:06:43.631 → 00:06:44.225` PST / `16:06:43` CST，间隔 `0.594 s`）** 与 **Attach #3（`00:16:00.805 → 00:16:01.252` PST / `16:16:00` CST，间隔 `0.447 s`）**：对应用户 16:17 第一次反馈前的瞬断/重吸。
+     - **合盖与开盖（`01:07:34.518 → 01:54:17.896` PST / `17:07:34 → 17:54:17` CST）**：合盖 46 分 43 秒后开盖（`hall interrupts = 2`），期间 `0x100000473` 未断开。
+     - **Attach #4（`01:57:04.284 → 01:57:07.087` PST / `17:57:04` CST）**：分离 `2.803 s` 后重吸，创建 `ShengKeyboardCover:0x1000004dc`。
+     - **静默灭屏与失灵窗口（`01:57:07 → 02:05:19` PST / `17:57:07 → 18:05:19` CST）**：
+       - `01:59:07` 用户空闲满 2 分钟（`PMRD: assertionsUser 0x40->0x0`），`01:59:18` 屏幕灭屏（`sheng-fb: 0 lit pixels`），`AppleUserHIDEventDriver` 向 `ShengKeyboardCover` 下发 `Set LED 0x2: 0`；`01:59:23` 唤醒。
+       - `02:01:23` 再次空闲满 2 分钟，`02:01:34` 再次灭屏并下发 `Set LED 0x2: 0`；`02:04:14` 屏幕亮起，此时内核中 `ShengKeyboardCover:0x1000004dc` 仍处于 `kb->attached == true`，但键盘与触控板已完全无响应。
+     - **Attach #5（`02:05:19.624 → 02:05:28.937` PST / `18:05:19 → 18:05:28` CST）**：用户将键盘壳物理拉开 **`9.313 s`** 后重新吸上，`0x1000004dc` 关闭、新实例 `0x1000004fd` 启动，键盘与触控板立即恢复。
+- **代码级四层根因（`UniXNU-sheng/package/`）**：
+  1. **壳内 MCU（`0x38`）休眠/掉电状态变化（`0xa2` `frame[12] = 0x01` `"changing"` → `0x03`）被状态机忽略，未重发 `0x21` 触控板使能（`Wn8030.c:118`、`KeyboardProbe.cpp:605–609`）**：
+     - `0xa2` 帧的 `frame[12]` 中 bit 0 为 `keypad_connected`、bit 1 为 `keypad_power`：`0x03` 解析为 `f.attached = 1`，`0x00` 解析为 `f.attached = 0`，而 **`0x01`（物理在位但壳内掉电/休眠）解析为 `f.attached = -1`（`"changing"`）**。
+     - 当壳内 MCU 静默进入休眠或瞬时掉电（上报 `0x01`，`f.attached = -1`）随后恢复（上报 `0x03`，`f.attached = 1`）、未经过 `0x00` 完全物理断开时：`KeyboardProbe.cpp:605` 在 `f.attached == -1` 时不修改 `kb->attached`（仍为 `true`），紧接着收到 `f.attached == 1` 时 `if (f.attached == 1 && !kb->attached)` 为假，既不调 `attachCover()` 也不置 `kb->service.statePending = true`，导致壳内 MCU 复位后默认关闭的触控板使能 `WN8030_CMD_TOUCHPAD (0x21 = 1)` 及键盘状态永远不会重发。
+  2. **PMIC Pogo Pin 供电（`SHENG_BATTMGR_KEYBOARD_PLUGIN` `0xe4 = 1`）只发一次、掉电不刷新（`ShengBattmgr.c:67–74, 172–185`）**：
+     - `sheng_battmgr_keyboard()` 在 `b->keyboard_wanted == attached` 时第一行直接 `return`；开机或吸合发过一次 `0xe4 = 1` 并置 `b->keyboard_acked = 1` 后，后续每 60 秒的电池轮询永远不再重发 `0xe4 = 1`。
+     - 当 ADSP/PMIC 因插拔充电器（期间平板从 16:10 插电 64% 变为拔电 85%）、电源状态切换、或连续 39 次 `0x24` 认证请求未获响应而切断 Pogo Pin 供电时，由于 `b->keyboard_wanted` 仍为 `1`，除非经历物理拔下（`f.attached = 0` → `keyboard_wanted = 0`）再吸合（`f.attached = 1` → `keyboard_wanted = 1`），否则驱动永远不会向 ADSP 重新请求开启 Pogo 供电。
+  3. **12 秒保活写 `0x25` 后 0 ms 无中断盲读 + 灭屏 `Set LED` 4 连发无间隔命令冲撞（`KeyboardService.h:36–52`、`KeyboardProbe.cpp:472–526, 694–699`）**：
+     - 静默期间每 12 秒 `KeyboardService` 发完 67 字节 `WN8030_CMD_KEYBOARD_POWER (0x25 = 1)` 后，**0 ms 间隔且不检查 GPIO 62 中断引脚**立即调 `io.read()` 从 `0x4c` 强读 68 字节（产生 713 次空读与 1563 次 `0x61b` 帧），与 WN8030 向壳内 MCU（`0x38`）的单线转发时序冲突。
+     - 每次静置 2 分钟灭屏触发 `Set LED 0x2: 0` 时，`applyInputState()` 连续无间隔背靠背发出 4 条 67 字节命令（`0x21`、`0x2e`、`0x2e`、`0x23`，初始化阶段 `Wn8030.c` 每条间隔 5 ms，而运行期为 0 ms）。此外小米原厂驱动唤醒休眠芯片时会翻转 `sleep_gpio`（GPIO 57），当前驱动将 GPIO 57 常高。
+  4. **诊断日志 `kCoverLog` 放在 `__DATA_CONST,__const` 被 XNU `os_log` 丢弃（`KeyboardProbe.cpp:28–35`）**：
+     - `e035422` 原本用字符串字面量打 `sheng keyboard: cover ...` 以便 `log show` 观察瞬断原因，但随后 `d8e8165` 将格式串移入 `__DATA_CONST,__const` 静态数组，触发 XNU `os_log_with_args` 对非 `__TEXT,__cstring` 格式指针的拦截，导致 `log show` 中完全看不到键盘壳状态帧日志。
+- **下一步修复方向（待用户确认后实施）**：
+  1. `KeyboardProbe.cpp`：收到 `Wn8030Attach` 且 `f.attached < 0`（`"changing"`）或 `f.attached == 1`（即使 `kb->attached` 已为 `true`）时，置 `kb->service.statePending = true` 重发 `applyInputState()`，并强制通知 `sheng_battery_keyboard_attached(1)` 刷新供电；在 `applyInputState()` 各条 `control()` 之间加入 5 ms 间隔；将 `IOLog` 格式串改回内联字面量恢复 `log show` 可见性。
+  2. `ShengBattmgr.c`：当键盘在位时，允许 `sheng_battmgr_keyboard(b, 1)` 及周期性 `sheng_battmgr_refresh` 重新置 `b->keyboard_acked = 0` 下发 `0xe4 = 1`，确保 ADSP 侧切电后能自动重开。
+  3. `KeyboardService.h`：12 秒保活只下发 `io.power()`，移除紧随其后的无中断 0 ms `io.read()` 盲读（由 WN8030 拉高 GPIO 62 中断驱动读帧）。
+
 ## 接下来
 
 1. *(已完成)* 重放 12 GiB 本机层与 `BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0`，构建 `cd18` 并在实机验证 12 GiB 窗口、Wi-Fi 与图标机制一修复通过。
@@ -289,12 +327,13 @@
    4. 审阅意见在三个工作树里改：`ShengNovatekTouch-pr-reference/`、`UniXNU-pr-icon-cache/`、`UniXNU-pr-touch-docs/`（工作区仓库已忽略）。触控驱动的 fork 是这次新建的 `zus12873/ShengNovatekTouch`，在子模块检出里叫 `fork`（`origin` 仍是官方）。
    5. 没有提 PR 的：Antigravity 的卷组（`e77c6b9`/`bea0f51`/`0f5117d`）、`AppleCredentialManager`（`0d89526`）、`AdrenoMetal` 行对齐（`cd3e00f` 和子模块 `0b9ed7d`）、内建 `CI_ENABLE_MPS=0`（`203deb2`）。卷组那一组在 `cd20` 上看着是好的，要不要提由用户定。
 4. **修复第 4 项新增实机问题（锁屏 4K HEVC 动态壁纸 `VtHost.cpp` `IOSurface` 失控泄漏致桌面壁纸黑屏）**：按用户确认推进 `UniXNU-sheng` `VtHost.cpp` 的 `s->known[48]` 上限、`s->holder` 误置位锁死及 `!s->replyHasSurface` 漏发 `Dfub` 修复。
-5. 归档时没做完的其余事项（细节在归档的 `HANDOFF.md` "cd17 构建成功"一条）：
+5. **修复第 5 项新增实机问题（磁吸键盘壳静默后键盘与触控板同时失灵）**：按用户确认推进 `UniXNU-sheng` `KeyboardProbe.cpp`（`0xa2` 状态帧重发 `applyInputState()` 与 PMIC 供电、命令间 5 ms 间隔、`IOLog` 内联格式串）、`ShengBattmgr.c`（`0xe4 = 1` 供电重发）与 `KeyboardService.h`（移除保活写后 0 ms 无中断盲读）修复。
+6. 归档时没做完的其余事项（细节在归档的 `HANDOFF.md` "cd17 构建成功"一条）：
    - 连着网时 5 GHz 那一批 9 个信道的扫描每次都被固件拒绝（`received scan start failure event`，`status 9`），连在 2.4 GHz 上时列表里的 5 GHz 网络一分钟后消失。
    - 信道在扫描请求发出时就记成"扫过"，失败也照记，20 秒内不重试。先看上游收进去的版本里还有没有这个毛病。
    - Metal 0064 长时间稳定性继续观察；PR 没开。
    - 睡眠第 3 级（合盖 15 分钟以上）和第 5 级（拔电 1 小时）没做。
-6. 给上游的：#130 跟进；Metal 0064 的 PR；`BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0` 的 PR；`AdrenoMetal` 16 字节 `IOSurface` 行对齐上机验收后的 PR；把 cd17/cd18 的上机结果补给 #134 之后的验证记录；处理四个旧 PR。每一项开 PR 或留言前先问用户。
+7. 给上游的：#130 跟进；Metal 0064 的 PR；`BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0` 的 PR；`AdrenoMetal` 16 字节 `IOSurface` 行对齐上机验收后的 PR；把 cd17/cd18 的上机结果补给 #134 之后的验证记录；处理四个旧 PR。每一项开 PR 或留言前先问用户。
 
 ## 平板
 
@@ -505,3 +544,11 @@
 - 结论和代码路径写在"待解决的新增实机问题记录"第 1 条。只读，没往平板写东西；`sudo softwareupdate` 是用户自己经 `tablet-ssh.py -t` 跑的（`-t` 能透传，`sudo` 在这台平板上要密码，账号在 `admin` 组）。
 - 证据（`UniXNU/out/boot-logs/cd20-20261118-1550/`，不入库）：`clt-install-log-2.txt`（`install.log` 第 20736 行起，含 5 次失败的安装）、`clt-auth-registrations.txt`（开机以来每次登记和安装）、`clt-auth-log-3.txt`（02:07:15–18 的 `authd` / `system_installd` / `softwareupdated` / `syspolicyd` / `trustd`，含 info 和 debug）、`clt-auth-log-4.txt`（四个时间窗里 `authd` 的授权判定）、`clt-auth-log-5.txt`（开机以来 `system_installd` 向 `authd` 的每次校验）。
 - 新增工具：`scripts/pk-disasm.sh '<方法名>'` 反汇编这台 Mac 上 PackageKit 的一个方法并标出调用目标；`scripts/dsc-stubs.c` 是它用的小程序，从自己进程里映射的共享缓存读调用桩（静态的 `lldb` 读不到）。地址随 macOS 版本变，脚本里不存地址。
+
+### 2026-11-18 18:10–18:42 磁吸键盘壳静默后键盘与触控板同时失灵的现场取证与根因定位
+
+- **查重范围**：`UniXNU/*`（含 `UniXNU-sheng` 的 `KeyboardProbe.cpp`、`KeyboardService.h`、`Wn8030.c`、`ShengBattmgr.c` 及 PR `#70`/`#93`/`#111`/`#127`）、`CrossDarwin/*`、`rponeawa/*` 全部仓库、提交、PR 与 issue，以及 Linux `ianchb/sm8550-mainline` `hid-nanosic-wn8030.c` 和小米原厂 `drivers/input/keyboard/nanosic_driver_v2/` 均查过；上游 `docs/zh/devices/sheng.md` 第 523/528 行列有待办 `"keyboard/touchpad response after extended idle"`，没有处理 I2C 零报错下壳内 MCU 休眠/掉电状态变化与 PMIC 供电刷新的修复。
+- **采集内容**：通过 SSH 只读采集 `cd20-s2` 平板 `ioreg -r -c ShengKeyboardCover`（用 `local-tools/touchpad-timing.py` 解码 `ShengTouchpadTiming` 17 个内核计数器）、`ioreg -r -c ShengBattery`、以及 `00:05`–`02:10` PST（`16:05`–`18:10` CST）内核统一日志（`IOHIDFamily` / `AppleUserHIDEventDriver` / `sheng-fb` / `PMRD`），未向平板写入任何文件。
+- **定位结论**（详见"待解决的新增实机问题记录"第 5 条）：
+  - 主板侧 WN8030 I2C 桥接芯片（`0x18`）全程正常（`stage = 7`、`i2c failures = 0`、`reloads = 0`、`frames = 8932`、`interrupts = 8219`），失灵发生在经 3 针磁吸 Pogo Pin 取电与通信的键盘壳内 MCU（Nanosic WN8012/176X，`0x38`，键盘矩阵与触控板均挂在其后）。
+  - 根因由四处机制叠加：① 壳内 MCU 静默休眠/瞬时掉电上报 `0xa2` `frame[12] = 0x01`（`f.attached = -1` `"changing"`）并恢复 `0x03`（`f.attached = 1`）时，因未经过 `0x00` 物理断开，`kb->attached` 始终为 `true`，`KeyboardProbe.cpp:606` 跳过 `attachCover()` 与 `applyInputState()`，未重发 `WN8030_CMD_TOUCHPAD (0x21 = 1)`；② `ShengBattmgr.c:70` 对 `SHENG_BATTMGR_KEYBOARD_PLUGIN (0xe4 = 1)` 仅在 `keyboard_wanted` 跳变时发一次，ADSP/PMIC 在充放电切换或 39 次 `0x24` 认证未回复切掉 Pogo 供电后不会重开；③ `KeyboardService.h:40` 每 12 秒保活写 `0x25` 后 0 ms 无中断盲读 `0x4c`，叠加 2 分钟灭屏 `Set LED 0x2: 0` 连续无间隔发送 4 条 67 字节命令；④ `d8e8165` 将 `kCoverLog` 移入 `__DATA_CONST,__const` 导致 `os_log` 丢弃了 `sheng keyboard: cover ...` 诊断日志。物理分离再吸合强制走过 `0x00 → 0x03` 完整上电复位、PMIC 供电重开与 `0x21 = 1` 重发，故立即恢复。**代码修复尚未实施**。
