@@ -165,7 +165,7 @@
   - 和分盘有没有关系：没有证据，两头都不能说。
 - **处理办法（都没验证过，要用户在平板上跑 `sudo`）**：① 用 root 走命令行：`touch /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress`，`softwareupdate -l` 抄下标签，`sudo softwareupdate -i "<标签>" --verbose`；② 还是授权错误就绕开 `softwareupdated`：从 `https://swcdn.apple.com/content/downloads/53/49/142-50405-A_WOBLDDXP4W/wk3d2yw94ir1jieuddcu9b9tffxrb09bq8/` 下 `CLTools_Executables`、`CLTools_macOS_SDK`、`CLTools_macOSLMOS_SDK`、`CLTools_macOSNMOS_SDK`、`CLTools_SwiftBackDeploy` 五个 `.pkg`（另外四个 `…DevSDK_Remove…` 是清理旧 SDK 的，不用装），逐个 `sudo installer -pkg <包> -target /`。PackageKit 往这种分盘布局上装东西没试过，授权过了之后还可能有下一关。
 - **要查根因的话**：`sudo log config --mode "level:debug" --subsystem com.apple.Authorization` 之后再点一次安装，看 `authd` 在 `00:06:33` 那两次连接里到底收到了什么请求。
-- **用 root 试过 ①，同样失败；失败点定位到 PackageKit 的授权校验（2026-11-18 18:05–19:30）**
+- **用 root 试过 ①，同样失败；失败点定位到 PackageKit 的授权校验（2026-11-18 18:05–18:20）**
   - 用户经 `tablet-ssh.py -t` 跑了 `sudo softwareupdate -i "Command Line Tools for Xcode 27.2-27.2" --verbose`（平板时钟 02:03）：下载完成，输出 `Error installing updates.`，`install.log` 是同一条 `PKInstallErrorDomain Code=100`（On hardware）。
   - 同一时段另外两类安装也是这一条：打开 `System Settings` → `Software Update` 时后台装的 5 个配置数据包（XProtect、MRT、Gatekeeper，02:05:59 和 02:07:33），和从设置页发起的 CLT（02:07:16）。**这台平板上经 `softwareupdated` 的安装全部失败**，不是 CLT 特有，和客户端是不是 root、密码对不对都无关。XProtect 这类后台更新因此也装不上。
   - 对照这台 Mac 的 `/var/log/install.log`：正常安装在 `packages=(…)` 之后下一行就是 `Extracting …`；平板在这里报错。签名校验和 Gatekeeper 都过了（`syspolicyd` 对 9 个包都是 `Allowing package`）。
@@ -178,13 +178,13 @@
   - 平板上看到的：每次登记，`system_installd` 都向 `authd` 校验了一次并拿到权限（一共 5 次；root 那次含 `system.install.software`，按上面的逻辑本应直接通过）。5 次安装的那一秒，`authd` 都没有收到 `system_installd` 的权限校验，`install.log` 里也没有 "not compatible" 那一行。
   - 推论（没有直接证据）：安装请求到 `system_installd` 时没有可用的授权引用，所以既没命中缓存、也没走到 `authd` 的规则评估。为什么 `softwareupdated` 发的安装请求是这样、登记请求却正常，**没查清**。安装那一秒 `authd` 做了三次代码签名检查（`Error checking with notarization daemon: 3`），登记成功时也有这几行，不能当原因。
   - 查过别人有没有碰到：`git log --all` 按 `system_installd` / `softwareupdate` / `PackageKit` 查四个检出，`gh search issues --owner UniXNU`（`"Authorization is required"`、`system_installd`、`softwareupdate`、`Command Line Tools`）：没有相关的（`installd` 的几条是 iPadOS 的 AppSync，无关）。
-  - 接着读了发请求的一侧（2026-11-18 19:40–20:30，同样是这台 Mac 27.2 的反汇编）：
+  - 接着读了发请求的一侧（2026-11-18 18:20–18:28，同样是这台 Mac 27.2 的反汇编）：
     - `softwareupdated` 是把客户端的授权带进安装请求的：`-[SUInstallOperation _performInstallTimeChecks]` 里 `[request setAuthorization:_overrideAuthorization]`，这个值为空时会以 `SUError 309` 提前返回，不会走到 `system_installd`。平板上走到了，所以请求发出时带着授权。
     - 请求过 XPC 时，`-[PKInstallRequest encodeWithCoder:]` 用 `AuthorizationMakeExternalForm` 把授权写成 `PK.authExternalForm`；`system_installd` 的 `initWithCoder:` 用 `AuthorizationCreateFromExternalForm` 还原。任一步失败，守护进程手里就没有授权，表现正是现在这样。
     - 所以断点收窄到：安装那一刻，这份授权在 `softwareupdated` → `system_installd` 之间没能传过去；同一份授权在登记时传过去了。安装请求和登记请求的一个差别是前者用 `initWithRequest:inUserContext:…` 发出（会先把 `USER` / `HOME` 换成控制台用户），有没有关系没验证。
     - `authd` 里有 `server: AuthorizationCreateFromExternalForm %d` 和 `server: AuthorizationMakeExternalForm %d` 两条日志，默认级别下平板上没出现，要开调试级别才能确认是哪一步、什么错误码。
-    - 用户 20:35 发来两张照片：从 `System Settings` → `Software Update` 点 `Update Now`，下载后弹窗 "Authorization is required to install the packages."，就是日志里 02:07:16 那一次。这个弹窗的字是正常的，花字只出现在 `Install Command Line Developer Tools` 那个窗口。
-  - **下一步**：处理办法 ② `sudo installer -pkg`（不经 `softwareupdated`，授权由 root 的 `installer` 自己带；五个包的地址 2026-11-18 19:20 用 `curl -I` 核对过，都是 200，大小和 `softwareupdated` 记的一致）。它能不能过这一关没验证。要查 `softwareupdated` 这条路的根因，用上一条的 `log config` 打开 `authd` 的调试日志后再装一次。
+    - 用户 18:21 前后发来两张照片：从 `System Settings` → `Software Update` 点 `Update Now`，下载后弹窗 "Authorization is required to install the packages."，就是日志里 02:07:16 那一次。这个弹窗的字是正常的，花字只出现在 `Install Command Line Developer Tools` 那个窗口。
+  - **下一步**：处理办法 ② `sudo installer -pkg`（不经 `softwareupdated`，授权由 root 的 `installer` 自己带；五个包的地址 2026-11-18 18:15 前后用 `curl -I` 核对过，都是 200，大小和 `softwareupdated` 记的一致）。它能不能过这一关没验证。要查 `softwareupdated` 这条路的根因，用上一条的 `log config` 打开 `authd` 的调试日志后再装一次。
 
 - **用户报告现象（2026-11-18 08:2x）**：在平板系统的 Terminal 中尝试安装 Command Line Tools（`xcode-select --install`），弹窗提示安装错误（找不到可用软件）。
 - **实机日志与探针证据**：
@@ -490,7 +490,7 @@
 - `cd20` 开机 30 分钟（平板时钟 00:18 PST，充电中）：`frames=10075`、43 次抬指、`contacts=0`、差值 −8…+5、`over100=0`；Finder、Dock、两个 `iconservicesagent` 都是登录时起的，没重启过；没有新的崩溃报告；系统图标缓存链接数 166。On hardware，远程读到的。
 - `UniXNU/UniXNU#307` 的 Device Test 一段改了：加上设置侧边栏前后两次开机的对比，"没看过图标前后的样子"去掉，只留"同一个插件第二次开机没验"。三个 PR 都还没有评论和审阅。
 
-### 2026-11-18 16:30–17:05 Command Line Tools 安装的新失败点；"为什么分成几个盘"
+### 2026-11-18 16:30–16:38 Command Line Tools 安装的新失败点；"为什么分成几个盘"
 
 - 用户发来照片：`Install Command Line Developer Tools` 的进度窗上弹出警告，窗里的标题和警告正文都是花的（一片杂点，按钮上的 "OK" 和后面活动监视器的字正常）。这是这个窗口里文字渲染的问题，和安装失败是两件事，没查。
 - 安装失败的日志分析见"待解决的新增实机问题记录"第 1 条的新增部分。证据：`UniXNU/out/boot-logs/cd20-20261118-1550/` 下的 `clt-install-log.txt`（`/var/log/install.log` 第 20427 行起）、`clt-auth-log.txt`、`clt-auth-log-2.txt`（`log show`，含 `authd`）。平板上 `/Library/Developer/CommandLineTools` 目录在，`xcode-select -p` 报没有活动的开发者目录；Data 还剩 202 GiB。只读，没往平板写东西。
@@ -500,7 +500,7 @@
 - **能不能做成一整块**：不是小改动。APFS 容器合并不了，要把封印过的系统卷用 `asr` 恢复进一个新容器（只有 macOS 能做），cryptex 改成 Preboot 里的嫁接，放弃按窗口整块校验和系统映像的块级只读，Data 种子、持久窗口、刷机流程（重刷 userdata 会连 Data 一起清）、根卷策略都要跟着改。这是上游架构层面的决定，没有查到 `UniXNU/*` 有人在做（`git log --all -S'asr restore'`、`-S'volume group'` 只有本地的卷组补丁）。
   - 目前分盘带来的实际问题只有两类：界面上看到多个盘；有些苹果程序要求系统卷和 Data 卷同属一个卷组。后一类用内核里"装成一个卷组"的办法在逐个处理，CLT 的第一关就是这样过的。给用户的建议是保持现状。
 
-### 2026-11-18 18:05–19:30 root 方式装 CLT 同样失败；失败点定位到 `system_installd` 的授权校验
+### 2026-11-18 18:05–18:28 root 方式装 CLT 同样失败；失败点定位到 `system_installd` 的授权校验
 
 - 结论和代码路径写在"待解决的新增实机问题记录"第 1 条。只读，没往平板写东西；`sudo softwareupdate` 是用户自己经 `tablet-ssh.py -t` 跑的（`-t` 能透传，`sudo` 在这台平板上要密码，账号在 `admin` 组）。
 - 证据（`UniXNU/out/boot-logs/cd20-20261118-1550/`，不入库）：`clt-install-log-2.txt`（`install.log` 第 20736 行起，含 5 次失败的安装）、`clt-auth-registrations.txt`（开机以来每次登记和安装）、`clt-auth-log-3.txt`（02:07:15–18 的 `authd` / `system_installd` / `softwareupdated` / `syspolicyd` / `trustd`，含 info 和 debug）、`clt-auth-log-4.txt`（四个时间窗里 `authd` 的授权判定）、`clt-auth-log-5.txt`（开机以来 `system_installd` 向 `authd` 的每次校验）。
