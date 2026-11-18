@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 16:19
+更新时间：2026-11-18 16:38
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -156,7 +156,15 @@
 
 ## 待解决的新增实机问题记录
 
-### 1. 设备 Terminal 安装 Command Line Tools 报错（根因已定位，系统层卷组修复已合入 `cd19`，待上机验收）
+### 1. 设备 Terminal 安装 Command Line Tools 报错（卷组那一关在 `cd20` 上过了；现在卡在安装阶段的授权，原因没查清）
+
+- **`cd20` 上的新情况（2026-11-18 16:30 读平板日志，On hardware）**：下面记的"找不到可用软件"这一关过了。`00:04:34`（平板时钟）`1 recommended products match: 142-50405`，9 个包两分钟下载并校验完；`00:06:34` 开始安装的同一秒，`system_installd` 报 `PKInstallErrorDomain Code=100 "Authorization is required to install the packages."`，弹窗就是这个（弹窗里的字是花的，见"记录"里 16:30 那一条）。
+  - 授权本身是给了的：`00:04:33` `authd` 对 `softwareupdated`、`system_installd`、`installd` 三个进程都 `Succeeded authorizing right 'system.install.apple-software'`（依据是会话用户属于 `admin` 组）。
+  - 到 `00:06:33`–`34` 真正安装时，`authd` 只有连接时的代码签名检查，没有任何一条"evaluates … rights"。也就是安装请求到 `system_installd` 时没有带上可用的授权。`softwareupdated` 为什么没带，从日志看不出来。
+  - 和这台 Mac 自己的 `/var/log/install.log` 对过：正常的前台安装在 `Begin install` 之前同样会打 `Unregistered a global authorization to daemon`，所以这几行不是原因。
+  - 和分盘有没有关系：没有证据，两头都不能说。
+- **处理办法（都没验证过，要用户在平板上跑 `sudo`）**：① 用 root 走命令行：`touch /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress`，`softwareupdate -l` 抄下标签，`sudo softwareupdate -i "<标签>" --verbose`；② 还是授权错误就绕开 `softwareupdated`：从 `https://swcdn.apple.com/content/downloads/53/49/142-50405-A_WOBLDDXP4W/wk3d2yw94ir1jieuddcu9b9tffxrb09bq8/` 下 `CLTools_Executables`、`CLTools_macOS_SDK`、`CLTools_macOSLMOS_SDK`、`CLTools_macOSNMOS_SDK`、`CLTools_SwiftBackDeploy` 五个 `.pkg`（另外四个 `…DevSDK_Remove…` 是清理旧 SDK 的，不用装），逐个 `sudo installer -pkg <包> -target /`。PackageKit 往这种分盘布局上装东西没试过，授权过了之后还可能有下一关。
+- **要查根因的话**：`sudo log config --mode "level:debug" --subsystem com.apple.Authorization` 之后再点一次安装，看 `authd` 在 `00:06:33` 那两次连接里到底收到了什么请求。
 
 - **用户报告现象（2026-11-18 08:2x）**：在平板系统的 Terminal 中尝试安装 Command Line Tools（`xcode-select --install`），弹窗提示安装错误（找不到可用软件）。
 - **实机日志与探针证据**：
@@ -461,3 +469,13 @@
 - 核对了"是不是同一个插件"：从平板取回 `cd20` 的 `gpu-build.json`（2663 字节，SHA-256 `0f1ae60e…`，和 `/private/var/db/unixnu/icon-cache-build` 里记的一致），和 `cd19` 那次存下的逐字段比较，22 个字段全部相同。`cd19` 证据目录里那份是带格式存的（3813 字节），所以文件哈希不同，内容相同。
 - `cd20` 开机 30 分钟（平板时钟 00:18 PST，充电中）：`frames=10075`、43 次抬指、`contacts=0`、差值 −8…+5、`over100=0`；Finder、Dock、两个 `iconservicesagent` 都是登录时起的，没重启过；没有新的崩溃报告；系统图标缓存链接数 166。On hardware，远程读到的。
 - `UniXNU/UniXNU#307` 的 Device Test 一段改了：加上设置侧边栏前后两次开机的对比，"没看过图标前后的样子"去掉，只留"同一个插件第二次开机没验"。三个 PR 都还没有评论和审阅。
+
+### 2026-11-18 16:30–17:05 Command Line Tools 安装的新失败点；"为什么分成几个盘"
+
+- 用户发来照片：`Install Command Line Developer Tools` 的进度窗上弹出警告，窗里的标题和警告正文都是花的（一片杂点，按钮上的 "OK" 和后面活动监视器的字正常）。这是这个窗口里文字渲染的问题，和安装失败是两件事，没查。
+- 安装失败的日志分析见"待解决的新增实机问题记录"第 1 条的新增部分。证据：`UniXNU/out/boot-logs/cd20-20261118-1550/` 下的 `clt-install-log.txt`（`/var/log/install.log` 第 20427 行起）、`clt-auth-log.txt`、`clt-auth-log-2.txt`（`log show`，含 `authd`）。平板上 `/Library/Developer/CommandLineTools` 目录在，`xcode-select -p` 报没有活动的开发者目录；Data 还剩 202 GiB。只读，没往平板写东西。
+- **平板上现在有几个盘**（`diskutil list`、`mount`、`diskutil info`，On hardware）：四个"磁盘映像"，各带一个 APFS 容器：`Macintosh HD` 14.5 GB、`…SystemCryptex` 2.9 GB（`mount` 里 `/` 显示的就是它，带 `union`）、`AppCryptex` 54.5 MB、`Data` 225.5 GB。`/` 和 `/System/Volumes/Data` 的 `diskutil info` 报同一个卷组 UUID（卷组补丁造出来的），但容器不是同一个。
+  - 对照这台 Mac（macOS 27.2）：`/`、Data、Preboot、VM、Update 都在同一个容器 `disk3` 里，`mount` 里没有单独的 cryptex 盘（`/System/Volumes/Preboot/Cryptexes/OS`、`App` 是 Preboot 卷里的目录）。
+- **为什么这么分**（`UniXNU/docs/concepts/userdata.md`、`docs/guide/userdata.md`）：userdata 分区里放的是从 IPSW **逐字节拷出来**的苹果磁盘映像，每个映像占一个"窗口"，前面有清单记偏移、大小和 SHA-256；可写的 Data 卷是另一回事，来自载荷里的种子，落在 userdata 末尾的持久窗口里。好处是系统映像不改、能整块校验、块设备层面只读、Linux 主机也能做（不需要能写 APFS 的工具）、重刷系统映像不碰 Data。
+- **能不能做成一整块**：不是小改动。APFS 容器合并不了，要把封印过的系统卷用 `asr` 恢复进一个新容器（只有 macOS 能做），cryptex 改成 Preboot 里的嫁接，放弃按窗口整块校验和系统映像的块级只读，Data 种子、持久窗口、刷机流程（重刷 userdata 会连 Data 一起清）、根卷策略都要跟着改。这是上游架构层面的决定，没有查到 `UniXNU/*` 有人在做（`git log --all -S'asr restore'`、`-S'volume group'` 只有本地的卷组补丁）。
+  - 目前分盘带来的实际问题只有两类：界面上看到多个盘；有些苹果程序要求系统卷和 Data 卷同属一个卷组。后一类用内核里"装成一个卷组"的办法在逐个处理，CLT 的第一关就是这样过的。给用户的建议是保持现状。
