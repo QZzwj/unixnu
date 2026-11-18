@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 18:20
+更新时间：2026-11-18 18:28
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -178,6 +178,12 @@
   - 平板上看到的：每次登记，`system_installd` 都向 `authd` 校验了一次并拿到权限（一共 5 次；root 那次含 `system.install.software`，按上面的逻辑本应直接通过）。5 次安装的那一秒，`authd` 都没有收到 `system_installd` 的权限校验，`install.log` 里也没有 "not compatible" 那一行。
   - 推论（没有直接证据）：安装请求到 `system_installd` 时没有可用的授权引用，所以既没命中缓存、也没走到 `authd` 的规则评估。为什么 `softwareupdated` 发的安装请求是这样、登记请求却正常，**没查清**。安装那一秒 `authd` 做了三次代码签名检查（`Error checking with notarization daemon: 3`），登记成功时也有这几行，不能当原因。
   - 查过别人有没有碰到：`git log --all` 按 `system_installd` / `softwareupdate` / `PackageKit` 查四个检出，`gh search issues --owner UniXNU`（`"Authorization is required"`、`system_installd`、`softwareupdate`、`Command Line Tools`）：没有相关的（`installd` 的几条是 iPadOS 的 AppSync，无关）。
+  - 接着读了发请求的一侧（2026-11-18 19:40–20:30，同样是这台 Mac 27.2 的反汇编）：
+    - `softwareupdated` 是把客户端的授权带进安装请求的：`-[SUInstallOperation _performInstallTimeChecks]` 里 `[request setAuthorization:_overrideAuthorization]`，这个值为空时会以 `SUError 309` 提前返回，不会走到 `system_installd`。平板上走到了，所以请求发出时带着授权。
+    - 请求过 XPC 时，`-[PKInstallRequest encodeWithCoder:]` 用 `AuthorizationMakeExternalForm` 把授权写成 `PK.authExternalForm`；`system_installd` 的 `initWithCoder:` 用 `AuthorizationCreateFromExternalForm` 还原。任一步失败，守护进程手里就没有授权，表现正是现在这样。
+    - 所以断点收窄到：安装那一刻，这份授权在 `softwareupdated` → `system_installd` 之间没能传过去；同一份授权在登记时传过去了。安装请求和登记请求的一个差别是前者用 `initWithRequest:inUserContext:…` 发出（会先把 `USER` / `HOME` 换成控制台用户），有没有关系没验证。
+    - `authd` 里有 `server: AuthorizationCreateFromExternalForm %d` 和 `server: AuthorizationMakeExternalForm %d` 两条日志，默认级别下平板上没出现，要开调试级别才能确认是哪一步、什么错误码。
+    - 用户 20:35 发来两张照片：从 `System Settings` → `Software Update` 点 `Update Now`，下载后弹窗 "Authorization is required to install the packages."，就是日志里 02:07:16 那一次。这个弹窗的字是正常的，花字只出现在 `Install Command Line Developer Tools` 那个窗口。
   - **下一步**：处理办法 ② `sudo installer -pkg`（不经 `softwareupdated`，授权由 root 的 `installer` 自己带；五个包的地址 2026-11-18 19:20 用 `curl -I` 核对过，都是 200，大小和 `softwareupdated` 记的一致）。它能不能过这一关没验证。要查 `softwareupdated` 这条路的根因，用上一条的 `log config` 打开 `authd` 的调试日志后再装一次。
 
 - **用户报告现象（2026-11-18 08:2x）**：在平板系统的 Terminal 中尝试安装 Command Line Tools（`xcode-select --install`），弹窗提示安装错误（找不到可用软件）。
