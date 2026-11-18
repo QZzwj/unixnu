@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 23:31
+更新时间：2026-11-19 01:06
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -8,6 +8,7 @@
 
 ## 现在的状态
 
+- **`cd24`（`cd23` 加四指手势）还没构建出来**：2026-11-19 00:5x 开始的构建在打包载荷那一步（`build-boot-runtime.py`）被 Claude Code 以"系统内存严重不足"为由停掉（不是构建本身出错；当时这台 16 GiB 的 Mac 上还开着 Xcode 的 `clangd` 后台索引和 Cursor，01:05 可用内存 19%）。没有自动重启，等用户说再构建。系统映像还只读挂在 `/tmp/unixnu-os-26C5035r`。`<output>/kernel/kernel.macho` 和 `payload.img` 可能是半成品，不要拿来打镜像；`cd23` 的只读副本都在。重新构建照计划第 4 个任务第 3–5 步（日志串检查改用 `sheng keyboard: touchpad report (processed) with`）。
 - **`cd23` 已构建，两个镜像，都没上过机，等用户当次同意再启动**（2026-11-18 23:31 打好，取代 `cd22`）。它是 `cd22` 加两处：显示驱动交出屏幕时停掉内核开机进度条（`UniXNU/drivers/GopFramebuffer` `e9ed763`，`UniXNU` `0279086` 记指针），熄屏即关背光（`UniXNU-sheng` `d680bc8`），见"待解决的新增实机问题记录"第 6 条。内核 `ff9e9435`，基础载荷 `242b2daf`；`data.dbr`（`39f9ad3f`）、`boot-bigwin.img`（`a0a9f8aa`）、固件段（`e8c690a1`）没变。构建日志 `UniXNU/out/build-logs/cd23-build.log`：退出码 0，warning 和 error 0 处；溯源 `UniXNU/out/provenance/cd23-build.json`、`cd23-images.json`。新日志串（`display off, panel dark`、`display on, panel waits for its frames`、`dark until the display shows frames`）和 `cd22` 的两条都在 `com.apple.kernel:__TEXT,__cstring`；构建出的 `NativeLegacyDisplay.o` 来自修过的源（构建报告的源哈希和工作区一致），引用 `_vc_progress_set` 和 `_PE_initialize_console`。
   - `UniXNU/out/flash/boot-v4-payload.bigwin-cd23-s2.img`（`2afad159`，载荷 `ced79bfa`）：默认版。
   - `UniXNU/out/flash/boot-v4-payload.bigwin-cd23-nap.img`（`8d452c59`，载荷 `9bec97e1`）：多 `keyboard-nap=300`。**建议启动这个**，一次开机验键盘壳的认证日志和睡眠试验、进度条、熄屏关背光四样。
@@ -57,7 +58,7 @@
 6. *(已解决)* 启动 `cd21-s2` 的同意：用户 2026-11-18 21:19 说"进fastboot了"，21:22 说"同意启动 cd21-s2"，随即启动。重启前的 `sudo dmesg` 没有取（用户直接进了 fastboot），`cd20` 那次开机里键盘壳的状态帧没留下来，见第 5 条"上机"。
 7. **启动 `cd23` 的同意**（取代原先的 `cd22`，建议 `cd23-nap`；下面这段是为 `cd22` 写的，键盘壳部分照旧适用，熄屏和亮点按第 6 条"上机怎么验"）**原文：启动 `cd22` 的同意**（`fastboot boot`，只从内存启动；启动前照例读槽位和重试次数）。建议启动 `cd22-nap`。启动后请用户正常用键盘壳 15 分钟以上，失灵了说一声、先别重吸。原先请用户做的"重吸后每半分钟动一下触控板"到 22:17 采样结束都没有发生（吸合次数一直是 1），`cd22` 的日志能给出同样的信息，不用单独再做。在那之前想用键盘的话重吸一次即可，约 7 分钟后会再失灵。
 8. **键盘壳认证：用户 23:3x 问"键盘壳的修复在什么时候开始做"，23:3x 起开始调研认证这条正路；调研没有产出**。后台调研的子代理读了公开源码和文档（没碰平板、没下载固件），写报告时被安全检查拦下，报告没写出来（2026-11-19 00:0x），它没有重试被拦的内容，我也没有。这条路怎么往下走由用户定。睡眠试验（`cd23-nap`）照旧等用户同意启动。
-9. **触控板手势：用户 23:3x 定了"先做能切换就行"**（就是驱动认出滑动后发系统快捷键，不跟手）。设计草案已发给用户，等批准后写设计文档和计划；平板上 Control+←/→（快捷键 79、81）是开着的，调度中心（32）没改过、用系统默认。
+9. **触控板手势：用户定了"先做能切换就行"，代码已完成并通过复查，没上机**。设计 `docs/superpowers/specs/2026-11-18-touchpad-gestures-design.md`，计划 `docs/superpowers/plans/2026-11-18-touchpad-gestures.md`。`UniXNU-sheng` 本地 `main` 新增：`733eef0`（识别器）、`f8f45aa`（拼快捷键报告）、`dab2ea8`（接进键盘壳设备）、`b3b0a22`、`8842442`（整体复查后的修复：只在三个槽位都是按着的手指时开始和计位移、触点数 0 的后续报告不结束滑动、按住的鼠标键在滑动开始时放开、拒发时日志写 not sent、诊断补记滑动结束时的报告）、`68784b5`（移植记录，校验通过）。主机测试：`PASS WN8030: 5588 checks`、`PASS keyboard HID (iPadOS): 5200 checks`（没变）、`(macOS): 5150 checks`、`PASS log formats: 35`、`PASS keyboard service: 181 checks`；`Wn8030.c` 单独编译 `rc 0`；`KeyboardCover.cpp` 只能靠完整构建编，`cd24` 还没构建出来。**Not run on hardware。** 上机要看的：① 四指左、右、上滑各 3 次，屏幕切换和日志 `sheng keyboard: four-finger swipe, …` 行；② 诊断行 `sheng keyboard: touchpad report (processed) with N contacts`：四指时触点数是否大于 3、有没有触点数 0 的后续报告、抬手时报告长什么样；量出来触点数从不超过 3 就按设计改三指；③ 四指放着不动时还有没有报告（关系到 60 ms 规则会不会在一次触摸里触发两次）；④ 手掌搭在板上、两指或三指滚动，不能误切屏；⑤ 系统认不认"立刻按下又松开"的 Control+方向键；⑥ 手指一根根抬起时不漏出滚动。
 10. ~~熄屏时要不要关背光~~：用户 23:0x 定了要做（"改成熄屏即关背光"），已实现，见"待解决的新增实机问题记录"第 6 条。
 
 ## 历史在哪
