@@ -13,6 +13,8 @@
 
 ### Task 1: 修复 `ShengNovatekTouch` 面板温漂基线锁死与单点热刺误触
 
+> **2026-11-18 15:40 更正**：这一任务的做法（`d01f9f7`：每帧更新基线，只保护触点周围 ±3 节点）在 `cd19` 上机后让触控失灵，已由 `ShengNovatekTouch` `0b392ed` 取代（只在没有触摸的帧里更新基线）。保留的只有 `NVT_MIN_ONSET_AREA 2`。经过见 `HANDOFF.md` "记录"里 2026-11-18 14:50–15:40 一条，不要照下面的步骤再做一遍。
+
 **Files:**
 - Modify: `UniXNU-sheng/drivers/ShengNovatekTouch/NvtTouchCore.h`
 - Modify: `UniXNU-sheng/drivers/ShengNovatekTouch/NvtTouchCore.c`

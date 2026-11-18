@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 14:38
+更新时间：2026-11-18 15:39
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -8,14 +8,20 @@
 
 ## 现在的状态
 
-- **本机 12 GiB 层与四项系统层/内核层组件修复均已提交到本地默认分支，且已无需 `sudo` 编出并打包 `cd19` v4 内存启动镜像**（核心 `UniXNU` `bea0f51` +9、设备 `UniXNU-sheng` `4dbc47b` +5、固件 `uefi-sheng` `e8a70f33` +2，子模块 `AdrenoMetal` `0b9ed7d`、`ShengNovatekTouch` `d01f9f7`），所有提交均无 AI 署名。
+- **`cd20` 已编好、打包好，等用户同意后 `fastboot boot` 上机**（主机测试和构建通过；Not run on hardware）。它是 `cd19b` 的源码加三项改动：
+  1. **触控基线**：只在没有触摸的帧里更新（`ShengNovatekTouch` `0b392ed`，`UniXNU-sheng` `c84b64b`），取代让触控失灵的 `d01f9f7`。
+  2. **触控实时诊断**：`sysctl -n kern.unixnu_touch_diag`（`UniXNU-sheng` `5386ce7`），输出触控线程的一帧：计数、休眠计数、触点、每个节点相对基线的差值。
+  3. **图标缓存自动失效**：GPU 插件的构建记录变了就在开机时清两处 `com.apple.iconservices.store`（`UniXNU` `e1fec27`）。
+  - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd20-s2.img`（`834d136b`，载荷 `5bf3b420`，主测试）和 `…cd20-sleep.img`（`5c697ebf`，载荷 `e94a0571`）。内核 `f4574f01`，基础载荷 `6fd6b10a`，溯源 `out/provenance/cd20-build.json`、`cd20-images.json`。
+  - 各仓库：核心 `UniXNU` `d1b797a`（超前上游 13、落后 2）、设备 `UniXNU-sheng` `5386ce7`（超前 7）、固件 `uefi-sheng` `e8a70f33`（超前 2）、SoC `2dc650c`；子模块 `AdrenoMetal` `0b9ed7d`、`ShengNovatekTouch` `0b392ed`。提交都用用户身份，没有 AI 署名，都没推送。
+  - `cd20` 也带着 `0f5117d`（卷组改动的修正，`cd19b` 里的，没上过机）。它是不是真的消掉了 `cd19` 的 Finder / 终端崩溃，要这次上机才知道。
 - **`cd18` 已上机验证（`boot-v4-payload.bigwin-cd18-rbcpu.img`）**：
   - 12 GiB 内存窗口（`hw.memsize = 10,141,614,080`）、原生 4K 代码签名（`bad 0 err 0`）、开机自动连 Wi-Fi 与 `kern.unixnu_wifi_log` 导出均实机通过。
   - **图标机制一（`iconservicesagent` 的 `CoreImage`/`MPS` 崩溃与 `null` 图标）实机验证修复通过**：`BootWatchdogPolicy.c` 内建 `exec-env=iconservicesagent:CI_ENABLE_MPS=0` 生效，`iconservicesagent` `runs = 1` 零崩溃，816 张位图压测 `0 failed`。
-- **`cd19`（合入设置侧边栏图标 + CLT 卷组对等 + 触控温漂跟踪 + 内核 `AppleCredentialManager` 共四项系统层组件修复）已完成主机单测、内核（`94c0a29b`）与载荷（`26521e66`）重编，并打包好两份 v4 内存启动镜像（`s2` `eab8dcd8`、`sleep` `8e5ecc08`），待用户同意后 `fastboot boot` 上机验收（`Not run on hardware`）**：
+- **`cd19` 已经上过机，结论是不能用**（下面这段原先写的是 `Not run on hardware`、"`14:18` 回落 `boot_a`"，都不对，更正见"记录"里 15:00 那一条）：平板从 `14:11:55` 起跑的就是内存启动的 `cd19-s2`。它带来两处新故障：① 触控基线改动（`d01f9f7`）让抬手后冒出永不抬起的幽灵触点，触控失灵、桌面小组件被拖着漂移；② 卷组改动（`e77c6b9`/`bea0f51`）让 Finder 登录后 3 分钟内崩 5 次、终端崩 2 次、`osascript` 打不开脚本组件。四项改动的原始说明保留如下：
   1. **设置侧边栏 `24pt@2x` 缺白色前景 SF Symbol（`AdrenoMetal` `0b9ed7d` / `UniXNU` `cd3e00f`）**：`iosurfaceTextureAlignmentBytes` 与 `iosurfaceReadOnlyTextureAlignmentBytes` 返回 `16`；主机单测通过，平板进程内探针实测 `22/22` 侧边栏符号渲染正常。
   2. **设备 Terminal 安装 Command Line Tools 报错 & 桌面黄色 `Data` 外置盘图标（`UniXNU` `e77c6b9`、`bea0f51`）**：新增 `macos-owner-volume-group.patch`（Data 底层块设备补 `Internal` + `MNT_DONTBROWSE` + `vfs_setmntsystemdata` + IORegistry `VolGroupUUID`/`RoleValue`/`gIOServicePlane` 双向子项关联 + 根卷共享容器可用空间与 `VOL_CAP_FMT_VOL_GROUPS`）；主机单测与 156 补丁构建通过，待 `cd19` 上机验收。
-  3. **触摸屏误触与"之前没有、重启后更严重"的差异源排查（`ShengNovatekTouch` `d01f9f7` / `UniXNU-sheng` `4dbc47b` / `UniXNU` `5bfa8c2`）**：已编入 `cd19` 待上机验收；但用户指出**之前几天触控完全没有此问题**，且核对 `cd6`–`cd17` 与 `cd18` 触控代码/固件逐字节零改动、`14:18` 重启重采 `reference` 后 9 分钟内反而更严重——高度指向 ① **当前外接充电头/线材共模开关纹波干扰（`NvtProtocol.c` 未发 Charger Mode 抗噪指令）**、② **`14:18` 退回 `boot_a` 旧镜像重新带回 `Wn8030` 触控板跨屏大跳**、或 ③ **开机首 8 帧受噪声/触碰污染基准**，待拔线对照与 `cd19` 上机区分。
+  3. **触控（`ShengNovatekTouch` `d01f9f7` / `UniXNU-sheng` `4dbc47b` / `UniXNU` `5bfa8c2`）**：`d01f9f7` 上机后是故障源，已由 `0b392ed` 取代（见"待解决的新增实机问题记录"第 2 条的更正）。此前在这里列的三个猜测（充电器共模纹波、回落 `boot_a`、开机前 8 帧被污染）都没有证据：当时平板用电池、跑的是 `cd19`，`14:27` 的"触控明显变差"就是 `d01f9f7` 的幽灵触点。
   4. **`System Settings` → `Privacy & Security` 密码弹窗拒绝正确密码（`UniXNU` `0d89526`）**：在 `profile.toml` 预链接纳入苹果原生 `com.apple.driver.AppleCredentialManager`（排除 `!com.apple.driver.AppleSEPManager`）并置 `adt.defaults.u32.insecure_hpr = 1` 启用无 SEP 内核态凭据引擎（`KE[0]`）；预链接零未解析符号编入 `cd19` 内核与设备树，待上机验收。
 - **另一项已定位待修的实机问题（见"待解决的新增实机问题记录"第 4 条）**：
   - **桌面壁纸黑屏**：已完成实机日志、`JetsamEvent` 与窗口栈采集并 100% 定位两段式根因——**一段（内存暴涨被杀）：锁屏播放 4K 10-bit HEVC 动态壁纸超过约 15–30 秒后，`QcomIris` 的 `VtHost.cpp` 因 `s->known[48]` 固定 48 槽上限丢弃第 49 个 `IOSurfaceID` 缓存，二次复用触发 `SurfaceLookup` `-536870206`（`stage 41`）并误置位 `s->holder` 永久旁路正常查找，转走 macOS 27 下返回空结果的 selector `0x22`（`stage 40`），且 `takeSurface` / `emitFrame` 在 `!s->replyHasSurface` 时未发 `Dfub`（`forgetSurfaces`）归还缓冲，导致每帧失控泄漏多个 `23.91 MiB` 4K P010 `IOSurface` 直至 `WallpaperAerialsExtension` 涨到 `12.25 GiB`（`3,211,637` 页）被 XNU Jetsam（`vm-pageshortage`）强杀；二段（桌面残留纯黑）：进程被杀 2 秒后解锁回桌面，`WallpaperAgent` 判定壁纸配置未变（`Computed lifecycle action nothing`）未拉起扩展，向死连接发属性更新报 `NSCocoaErrorDomain (4099)` 后释放离屏过渡窗口 `420`，桌面底层仅剩空的 `WindowManager` `"Wallpaper"` 容器窗口（`wid = 37`）而呈纯黑**；**代码修复尚未实施**。
@@ -143,6 +149,8 @@
    - **验证进度**：主机单测 `tools/test-iosurface-alignment.mm` 通过，交叉编译（`arm64-apple-ios17.0` / `arm64e-apple-macos27.0` `-Wall -Wextra -Werror`）通过；平板进程内探针实测 `Sidebar124.plist` 全部 22 个 `ISGraphicSymbolResource` 图标在 `24pt@2x` 下由 `5/22` 提升至 **`22/22` 全部渲染正常**（白色像素数与宿主 Apple M5 一致）；新 `payload.img`（`565f5e1f`）已构建完成，待打包 `cd19` v4 镜像并重启上机清缓存验收。
 3. **机制三（磁盘图标缓存持久化）**：
    - 修复前生成的空白符号 `48×48` 图是合法 `CGImage`，已被写入 `/var/folders/.../com.apple.iconservices.store` 与 `/Library/Caches/com.apple.iconservices.store`。`cd19` 启动后须清理这两处缓存并重启 `iconservicesagent` / `System Settings`。
+   - **`cd19` 上没有清过**（2026-11-18 15:10 核对）：系统那一处有 1302 项、要 root 才能动；用户那一处的 `store.index` 还是 11-16 的；上游的自动清理只在实验室模式的 `scripts/macos-lab/daemon.sh` 里，手动会话（`/private/var/ngpu/test/share/manual-session` 为 `1`）在那之前就退出，平板上也没有 `/private/var/db/unixnu-lab`。所以 `cd19` 的插件虽然已经是 `0b9ed7d`（平板上 `gpu-build.json` 的 `component` 核对过），设置里看到的仍是修复前存下的空白图。
+   - **改成开机自动做**：`UniXNU` `e1fec27` 给桌面镜像加了 root 开机任务 `org.unixnu.icon-cache.generation`，`gpu-build.json` 的 SHA-256 和上次记的不一样就删这两处缓存、重启 `iconservicesagent` / `iconservicesd`（查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`：只有上面那个实验室脚本，没有手动会话用的）。主机测试通过，Not run on hardware。首次带这个任务开机一定会清一次。清的时候 Dock、Finder 已经起来了，它们手里的旧图要 `killall Dock Finder` 或重新登录才换。
 
 ## 待解决的新增实机问题记录
 
@@ -159,7 +167,11 @@
   - 因此 `dataVolumePathGivenSystemPath:@"-"` 返回 `nil`，经 firmlink 落到 Data 卷上的 `/tmp`（`/private/tmp`）、`/var`、`/Library`、`/Applications` 全被判为非受信外部卷，`fileExistsAtPath` 返回 `false`。
 - **系统层修复与构建状态（`UniXNU` `e77c6b9`、`bea0f51`）**：查重 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*` 无同类修复后，新增 `macos-owner-volume-group.patch`，补齐 Data 底层块设备 `Internal`/`Virtual Interface`/`Solid State`、以 `MNT_DONTBROWSE` 挂载并置 `vfs_setmntsystemdata`、在 IORegistry 绑定共享 `VolGroupUUID`/`RoleValue`/`gIOServicePlane` 跨容器子项视图、并令 `/` 汇报共享数据卷容量与 `VOL_CAP_FMT_VOL_GROUPS`。主机单测与 `cd19` 内核构建通过，**上机验证：`Not run on hardware`（待 `cd19` `fastboot boot` 验收）**。
 
-### 2. 触摸屏任意位置点击有概率触发 `Apps`（应用启动器）弹出（根因已定位，`ShengNovatekTouch` 修复已合入 `cd19`，待上机验收）
+### 2. 触摸屏任意位置点击有概率触发 `Apps`（应用启动器）弹出（`d01f9f7` 的修法上机后造成触控失灵，已由 `0b392ed` 取代，待上机验收）
+
+- **更正（2026-11-18 15:30）**：本条下面"修复"部分描述的 `d01f9f7`（每帧都更新基线，只在触点周围 ±3 节点内保护）在 `cd19` 上机 13 分钟后让触控彻底失灵，机制和证据见"记录"里 15:00 那一条。保留下来的只有"新触点至少要两个节点"这一条门限。
+  现在的规则（`ShengNovatekTouch` `0b392ed`）：**只在没有触摸的帧里更新基线**（没有手指、没有峰值过 220 的手掌，且连续满 8 帧），和 `cd6`–`cd18` 以及参考实现 `xiaomi-sheng-thp` 一致；不同的是"高于 220 但不是触点的节点"不再让基线停住，所以原先的死锁（热点把全屏更新卡死、越漂越高）也没有了。
+- **这条修法没覆盖的情况**：休眠期间漂出来的热点如果一醒来就达到"峰值 ≥ 300 且至少两个节点"，仍会成为一个幽灵触点，并且只要它在，基线就不更新。`cd6`–`cd18` 一直是这个行为，没有实际出现过；出现了用 `sysctl -n kern.unixnu_touch_diag` 取现场再定（考虑过"弱而静止的触点超时吸收"，没有实测数据，没做）。
 
 - **用户报告现象（2026-11-18 09:34）**：在平板触摸屏任意位置点击时，有概率误触发 macOS `Apps`（应用启动器）弹出。
 - **上游查重**：查过 `UniXNU/*`（含 `UniXNU-sheng`、`ShengNovatekTouch`、`ShengHidInput`）、`CrossDarwin/*`、`rponeawa/*` 全部提交、PR 与 issue，没有同类修复。
@@ -234,12 +246,13 @@
 ## 接下来
 
 1. *(已完成)* 重放 12 GiB 本机层与 `BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0`，构建 `cd18` 并在实机验证 12 GiB 窗口、Wi-Fi 与图标机制一修复通过。
-2. *(已完成主机修复与 `cd19` 打包，待上机验收)* 完成以下四项系统层组件修复、全套主机测试、内核（`94c0a29b`）与载荷（`26521e66`）无 `sudo` 重编，并已打包出 `boot-v4-payload.bigwin-cd19-s2.img`（`eab8dcd8`）与 `boot-v4-payload.bigwin-cd19-sleep.img`（`8e5ecc08`）：
-   - `AdrenoMetal` 16 字节 `IOSurface` 行对齐（`0b9ed7d` / `cd3e00f`）；
-   - `ShengNovatekTouch` 局部静默基线温漂跟踪与双节点起手门限（`d01f9f7` / `4dbc47b` / `5bfa8c2`）；
-   - `macos-owner-volume-group.patch` 系统/数据卷组对等、内置盘属性与根卷容器空间映射（`e77c6b9`、`bea0f51`）；
-   - 内核预链接 `AppleCredentialManager` 无 SEP 引擎（`0d89526`）。
-3. **`cd19` 上机内存启动验收（需用户当次明确同意 `fastboot boot`）**：核查槽位与电量后加载 `cd19-s2`（或 `cd19-sleep`），清理两处 `com.apple.iconservices.store` 旧缓存，逐项实机验证：① 设置侧边栏全部图标正常显示白色 SF Symbol 且桌面无黄色 `Data` 外置盘图标；② `IASFilesystemUtils` 双向识别 `/` ↔ `/System/Volumes/Data`、`df -h /` 汇报共享空间、Terminal 安装 Command Line Tools 通过；③ `Privacy & Security` 密码弹窗以真实管理员口令正常通过；④ 触控长时间温升无误弹 `Apps`。
+2. *(已完成)* `cd19` 的四项改动：上机后触控（`d01f9f7`）和卷组（`e77c6b9`/`bea0f51`）两项出了故障，见"现在的状态"；`AdrenoMetal` 行对齐（`0b9ed7d`）在平板上核对过已装上；`AppleCredentialManager`（`0d89526`）服务在，密码弹窗没验。
+3. **`cd20` 上机验收（需用户当次明确同意 `fastboot boot`）**。现在跑着的 `cd19` 有 10 个幽灵触点，屏幕点不了：按电源键加音量下键进 fastboot，先读槽位和重试次数，再 `python3 -I local-tools/boot-sheng.py out/flash/boot-v4-payload.bigwin-cd20-s2.img`（`UniXNU/local-tools/README.md` 第 6 节）。上机后按这个顺序看：
+   1. **先取上一轮的板级日志**：`tablet-ssh.py 'sysctl -b kern.unixnu_prev_log' > prev.bin`，`read-sheng-log.py --prev prev.bin`。里面有 `cd19` 那一轮的 `[touch hold]`、`[touch] strokes`，能看到幽灵触点出现前后基线帧数的变化。只有这一次机会，再重启就被覆盖。
+   2. **触控**：单指点按、拖动、双指缩放、手掌压上去再抬起、整只手握住屏幕边缘再松开（这是 `cd19` 出事的动作）。每一步之后 `tablet-ssh.py 'sysctl -n kern.unixnu_touch_diag' | head -8`：抬手后不应有 `slot` 行，`over300` 应为 0，`quiet` 回到 8，`reference-frames` 在涨。放 3 秒以上等它休眠，再点一下唤醒，看唤醒那几帧的 `touch delta` 和有没有多出来的 `slot`（休眠期间漂出来的热点）。`type2`/`type4` 两个计数也记下来：休眠时每 1.5 秒来的那一帧是不是 2 或 4 型，决定休眠期间基线跟不跟。
+   3. **设置图标**：第一次开机 `org.unixnu.icon-cache.generation` 会清缓存。核对 `ls /private/var/db/unixnu/icon-cache-build`、`/Library/Caches/com.apple.iconservices.store` 的条目数从 1302 掉下来再长回去；打开系统设置看侧边栏。Dock / Finder 里的旧图标要 `killall Dock Finder`。如果清过之后设置里仍有空白底板，那就不是缓存，是渲染还有问题：带 `log-gpu=1` 的 `s2` 镜像里看 `log show --predicate 'process == "iconservicesagent" OR process == "System Settings"'` 的 `native-metal:` 行。
+   4. **Finder / 终端 / `osascript`**：`ls ~/Library/Logs/DiagnosticReports/ | grep -E 'Finder|Terminal'` 没有新报告；`osascript -e 'return 1+1'` 能出结果。还崩的话是 `0f5117d` 不够，退路是把 `macos-owner-volume-group.patch` 从补丁序列里拿掉再编。
+   5. 原来 `cd19` 要验的其余几项：`df -h /` 报共享空间、终端装 Command Line Tools、`Privacy & Security` 密码弹窗、桌面没有黄色 `Data` 盘图标。
 4. **修复第 4 项新增实机问题（锁屏 4K HEVC 动态壁纸 `VtHost.cpp` `IOSurface` 失控泄漏致桌面壁纸黑屏）**：按用户确认推进 `UniXNU-sheng` `VtHost.cpp` 的 `s->known[48]` 上限、`s->holder` 误置位锁死及 `!s->replyHasSurface` 漏发 `Dfub` 修复。
 5. 归档时没做完的其余事项（细节在归档的 `HANDOFF.md` "cd17 构建成功"一条）：
    - 连着网时 5 GHz 那一批 9 个信道的扫描每次都被固件拒绝（`received scan start failure event`，`status 9`），连在 2.4 GHz 上时列表里的 5 GHz 网络一分钟后消失。
@@ -372,9 +385,38 @@
 
 ### 2026-11-18 14:16–14:28 平板回退 `boot_a` 开机报错排查与触控温漂加剧记录
 
+- **更正（2026-11-18 15:00 连上平板核对）**：这一条的前提不成立。平板这时跑的不是 `boot_a` 旧镜像，而是 `14:11:55` 从内存启动的 `cd19-s2`：开机时间、`hw.memsize = 10,141,614,080`、`AppleCredentialManager` 服务在、`/System/Volumes/Data` 带 `nobrowse, root data`、`df /` 报共享空间，SSH 也一直通。
+  屏幕中央的报错窗口对应的是 `cd19` 登录后 Finder（5 次）和终端（2 次）的崩溃报告；"触控明显变差"是 `d01f9f7` 的幽灵触点。下面的原文保留，结论以这条更正为准。
+
 - **现场核实（结合用户实拍与物理网卡 `en0` 端口核查）**：
   - 平板在 `14:18` 前后重启，从内存态 `cd18-rbcpu` 回退至 `boot_a` 旧日常镜像（`11-14` 内核 `33d294c8`）：金门大桥壁纸恢复、右上角无 Wi-Fi 连接、`en0` 全网段无平板 SSH 主机密钥响应（`BootWatchdogPolicy.c` 开机重写 `disabled.plist` 关掉了 `sshd`）。
   - 定位屏幕中央白屏转圈卡死窗口为 `/System/Library/CoreServices/Problem Reporter.app` 嵌入的 Beta 反馈组件 `Feedback.framework`（按钮 `Cancel` / `Share with Apple`）：因 `boot_a` 旧镜像无 `CI_ENABLE_MPS=0` 引发 `iconservicesagent` 与后台扩展开机连环 `SIGABRT`、登录补弹历史 `.ips` 报告、会话窗口重开及缺 SEP/基带守护进程（`locationd`、`fairplayd.A2`、`passd`）报错叠加，且无网络/Apple 账号导致远程反馈表单加载挂死。
 - **触控异常加剧与"之前没有此问题"的根因重审**：
   - `14:27`–`14:33` 用户反馈当前触控问题显著加剧，并明确指出**之前几天触控没有这个问题**。
   - 比对 `cd6`–`cd17` 与 `cd18` 确认 `TouchProbe.cpp`、`ShengNovatekTouch`、`ShengHidInput` 与 NT36532E 固件逐字节零改动，且 `14:18` 重启重跑 `form_reference()` 后并未恢复反而更严重——排除单纯"开机时长慢速温漂"作为唯一解释，增补三大真实差异源至第 2 条：外接充电器共模纹波干扰（缺 Charger Mode）、退回 `boot_a` 旧镜像重现 `Wn8030` 触控板大跳、以及开机前 8 帧参考基准被污染。
+
+### 2026-11-18 14:50–15:40 接手 Antigravity 的进度：`cd19` 实机故障定位、触控基线修复、触控诊断、图标缓存失效、`cd20`
+
+用户报告：最新镜像触控失灵、桌面小组件不规则漂移、设置里的图标仍然一部分正常一部分是空白底板。平板在线，只读取证，没有往平板写任何东西。证据在 `UniXNU/out/boot-logs/cd19-20261118-1500/`（git 忽略）。
+
+- **平板上跑的是什么**：`14:11:55` 内存启动的 `cd19-s2`（开机时间、`hw.memsize`、`AppleCredentialManager`、`nobrowse, root data` 挂载、`df /` 共享空间；用电池，93%）。本文件此前"`cd19` 未上机""`14:18` 回落 `boot_a`"两处写错了，已在原处加更正。内核版本串和 `dwarfdump --uuid` 在 `cd18`/`cd19`/`cd19b` 之间都一样（增量构建），分辨镜像只能靠这些运行时特征。
+- **触控失灵 ＝ 小组件漂移，同一个原因**：
+  - 现象：`touchstats` 的 `pathsStillTouching` 有 10 个不放；内核 `IOHIDTransducerState overload` 约 56 条/秒；NotificationCenter 的手势 `Changed` 约 87 条/秒；Finder 的 "Being asked to move an unknown widget" 约 45 条/秒；WindowServer 占 118% CPU。小组件是被幽灵触点拖着走的，被拖乱的位置修好后要用户自己摆回去。
+  - 时间线（平板时钟是 PST，比本机晚 16 小时）：`22:18:13` 之前点按正常；空闲 6.5 分钟；`22:24:52.2` 两个触点落下约 3.2 秒；`22:24:55.471` 两个同时抬起；13 ms 后 8 个触点落下，再过约 15 ms 又 2 个；此后 10 个触点再没抬起过，位置慢慢游走。WindowServer 事件日志用 `local-tools/windowserver-touch-log.py` 解（这次新加的工具）。
+  - 根因：`ShengNovatekTouch` `d01f9f7`（`cd18`→`cd19` 之间触控路径上唯一的改动）把基线改成每帧都更新，只在每个触点周围 ±3 个节点内不更新。手按在屏上时远处的节点也会变，这些变化约 0.3 秒就被写进基线；手一抬，它们反过来成了正的差值，被当成新触点；每个新触点又把自己周围 7×7 的窗口保护起来不再修正，所以永远不放。有触点在，控制器也不会被送回休眠。`cd6`–`cd18` 的代码和参考实现 `ianchb/xiaomi-sheng-thp` 都只在没有手指的帧里更新基线。
+  - 主机模型复现：两指按住 3.3 秒、8 处远端节点比静止值低 350，抬起后下一帧（8 ms）出现 8 个触点，10 分钟后仍是 8 个；修复后是 0 个。实机上那 3.2 秒里远端节点到底变了多少没有量到（当时的镜像读不到原始帧），这是模型和现象的时间特征吻合，不是直接测到的。
+  - 查过别人有没有做：`UniXNU/ShengNovatekTouch` 的 `main` 停在 `69fdd62`（11-05），没有相关改动；`gh search prs --owner UniXNU`（`touch baseline reference`、`ghost touch`）没有；`rponeawa`、`CrossDarwin` 下搜 `NVT_REFERENCE_RATE` 没有。
+  - 修复（`ShengNovatekTouch` `0b392ed`，`UniXNU-sheng` `c84b64b`，文档 `UniXNU` `df208f8`）：基线只在"没有手指（新落下的、已上报的、掉帧保持中的都算）、没有峰值过 220 的手掌"的帧里更新，并且这样的帧连续满 8 帧之后才开始（`NVT_REFERENCE_SETTLE`）。高于 220 但不是触点的节点不再让基线停住；面积够"手掌"但峰值不到 220 的大片低幅度升高也不算触摸。"新触点至少两个节点"保留。测试是先写的：远场回归、抬指后 8 帧不动基线、大片低幅度升高各一条，都先在旧代码上看到失败；`d01f9f7` 加的"按住时远端跟着 +400 漂移"那条测试要求的正是出事的行为，换成了"按住时基线不动、抬起后一秒内追上"。
+  - 验证：4 套触控主机测试在 ASan + UBSan 下通过。`scripts/check-touch-host.py` 在设备仓库里直接跑会找不到 `drivers/QcomGeniSpi`（它在核心仓库）和 `kits/sheng/TouchBoardTests.c`（设备仓库的 `package/`），要在构建树里跑，或者临时搭一个目录：脚本拷进 `scripts/`，`drivers/QcomGeniSpi`、`drivers/ShengNovatekTouch`、`kits/sheng`（指向设备仓库的 `package`）做成符号链接。Not run on hardware。
+- **触控诊断 `kern.unixnu_touch_diag`**（`UniXNU-sheng` `5386ce7`）：读的人置一个请求，触控线程处理完下一帧后把基线和矩阵拷进快照，读的人把它格式化成文本（`package/TouchDiagExport.h`）。最多等 2 秒；没等到新帧就返回上一份并标 `fresh=0`。文本那部分有主机测试（`scripts/check-touch-diag-export-host.py`，99 项检查通过）；内核侧随 `cd20` 编过，符号 `_sysctl__kern_unixnu_touch_diag`、`_native_touch_snapshot` 在内核里。Not run on hardware。
+- **`cd19` 登录后的崩溃**（`crash/` 下 7 份报告）：Finder 5 次，都是 `Local App Library Containers` 队列里 `TNode::GetFullPOSIXPathDetails` 读空指针（`0x10`）；终端 2 次，都是 `libFontRegistry` 注册字体时 `_CFURLCreateWithFileSystemPath` 拿到空路径；`osascript` 报 "can't open default scripting component"，`tablet-icon-stress.js` 这类探针在 `cd19` 上跑不了。三者都是按文件号解析路径出了错，和 `0f5117d` 的说明（两个卷来自不同容器、inode 号重叠，不能设 `MNT_EXT_ROOT_DATA_VOL`）对得上；对应关系是推断，`0f5117d` 没上过机。
+- **设置图标**：
+  - 平板上 `gpu-build.json` 的 `component` 是 `0b9ed7d8…`，渲染修复确实装上了。
+  - `iconservicesagent` 在 `cd18` 和 `cd19` 两轮里的日志条数几乎一样（`heap texture refused` 各 18 条、`binary archive refused` 各 4 条、`texture … refused` 都是 0）。堆纹理被拒后会单独建一张，不返回空；这一项不是空白的原因。
+  - 缓存没清过，自动清理只在实验室模式里（见"三层根因"机制三）。所以把清理做成了开机任务（`UniXNU` `e1fec27`，测试 `tests/build/test_icon_cache_job.py`）。"设置里的空白就是旧缓存"这一点没有直接证实：`cd19` 上没有 root，探针也跑不了，要 `cd20` 上机后看。
+- **`cd20`**：`./unixnu build kernel payload --os macos-27 --data-ramdisk <output>/runtime/data.dbr` 退出码 0（OS 镜像只读挂在 `/tmp/unixnu-os-26C5035r`，不用 `sudo`，构建完已卸载）。内核 `f4574f01`（另存 `kernel.macho.cd20-f4574f01`），基础载荷 `6fd6b10a`（`payload.cd20-base.img`）。
+  - 核对：内核里有 `_sysctl__kern_unixnu_touch_diag`、`_native_touch_snapshot`、`_nvt_touch_process`、`_native_owner_macos_volume_group`；`NvtTouchCore.o` 是 15:35 用 `0b392ed` 的源文件编的（`NvtTouchCore.inputs.json` 里的 SHA-256 和工作区一致）；`desktop-addon.bin` 里有 `Library/LaunchDaemons/org.unixnu.icon-cache.generation.plist`。
+  - 镜像：`s2`（`834d136b`，只加 `enable-jobs=com.openssh.sshd`，基础参数行里已经有 `log-gpu=1`，再加会被工具拒绝）、`sleep`（`5c697ebf`，`debug=334`、去 `log-gpu`、加 `platform-sleep=1 platform-sleep-wake-after=60 darkwake=1`）。`bootimg-contents.py --payload` 两份都核对一致。
+  - `adt-chosen.py` 读 `cd18` 以来的每一份载荷都报 "a property value is cut off"（包括上过机的 `cd18-rbcpu`、`cd19-s2`），这次没法用它核对窗口值；溯源记录里 `local_settings`、内核补丁、固件卷、根卷策略和 `cd19b` 完全相同，`make-payload-variant.py` 报 `adt: unchanged`。这个工具要修。
+- **主机测试**：`tests/build` 46 项、`tests/macos` 43 项、`local-tools/tests` 全部通过。`tests/build` 里 `test_build_log` 要伪终端，在 Claude Code 的沙箱里会报 `out of pty devices`，关沙箱跑。
+- **没做的**：壁纸黑屏的 `VtHost.cpp` 修复；"弱而静止的触点超时吸收"（见第 2 条更正）；`adt-chosen.py`；推送和 PR（都没推，等用户定）。
