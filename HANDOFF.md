@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 15:52
+更新时间：2026-11-18 16:12
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -8,12 +8,12 @@
 
 ## 现在的状态
 
-- **`cd20-s2` 正在平板上跑**（用户同意后 2026-11-18 15:48 `fastboot boot`，只从内存启动；启动前槽位 a、重试次数 6、4062 mV）。开机头 4 分钟远程看到的：空闲时没有触点、一次触摸抬起后没有幽灵触点、Finder 和终端没有新的崩溃报告、`osascript` 能用、图标缓存被清掉并在重建。**还没验的**：用户实际操作触控的手感和多指/手掌动作、设置里的图标是不是都出来了（屏幕截不了，要用户看）。细节见"记录"里 15:48 那一条。它是 `cd19b` 的源码加三项改动：
+- **`cd20-s2` 正在平板上跑**（用户同意后 2026-11-18 15:48 `fastboot boot`，只从内存启动；启动前槽位 a、重试次数 6、4062 mV）。开机头 4 分钟远程看到的：空闲时没有触点、一次触摸抬起后没有幽灵触点、Finder 和终端没有新的崩溃报告、`osascript` 能用、图标缓存被清掉并在重建。开机 21 分钟时（已过 `cd19` 出事的 13 分钟）：42 次抬指、最多 3 个峰，抬起后都没有残留触点，空闲差值在 ±15 以内，没有新的崩溃报告。**还没验的**：设置里的图标是不是都出来了（屏幕截不了，用户还没说）、两小时以上的温漂（旧规则是开机约 2 小时后才出固定位置的幽灵触点）。细节见"记录"里 15:48 和 16:10 两条。**三项改动已给官方开 PR**：`UniXNU/ShengNovatekTouch#5`（触控基线）、`UniXNU/UniXNU#307`（图标缓存任务）、`UniXNU/UniXNU#308`（触控文档）。它是 `cd19b` 的源码加三项改动：
   1. **触控基线**：只在没有触摸的帧里更新（`ShengNovatekTouch` `0b392ed`，`UniXNU-sheng` `c84b64b`），取代让触控失灵的 `d01f9f7`。
   2. **触控实时诊断**：`sysctl -n kern.unixnu_touch_diag`（`UniXNU-sheng` `5386ce7`），输出触控线程的一帧：计数、休眠计数、触点、每个节点相对基线的差值。
   3. **图标缓存自动失效**：GPU 插件的构建记录变了就在开机时清两处 `com.apple.iconservices.store`（`UniXNU` `e1fec27`）。
   - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd20-s2.img`（`834d136b`，载荷 `5bf3b420`，主测试）和 `…cd20-sleep.img`（`5c697ebf`，载荷 `e94a0571`）。内核 `f4574f01`，基础载荷 `6fd6b10a`，溯源 `out/provenance/cd20-build.json`、`cd20-images.json`。
-  - 各仓库：核心 `UniXNU` `d1b797a`（超前上游 13、落后 2）、设备 `UniXNU-sheng` `5386ce7`（超前 7）、固件 `uefi-sheng` `e8a70f33`（超前 2）、SoC `2dc650c`；子模块 `AdrenoMetal` `0b9ed7d`、`ShengNovatekTouch` `0b392ed`。提交都用用户身份，没有 AI 署名，都没推送。
+  - 各仓库：核心 `UniXNU` `d1b797a`（超前上游 13、落后 2）、设备 `UniXNU-sheng` `5386ce7`（超前 7）、固件 `uefi-sheng` `e8a70f33`（超前 2）、SoC `2dc650c`；子模块 `AdrenoMetal` `0b9ed7d`、`ShengNovatekTouch` `0b392ed`。提交都用用户身份，没有 AI 署名。本地 `main` 都没推送；推出去的只有三个 PR 分支（见"记录"里 16:10 那一条）。
   - `cd20` 也带着 `0f5117d`（卷组改动的修正，`cd19b` 里的，没上过机）。它是不是真的消掉了 `cd19` 的 Finder / 终端崩溃，要这次上机才知道。
 - **`cd18` 已上机验证（`boot-v4-payload.bigwin-cd18-rbcpu.img`）**：
   - 12 GiB 内存窗口（`hw.memsize = 10,141,614,080`）、原生 4K 代码签名（`bad 0 err 0`）、开机自动连 Wi-Fi 与 `kern.unixnu_wifi_log` 导出均实机通过。
@@ -38,6 +38,7 @@
 
 1. **后续上机验证许可（`fastboot boot`）**：打包好 `cd19`（或合入后续修复的新镜像）后，每次执行 `fastboot boot` 前均须取得用户当次明确同意。
 2. **推送和开 PR 先问**（`CLAUDE.md` "提交"一节现在是这么写的）。旧规则里"验证过的主题分支直接推到 fork"的许可没有沿用，要不要恢复由用户说。
+   - 2026-11-18 用户说"推到 unixnu 的 main"。核对后两条路都不能直接走：官方 `UniXNU/*` 仓库 `zus12873` 没有推送权限；fork 的 `main` 还是 11-13 的旧历史，和本地 `main` 分叉（`UniXNU` 落后 385 / 超前 624，`UniXNU-sheng` 落后 660 / 超前 799），要强推才能覆盖。问过用户，选的是**给官方开 PR**。这个选择只覆盖当次列出的几项（触控基线、触控诊断、图标缓存任务、文档），以后的推送和 PR 仍然先问。强推 fork 的 `main` 没有得到许可。
 3. *(已解决)* 重放计划、本地 `main` 推进、固件构建、无 `sudo` 构建 `cd18` 及 `cd18` 首次上机验证均已完成。
 
 ## 历史在哪
@@ -252,6 +253,12 @@
    2. **设置图标（要用户看）**：打开系统设置看侧边栏。Dock / Finder 是在缓存清掉之后才起来的，这次不用 `killall`。如果仍有空白底板，那就不是旧缓存，是渲染还有问题：`log show --predicate 'process == "iconservicesagent" OR process == "System Settings"'` 里看 `native-metal:` 行。
    3. **长时间**：`cd19` 的 Finder 是登录后 3 分钟内崩的，幽灵触点是开机 13 分钟后出的；`cd20` 至少看过半小时再下结论。
    4. 原来 `cd19` 要验的其余几项：终端装 Command Line Tools、`Privacy & Security` 密码弹窗、桌面没有黄色 `Data` 盘图标。
+4. **PR 的后续**（`UniXNU/ShengNovatekTouch#5`、`UniXNU/UniXNU#307`、`#308`，2026-11-18 开）：
+   1. `#5` 合并后，在 `UniXNU-sheng` 开一个 PR：把 `drivers/ShengNovatekTouch` 的子模块指针挪到上游合并后的提交（上游常常压成一个提交，哈希会变，不能用本地的 `0b392ed`），`porting.toml` 触控那一条改成新的指针和规则，同一个 PR 或紧接着的 PR 带上 `kern.unixnu_touch_diag`（本地 `5386ce7`）。诊断读 `core.quiet_frames`，这个字段是 `#5` 才有的，所以排在指针之后；它改的 `BootDiagExport.c` 和还没合的 `UniXNU-sheng#130`（Wi-Fi 日志）是同一个文件，谁后合谁变基。
+   2. 诊断进了设备仓库之后，文档页再补 `sysctl -n kern.unixnu_touch_diag` 那一段（本地 `df208f8` 里有，`#308` 没带）。
+   3. 平板继续跑到两小时以上、用户确认设置图标之后，把结果补进 `#5` 和 `#307` 的说明（现在写的是"还没跑到出问题的温度""图标前后的样子没看"）。先问用户再改 PR。
+   4. 审阅意见在三个工作树里改：`ShengNovatekTouch-pr-reference/`、`UniXNU-pr-icon-cache/`、`UniXNU-pr-touch-docs/`（工作区仓库已忽略）。触控驱动的 fork 是这次新建的 `zus12873/ShengNovatekTouch`，在子模块检出里叫 `fork`（`origin` 仍是官方）。
+   5. 没有提 PR 的：Antigravity 的卷组（`e77c6b9`/`bea0f51`/`0f5117d`）、`AppleCredentialManager`（`0d89526`）、`AdrenoMetal` 行对齐（`cd3e00f` 和子模块 `0b9ed7d`）、内建 `CI_ENABLE_MPS=0`（`203deb2`）。卷组那一组在 `cd20` 上看着是好的，要不要提由用户定。
 4. **修复第 4 项新增实机问题（锁屏 4K HEVC 动态壁纸 `VtHost.cpp` `IOSurface` 失控泄漏致桌面壁纸黑屏）**：按用户确认推进 `UniXNU-sheng` `VtHost.cpp` 的 `s->known[48]` 上限、`s->holder` 误置位锁死及 `!s->replyHasSurface` 漏发 `Dfub` 修复。
 5. 归档时没做完的其余事项（细节在归档的 `HANDOFF.md` "cd17 构建成功"一条）：
    - 连着网时 5 GHz 那一批 9 个信道的扫描每次都被固件拒绝（`received scan start failure event`，`status 9`），连在 2.4 GHz 上时列表里的 5 GHz 网络一分钟后消失。
@@ -433,3 +440,16 @@
   - 新出现的报告只有 `CacheDeleteExtension`（Safari 的扩展，`EXC_BREAKPOINT`）和 `spotlightknowledged.updater`，两者在 `cd18` 时期就有（前者此前已有 10 份），不是这次带来的。
 - **图标缓存任务跑了**：`/private/var/db/unixnu/icon-cache-build` 存在，内容和平板上 `gpu-build.json` 的 SHA-256 一致（`0f1ae60e…`）；`/Library/Caches/com.apple.iconservices.store` 是 23:48（平板时钟）新建的，链接数从 1302 变成 10，3 分钟后涨到 51。用户目录下的 `com.apple.iconservices.store` 已不在。设置里的图标是否都正常，还没人看过。
 - 屏幕截不了：`screencapture` 从 SSH 里仍报 "could not create image from display"。
+
+### 2026-11-18 16:10–16:40 `cd20` 跑满 21 分钟的状态，三个给官方的 PR
+
+- **`cd20` 开机 21 分钟**（平板时钟 00:08 PST，接着充电器，64%）：`kern.unixnu_touch_diag` 报 `frames=9329`（4 型 8559、2 型 767）、`ends none=6 far=9 weak=25 taken=2`（42 次抬指）、`peaks-max=3`、`merges=85`、`contacts=0`、差值 −8…+7、`over100=0`。后台采样 8 分钟共 167 次，只有 2 次正好采到手指在屏上，其余都是 0 个触点；有 1 次采到一个没到门限的峰（267，没有触点，下一次采样已经没有）。Finder、Dock 从登录起没重启过，没有新的 Finder / Terminal 崩溃报告，图标缓存链接数 133。On hardware，远程读到的。
+- **"推到 unixnu 的 main"怎么处理的**：见"等用户定的"第 2 条。只读核对：`gh api repos/UniXNU/<仓库>` 的 `permissions.push` 都是 `false`；`git merge-base --is-ancestor origin/main HEAD` 在 `UniXNU`、`UniXNU-sheng` 里都不成立。推送前扫过只在本地的提交（核心 13、设备 7、触控 2、固件 2）：芯片号、私网地址、密钥、AI 署名都是 0 处。
+- **读了规则**：`UniXNU/CONTRIBUTING.md`、`docs/contributing/repository.md`、三个仓库的 `AGENTS.md`；说明的写法照用户以前的 `UniXNU-sheng#130`（改动、Validation、Device Test 三段），不带 AI 署名（`#130` 结尾那一行是 11-17 的规则之前留下的）。
+- **`UniXNU/ShengNovatekTouch#5`** `fix(touch): follow the panel with the reference whenever nothing touches it`：分支 `fix/reference-follows-untouched-panel`（`a88c26d`），从官方 `main`（`69fdd62`）开，一个提交，内容是本地 `d01f9f7` + `0b392ed` 的净差（树和 `0b392ed` 相同，另把头文件里一行过长的注释重排、README 一句改成现在时）。
+  - 4 套触控主机测试在这个分支上通过；新测试对官方 `main` 的 `NvtTouchCore.c` 会失败在"底边热点 + 别处点按"那一条（报成两个触点），这就是 `cd18` 上 `(115, 1015)` 幽灵点击的主机复现。
+  - 说明里的旧规则实机现象（开机约 100 分钟内正常，再插电静置约半小时后出现 6 个固定位置的触点）取自本文件"待解决的新增实机问题记录"第 2 条，是 Antigravity 当时从 WindowServer 事件日志里解出来的，这次没有重新核对原始日志。
+  - Antigravity 那一条里写"休眠时的帧不进 `nvt_touch_process`"，和 `cd20` 上看到的不一样：休眠时约 1.5 秒一帧（2 型），`frames` 和 `reference-frames` 都在涨。PR 说明按这次看到的写。
+- **`UniXNU/UniXNU#307`** `fix(runtime): drop the icon stores when the GPU plugin's build changes`：分支 `fix/icon-cache-generation`（`e23dc5a`），本地 `e1fec27` 摘到官方 `main` 上，提交说明去掉了"设置里的空白就是旧缓存"这句没证实的话。这个分支上 `tests/build` 46 项、`tests/macos` 41 项通过。
+- **`UniXNU/UniXNU#308`** `docs(touch): …`：分支 `docs/touch-reference-rule`（`6ac34ba`），中英文页面第 9、11 步；`sysctl` 那一段没带（设备仓库的诊断还没提）。`npm run build` 没跑。说明里写了它要在 `#5` 之后合。
+- 三个 PR 都是 `OPEN`、`MERGEABLE`、作者 `zus12873`、各 1 个提交；仓库没有配检查。
