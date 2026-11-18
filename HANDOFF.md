@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 22:54
+更新时间：2026-11-18 23:36
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -8,7 +8,11 @@
 
 ## 现在的状态
 
-- **`cd22` 已构建，两个镜像，都没上过机，等用户当次同意再启动**（2026-11-18 22:34 打好）。它是 `cd21` 的源码撤掉"触控板静默时重发开关"，加"每个认证帧打一行日志"和一个默认关闭的试验参数 `keyboard-nap`（`UniXNU-sheng` `5d66913`、`56e4244`、`88302a9`），别的都没变（内核参数、组件、内核补丁、工具链、固件和 `cd21` 的构建记录逐项相同）。内核 `92110ea7`，基础载荷 `dd3ec8c6`。
+- **`cd23` 已构建，两个镜像，都没上过机，等用户当次同意再启动**（2026-11-18 23:33 打好，取代 `cd22`）。它是 `cd22` 加两处：显示驱动交出屏幕时停掉内核开机进度条（`UniXNU/drivers/GopFramebuffer` `e9ed763`，`UniXNU` `0279086` 记指针），熄屏即关背光（`UniXNU-sheng` `d680bc8`），见"待解决的新增实机问题记录"第 6 条。内核 `ff9e9435`，基础载荷 `242b2daf`；`data.dbr`（`39f9ad3f`）、`boot-bigwin.img`（`a0a9f8aa`）、固件段（`e8c690a1`）没变。构建日志 `UniXNU/out/build-logs/cd23-build.log`：退出码 0，warning 和 error 0 处；溯源 `UniXNU/out/provenance/cd23-build.json`、`cd23-images.json`。新日志串（`display off, panel dark`、`display on, panel waits for its frames`、`dark until the display shows frames`）和 `cd22` 的两条都在 `com.apple.kernel:__TEXT,__cstring`；构建出的 `NativeLegacyDisplay.o` 来自修过的源（构建报告的源哈希和工作区一致），引用 `_vc_progress_set` 和 `_PE_initialize_console`。
+  - `UniXNU/out/flash/boot-v4-payload.bigwin-cd23-s2.img`（`2afad159`，载荷 `ced79bfa`）：默认版。
+  - `UniXNU/out/flash/boot-v4-payload.bigwin-cd23-nap.img`（`8d452c59`，载荷 `9bec97e1`）：多 `keyboard-nap=300`。**建议启动这个**，一次开机验键盘壳的认证日志和睡眠试验、进度条、熄屏关背光四样。
+  - 设备仓库 `UniXNU-sheng` 现在 `a184585`（`porting.toml` 补了显示、键盘、USB、诊断四个条目，校验 `sheng: 18 structured areas checked`）。
+- **`cd22` 已构建，被 `cd23` 取代，不用再启动**（2026-11-18 22:34 打好）。它是 `cd21` 的源码撤掉"触控板静默时重发开关"，加"每个认证帧打一行日志"和一个默认关闭的试验参数 `keyboard-nap`（`UniXNU-sheng` `5d66913`、`56e4244`、`88302a9`），别的都没变（内核参数、组件、内核补丁、工具链、固件和 `cd21` 的构建记录逐项相同）。内核 `92110ea7`，基础载荷 `dd3ec8c6`。
   - `UniXNU/out/flash/boot-v4-payload.bigwin-cd22-s2.img`（`432d7cff`，载荷 `561d2bec`）：默认版，只比 `cd21` 多认证帧的日志。
   - `UniXNU/out/flash/boot-v4-payload.bigwin-cd22-nap.img`（`8af146a2`，载荷 `c43fbd57`）：多一个启动参数 `keyboard-nap=300`，每 5 分钟让键盘控制器睡半秒再醒。**建议先启动这个**：一次开机同时拿到认证帧的日志和"睡一下能不能让壳重新开始"的答案。
   - 设备仓库现在是 `7456261`（超前 `upstream/main` 16、落后 3）；核心仓库 `6a3bfe8`（比构建时的 `d1b797a` 多一个本机工具 `local-tools/macho-string-section.py`，不影响构建）。怎么验见"待解决的新增实机问题记录"第 5 条的"`cd22` 上机怎么验"。
@@ -51,7 +55,7 @@
    - Xcode 安装体验（用户 2026-11-18 19:0x 问的）：调研结果和三个做法在"记录"里 19:00 那一条，等用户选做法、确认 Xcode 本体走 `.xip` 还是 App Store。没定之前不改种子脚本和启动任务。
    - **Apple ID 登录方案与实施计划（均已确认，待用户下令开工）**：设计文档 [`docs/superpowers/specs/2026-11-18-apple-id-login-design.md`](docs/superpowers/specs/2026-11-18-apple-id-login-design.md) 与 5 任务实施计划 [`docs/superpowers/plans/2026-11-18-apple-id-login.md`](docs/superpowers/plans/2026-11-18-apple-id-login.md) 均已获用户确认；用户指定本轮只交付方案与计划文档、暂不写代码，下次推进时直接从计划 Task 1 开工。
 6. *(已解决)* 启动 `cd21-s2` 的同意：用户 2026-11-18 21:19 说"进fastboot了"，21:22 说"同意启动 cd21-s2"，随即启动。重启前的 `sudo dmesg` 没有取（用户直接进了 fastboot），`cd20` 那次开机里键盘壳的状态帧没留下来，见第 5 条"上机"。
-7. **启动 `cd22` 的同意**（`fastboot boot`，只从内存启动；启动前照例读槽位和重试次数）。建议启动 `cd22-nap`。启动后请用户正常用键盘壳 15 分钟以上，失灵了说一声、先别重吸。原先请用户做的"重吸后每半分钟动一下触控板"到 22:17 采样结束都没有发生（吸合次数一直是 1），`cd22` 的日志能给出同样的信息，不用单独再做。在那之前想用键盘的话重吸一次即可，约 7 分钟后会再失灵。
+7. **启动 `cd23` 的同意**（取代原先的 `cd22`，建议 `cd23-nap`；下面这段是为 `cd22` 写的，键盘壳部分照旧适用，熄屏和亮点按第 6 条"上机怎么验"）**原文：启动 `cd22` 的同意**（`fastboot boot`，只从内存启动；启动前照例读槽位和重试次数）。建议启动 `cd22-nap`。启动后请用户正常用键盘壳 15 分钟以上，失灵了说一声、先别重吸。原先请用户做的"重吸后每半分钟动一下触控板"到 22:17 采样结束都没有发生（吸合次数一直是 1），`cd22` 的日志能给出同样的信息，不用单独再做。在那之前想用键盘的话重吸一次即可，约 7 分钟后会再失灵。
 8. **键盘壳认证怎么做**（等 `cd22` 的结果出来再定）：正路是实现认证应答，令牌要靠高通安全世界里小米的 `devauth` 可信应用算，工作量大；另一条是找平板侧能让壳重新倒计时的办法（未知有没有）。两条路写在第 5 条"`cd21` 上复现"。
 9. **触控板手势**（用户 2026-11-18 21:32 的新需求，原话："新增需求，增加触控板手势实现，如四指左滑右滑可以切换全屏窗口，上滑是开多窗口状态"）：还没设计，先要用户定两件事，见"记录"里 21:22 那一条末尾。
 10. ~~熄屏时要不要关背光~~：用户 23:0x 定了要做（"改成熄屏即关背光"），已实现，见"待解决的新增实机问题记录"第 6 条。
@@ -416,7 +420,7 @@
 - **验证**：
   - 主机测试：`python3 Test/check-console-handoff.py`（新写的，把驱动里真实的 `handOffConsole` 方法抽出来，对着按 `video_console.c` 写的假控制台跑）。先看它失败：没有这个方法时 `FAIL: NativeLegacyDisplay.cpp has no handOffConsole method`；只搬代码不加修复时断言 `console.stoppedAt==1 && console.pausedAt==2` 失败；加上修复后 `PASS: the hand-off stops the kernel's progress meter, then pauses the console, once`。原有的 `Test/check-fence-wait.py` 仍然 `PASS`。
   - 单独编译：这个驱动要构建时生成的 ABI 头，`kernel-compile-check.py` 编不了（`rc 1`，缺 `OriginalLegacyFramebufferABI.h`），以完整构建为准。
-  - 完整构建和镜像：见"现在的状态"里 `cd23` 那一条。
+  - 完整构建和镜像：`cd23`，见"现在的状态"。
   - 上机：**Not run on hardware。**
 - **上机怎么验**：
   1. 开机登录后 `sysctl kern.progressmeterenable` 应该读 0（旧镜像读 3）。
