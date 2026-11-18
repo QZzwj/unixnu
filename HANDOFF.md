@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 23:36
+更新时间：2026-11-18 23:31
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -8,7 +8,7 @@
 
 ## 现在的状态
 
-- **`cd23` 已构建，两个镜像，都没上过机，等用户当次同意再启动**（2026-11-18 23:33 打好，取代 `cd22`）。它是 `cd22` 加两处：显示驱动交出屏幕时停掉内核开机进度条（`UniXNU/drivers/GopFramebuffer` `e9ed763`，`UniXNU` `0279086` 记指针），熄屏即关背光（`UniXNU-sheng` `d680bc8`），见"待解决的新增实机问题记录"第 6 条。内核 `ff9e9435`，基础载荷 `242b2daf`；`data.dbr`（`39f9ad3f`）、`boot-bigwin.img`（`a0a9f8aa`）、固件段（`e8c690a1`）没变。构建日志 `UniXNU/out/build-logs/cd23-build.log`：退出码 0，warning 和 error 0 处；溯源 `UniXNU/out/provenance/cd23-build.json`、`cd23-images.json`。新日志串（`display off, panel dark`、`display on, panel waits for its frames`、`dark until the display shows frames`）和 `cd22` 的两条都在 `com.apple.kernel:__TEXT,__cstring`；构建出的 `NativeLegacyDisplay.o` 来自修过的源（构建报告的源哈希和工作区一致），引用 `_vc_progress_set` 和 `_PE_initialize_console`。
+- **`cd23` 已构建，两个镜像，都没上过机，等用户当次同意再启动**（2026-11-18 23:31 打好，取代 `cd22`）。它是 `cd22` 加两处：显示驱动交出屏幕时停掉内核开机进度条（`UniXNU/drivers/GopFramebuffer` `e9ed763`，`UniXNU` `0279086` 记指针），熄屏即关背光（`UniXNU-sheng` `d680bc8`），见"待解决的新增实机问题记录"第 6 条。内核 `ff9e9435`，基础载荷 `242b2daf`；`data.dbr`（`39f9ad3f`）、`boot-bigwin.img`（`a0a9f8aa`）、固件段（`e8c690a1`）没变。构建日志 `UniXNU/out/build-logs/cd23-build.log`：退出码 0，warning 和 error 0 处；溯源 `UniXNU/out/provenance/cd23-build.json`、`cd23-images.json`。新日志串（`display off, panel dark`、`display on, panel waits for its frames`、`dark until the display shows frames`）和 `cd22` 的两条都在 `com.apple.kernel:__TEXT,__cstring`；构建出的 `NativeLegacyDisplay.o` 来自修过的源（构建报告的源哈希和工作区一致），引用 `_vc_progress_set` 和 `_PE_initialize_console`。
   - `UniXNU/out/flash/boot-v4-payload.bigwin-cd23-s2.img`（`2afad159`，载荷 `ced79bfa`）：默认版。
   - `UniXNU/out/flash/boot-v4-payload.bigwin-cd23-nap.img`（`8d452c59`，载荷 `9bec97e1`）：多 `keyboard-nap=300`。**建议启动这个**，一次开机验键盘壳的认证日志和睡眠试验、进度条、熄屏关背光四样。
   - 设备仓库 `UniXNU-sheng` 现在 `a184585`（`porting.toml` 补了显示、键盘、USB、诊断四个条目，校验 `sheng: 18 structured areas checked`）。
