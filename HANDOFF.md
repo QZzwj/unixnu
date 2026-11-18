@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 16:38
+更新时间：2026-11-18 18:20
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -165,6 +165,20 @@
   - 和分盘有没有关系：没有证据，两头都不能说。
 - **处理办法（都没验证过，要用户在平板上跑 `sudo`）**：① 用 root 走命令行：`touch /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress`，`softwareupdate -l` 抄下标签，`sudo softwareupdate -i "<标签>" --verbose`；② 还是授权错误就绕开 `softwareupdated`：从 `https://swcdn.apple.com/content/downloads/53/49/142-50405-A_WOBLDDXP4W/wk3d2yw94ir1jieuddcu9b9tffxrb09bq8/` 下 `CLTools_Executables`、`CLTools_macOS_SDK`、`CLTools_macOSLMOS_SDK`、`CLTools_macOSNMOS_SDK`、`CLTools_SwiftBackDeploy` 五个 `.pkg`（另外四个 `…DevSDK_Remove…` 是清理旧 SDK 的，不用装），逐个 `sudo installer -pkg <包> -target /`。PackageKit 往这种分盘布局上装东西没试过，授权过了之后还可能有下一关。
 - **要查根因的话**：`sudo log config --mode "level:debug" --subsystem com.apple.Authorization` 之后再点一次安装，看 `authd` 在 `00:06:33` 那两次连接里到底收到了什么请求。
+- **用 root 试过 ①，同样失败；失败点定位到 PackageKit 的授权校验（2026-11-18 18:05–19:30）**
+  - 用户经 `tablet-ssh.py -t` 跑了 `sudo softwareupdate -i "Command Line Tools for Xcode 27.2-27.2" --verbose`（平板时钟 02:03）：下载完成，输出 `Error installing updates.`，`install.log` 是同一条 `PKInstallErrorDomain Code=100`（On hardware）。
+  - 同一时段另外两类安装也是这一条：打开 `System Settings` → `Software Update` 时后台装的 5 个配置数据包（XProtect、MRT、Gatekeeper，02:05:59 和 02:07:33），和从设置页发起的 CLT（02:07:16）。**这台平板上经 `softwareupdated` 的安装全部失败**，不是 CLT 特有，和客户端是不是 root、密码对不对都无关。XProtect 这类后台更新因此也装不上。
+  - 对照这台 Mac 的 `/var/log/install.log`：正常安装在 `packages=(…)` 之后下一行就是 `Extracting …`；平板在这里报错。签名校验和 Gatekeeper 都过了（`syspolicyd` 对 9 个包都是 `Allowing package`）。
+  - 报错的代码路径（在这台 Mac 27.2 的 PackageKit 上反汇编读出，工具是 `scripts/pk-disasm.sh`；平板是 27.3，没有在平板的二进制上核对）：
+    - `-[PKInstallDaemon _validateSecurityForInstall:withError:]`：`_evaluateSecurityOfRequest:` 返回否就是错误 100。
+    - `_evaluateSecurityOfRequest:`：`system_installd` 对不是暂存的请求一律走 `_requestHasValidAuthorization:allowInteraction:`。
+    - `_requestHasValidAuthorization:`：拿请求里授权的外部形式做键查缓存 `_validatedAuthorizations`；查到就 `_isRequestCompatibleWithRights:`；查不到就 `_validateAuthorizationReturningAcquiredRights:`（`AuthorizationCopyRights`，8 项安装权限，flags 4），成功后进缓存再比。
+    - `_isRequestCompatibleWithRights:`：有 `system.install.software` 直接通过；`system.install.apple-software` 要包的信任级别是 500/501；`system.install.apple-config-data` 要 500/501 且包的 content-type 是 `config-data` / `critical-update`；不匹配时往 `install.log` 写 `PackageKit: request (at …) not compatible with right(s) …`。
+    - `Registered a global authorization to daemon`：带着授权发一个空请求，让守护进程先校验并缓存。`Unregistered …` 每次调用都打印，不代表之前登记过（之前拿这两行的先后推原因是不成立的）。
+  - 平板上看到的：每次登记，`system_installd` 都向 `authd` 校验了一次并拿到权限（一共 5 次；root 那次含 `system.install.software`，按上面的逻辑本应直接通过）。5 次安装的那一秒，`authd` 都没有收到 `system_installd` 的权限校验，`install.log` 里也没有 "not compatible" 那一行。
+  - 推论（没有直接证据）：安装请求到 `system_installd` 时没有可用的授权引用，所以既没命中缓存、也没走到 `authd` 的规则评估。为什么 `softwareupdated` 发的安装请求是这样、登记请求却正常，**没查清**。安装那一秒 `authd` 做了三次代码签名检查（`Error checking with notarization daemon: 3`），登记成功时也有这几行，不能当原因。
+  - 查过别人有没有碰到：`git log --all` 按 `system_installd` / `softwareupdate` / `PackageKit` 查四个检出，`gh search issues --owner UniXNU`（`"Authorization is required"`、`system_installd`、`softwareupdate`、`Command Line Tools`）：没有相关的（`installd` 的几条是 iPadOS 的 AppSync，无关）。
+  - **下一步**：处理办法 ② `sudo installer -pkg`（不经 `softwareupdated`，授权由 root 的 `installer` 自己带；五个包的地址 2026-11-18 19:20 用 `curl -I` 核对过，都是 200，大小和 `softwareupdated` 记的一致）。它能不能过这一关没验证。要查 `softwareupdated` 这条路的根因，用上一条的 `log config` 打开 `authd` 的调试日志后再装一次。
 
 - **用户报告现象（2026-11-18 08:2x）**：在平板系统的 Terminal 中尝试安装 Command Line Tools（`xcode-select --install`），弹窗提示安装错误（找不到可用软件）。
 - **实机日志与探针证据**：
@@ -479,3 +493,9 @@
 - **为什么这么分**（`UniXNU/docs/concepts/userdata.md`、`docs/guide/userdata.md`）：userdata 分区里放的是从 IPSW **逐字节拷出来**的苹果磁盘映像，每个映像占一个"窗口"，前面有清单记偏移、大小和 SHA-256；可写的 Data 卷是另一回事，来自载荷里的种子，落在 userdata 末尾的持久窗口里。好处是系统映像不改、能整块校验、块设备层面只读、Linux 主机也能做（不需要能写 APFS 的工具）、重刷系统映像不碰 Data。
 - **能不能做成一整块**：不是小改动。APFS 容器合并不了，要把封印过的系统卷用 `asr` 恢复进一个新容器（只有 macOS 能做），cryptex 改成 Preboot 里的嫁接，放弃按窗口整块校验和系统映像的块级只读，Data 种子、持久窗口、刷机流程（重刷 userdata 会连 Data 一起清）、根卷策略都要跟着改。这是上游架构层面的决定，没有查到 `UniXNU/*` 有人在做（`git log --all -S'asr restore'`、`-S'volume group'` 只有本地的卷组补丁）。
   - 目前分盘带来的实际问题只有两类：界面上看到多个盘；有些苹果程序要求系统卷和 Data 卷同属一个卷组。后一类用内核里"装成一个卷组"的办法在逐个处理，CLT 的第一关就是这样过的。给用户的建议是保持现状。
+
+### 2026-11-18 18:05–19:30 root 方式装 CLT 同样失败；失败点定位到 `system_installd` 的授权校验
+
+- 结论和代码路径写在"待解决的新增实机问题记录"第 1 条。只读，没往平板写东西；`sudo softwareupdate` 是用户自己经 `tablet-ssh.py -t` 跑的（`-t` 能透传，`sudo` 在这台平板上要密码，账号在 `admin` 组）。
+- 证据（`UniXNU/out/boot-logs/cd20-20261118-1550/`，不入库）：`clt-install-log-2.txt`（`install.log` 第 20736 行起，含 5 次失败的安装）、`clt-auth-registrations.txt`（开机以来每次登记和安装）、`clt-auth-log-3.txt`（02:07:15–18 的 `authd` / `system_installd` / `softwareupdated` / `syspolicyd` / `trustd`，含 info 和 debug）、`clt-auth-log-4.txt`（四个时间窗里 `authd` 的授权判定）、`clt-auth-log-5.txt`（开机以来 `system_installd` 向 `authd` 的每次校验）。
+- 新增工具：`scripts/pk-disasm.sh '<方法名>'` 反汇编这台 Mac 上 PackageKit 的一个方法并标出调用目标；`scripts/dsc-stubs.c` 是它用的小程序，从自己进程里映射的共享缓存读调用桩（静态的 `lldb` 读不到）。地址随 macOS 版本变，脚本里不存地址。
