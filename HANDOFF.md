@@ -56,7 +56,7 @@
    - **Apple ID 登录方案与实施计划（均已确认，待用户下令开工）**：设计文档 [`docs/superpowers/specs/2026-11-18-apple-id-login-design.md`](docs/superpowers/specs/2026-11-18-apple-id-login-design.md) 与 5 任务实施计划 [`docs/superpowers/plans/2026-11-18-apple-id-login.md`](docs/superpowers/plans/2026-11-18-apple-id-login.md) 均已获用户确认；用户指定本轮只交付方案与计划文档、暂不写代码，下次推进时直接从计划 Task 1 开工。
 6. *(已解决)* 启动 `cd21-s2` 的同意：用户 2026-11-18 21:19 说"进fastboot了"，21:22 说"同意启动 cd21-s2"，随即启动。重启前的 `sudo dmesg` 没有取（用户直接进了 fastboot），`cd20` 那次开机里键盘壳的状态帧没留下来，见第 5 条"上机"。
 7. **启动 `cd23` 的同意**（取代原先的 `cd22`，建议 `cd23-nap`；下面这段是为 `cd22` 写的，键盘壳部分照旧适用，熄屏和亮点按第 6 条"上机怎么验"）**原文：启动 `cd22` 的同意**（`fastboot boot`，只从内存启动；启动前照例读槽位和重试次数）。建议启动 `cd22-nap`。启动后请用户正常用键盘壳 15 分钟以上，失灵了说一声、先别重吸。原先请用户做的"重吸后每半分钟动一下触控板"到 22:17 采样结束都没有发生（吸合次数一直是 1），`cd22` 的日志能给出同样的信息，不用单独再做。在那之前想用键盘的话重吸一次即可，约 7 分钟后会再失灵。
-8. **键盘壳认证：用户 23:3x 问"键盘壳的修复在什么时候开始做"，23:3x 起开始做认证这条正路**。先调研（后台在读：小米 `devauth` 可信应用 0x2020 命令的格式、在 SM8550 上不经 Linux 装载可信应用和发请求要哪些 SMC 调用、RPMB 转发、共享内存），报告写到 `docs/superpowers/research/2026-11-18-cover-authentication.md`；写代码前先出设计给用户批。按全局规范这算 T3，建议走 speckit，用户没表态。睡眠试验（`cd23-nap`）照旧等用户同意启动，成了可以先当过渡。
+8. **键盘壳认证：用户 23:3x 问"键盘壳的修复在什么时候开始做"，23:3x 起开始调研认证这条正路；调研没有产出**。后台调研的子代理读了公开源码和文档（没碰平板、没下载固件），写报告时被安全检查拦下，报告没写出来（2026-11-19 00:0x），它没有重试被拦的内容，我也没有。这条路怎么往下走由用户定。睡眠试验（`cd23-nap`）照旧等用户同意启动。
 9. **触控板手势：用户 23:3x 定了"先做能切换就行"**（就是驱动认出滑动后发系统快捷键，不跟手）。设计草案已发给用户，等批准后写设计文档和计划；平板上 Control+←/→（快捷键 79、81）是开着的，调度中心（32）没改过、用系统默认。
 10. ~~熄屏时要不要关背光~~：用户 23:0x 定了要做（"改成熄屏即关背光"），已实现，见"待解决的新增实机问题记录"第 6 条。
 
@@ -398,6 +398,8 @@
   2. 启动后：`/usr/bin/log show --last boot --style compact --predicate 'processID == 0 AND eventMessage CONTAINS "sheng keyboard"'` 应当有吸合那一行（④ 修好的标志）。三个要注意的地方（2026-11-18 21:2x 上机时碰到的）：开机头 25 秒左右、系统校时之前的内核行带的是校时前的时间（这次是 `2026-11-16 17:24`），按 `--last 10m` 或 `--start` 搜不到，要用 `--last boot`；内核在统一日志里的进程名是 `kernel.development`，`process == "kernel"` 一行也匹配不到，用 `processID == 0`；经 SSH 跑时 `log` 会被 zsh 的内建命令抢走，要写全路径 `/usr/bin/log`。第 1 步里说的上一轮日志只留内核消息的最后 128 KiB（约两分钟），取不到更早的状态帧，要靠重启前的 `sudo dmesg`。
   3. 壳吸着不碰，隔一分钟读两次 `ioreg -r -c ShengKeyboardCover`（`local-tools/touchpad-timing.py` 解码）：`frames` 和 `commands` 应当在涨；`commands` 每 12 秒涨 2（保活加一条触控板开关）。
   4. 放 30 分钟以上（中间会灭屏），回来直接用触控板和键盘。还失灵的话**先别重吸**：读一次计数器和 `log show`，看有没有 `link interrupted` / `link resumed` / `attached again`，`commands` 还涨不涨，`other frames` 是不是还等于 2 倍的 `commands`。
+
+- **更正（2026-11-19 00:0x）**：第 5 条和"记录"里说的"主线 Linux 的 `hid-nanosic-wn8030.c`"不在 Linux 主线里：`torvalds/linux` 没有这个文件（`gh api repos/torvalds/linux/contents/drivers/hid/hid-nanosic-wn8030.c` 返回 404）。它出自社区分支 `ianchb/sm8550-mainline`（分支 `sheng-7.3.4`），作者 map220v；据调研子代理，`DotRedstone/linux-sheng`、`blu-sharky/linux-piano` 里也有，这一点没核对。`UniXNU-sheng/porting.toml` 里同样的说法放到手势计划第 4 个任务一起改。
 
 ### 6. 不合盖熄屏时屏幕下方中间有一个小亮点（根因已定位；进度条修复和"熄屏即关背光"都已提交，主机测试通过，`cd23` 构建中，没上机）
 
