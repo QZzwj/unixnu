@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 21:50
+更新时间：2026-11-18 22:40
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -8,6 +8,10 @@
 
 ## 现在的状态
 
+- **`cd22` 已构建，两个镜像，都没上过机，等用户当次同意再启动**（2026-11-18 22:34 打好）。它是 `cd21` 的源码撤掉"触控板静默时重发开关"，加"每个认证帧打一行日志"和一个默认关闭的试验参数 `keyboard-nap`（`UniXNU-sheng` `5d66913`、`56e4244`、`88302a9`），别的都没变（内核参数、组件、内核补丁、工具链、固件和 `cd21` 的构建记录逐项相同）。内核 `92110ea7`，基础载荷 `dd3ec8c6`。
+  - `UniXNU/out/flash/boot-v4-payload.bigwin-cd22-s2.img`（`432d7cff`，载荷 `561d2bec`）：默认版，只比 `cd21` 多认证帧的日志。
+  - `UniXNU/out/flash/boot-v4-payload.bigwin-cd22-nap.img`（`8af146a2`，载荷 `c43fbd57`）：多一个启动参数 `keyboard-nap=300`，每 5 分钟让键盘控制器睡半秒再醒。**建议先启动这个**：一次开机同时拿到认证帧的日志和"睡一下能不能让壳重新开始"的答案。
+  - 设备仓库现在是 `7456261`（超前 `upstream/main` 16、落后 3）；核心仓库 `6a3bfe8`（比构建时的 `d1b797a` 多一个本机工具 `local-tools/macho-string-section.py`，不影响构建）。怎么验见"待解决的新增实机问题记录"第 5 条的"`cd22` 上机怎么验"。
 - **`cd21-s2` 正在平板上跑**（用户同意后 2026-11-18 21:22 `fastboot boot`，只从内存启动；启动前槽位 a、重试次数 6、4351 mV；开机 46 秒后 SSH 就通了）。键盘壳的上机结果到 21:30 为止：吸合那一行日志进了统一日志；触控板不碰时计数器照样更新，命令每 12 秒涨 2、每条命令两帧回复；开机后触控板能用。**但失灵在 `cd21` 上复现了，四处改动没有治好它**：开机后 6–8 分钟、用户还在用的时候，键盘和触控板一起没了响应（用户 21:32 报告）。当时壳在位、链路没断过、驱动的输入开关开着、每条命令都有回复，壳发来的认证请求停在 7 次。现在的头号怀疑是**键盘壳的认证没人应答**（驱动只计数不回复），还没有被证明。细节见"待解决的新增实机问题记录"第 5 条的"上机"和"`cd21` 上复现"。镜像是 2026-11-18 20:16 打好的，它是 `cd20` 的源码加 `UniXNU-sheng` 的四个键盘壳提交（`fa74208`、`e54bc4f`、`0624393`、`5505aec`），别的都没变。镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd21-s2.img`（`e4932a09`），内核 `de96a98d`，基础载荷 `2a98bd03`，载荷 `d7b9f966`。设备仓库现在是 `8883911`（超前 `upstream/main` 12、落后 3），其余仓库和下面 `cd20` 那一条写的一样。改了什么、为什么、怎么验见"待解决的新增实机问题记录"第 5 条。
 - **`cd20-s2` 在平板上从 2026-11-18 15:48 跑到 21:19**（用户进 fastboot 换 `cd21` 为止，约 5 小时 31 分；用户同意后 `fastboot boot`，只从内存启动；启动前槽位 a、重试次数 6、4062 mV）。开机头 4 分钟远程看到的：空闲时没有触点、一次触摸抬起后没有幽灵触点、Finder 和终端没有新的崩溃报告、`osascript` 能用、图标缓存被清掉并在重建。开机 21 分钟时（已过 `cd19` 出事的 13 分钟）：42 次抬指、最多 3 个峰，抬起后都没有残留触点，空闲差值在 ±15 以内，没有新的崩溃报告。**设置图标：用户 16:18 确认全部正常**（用户原话："设置图标都正常了"）。**还没验的**：两小时以上的温漂（旧规则是开机约 2 小时后才出固定位置的幽灵触点）、同一个插件第二次开机时缓存应当保留。细节见"记录"里 15:48、16:10、16:18 三条。**三项改动已给官方开 PR**：`UniXNU/ShengNovatekTouch#5`（触控基线）、`UniXNU/UniXNU#307`（图标缓存任务）、`UniXNU/UniXNU#308`（触控文档）。它是 `cd19b` 的源码加三项改动：
   1. **触控基线**：只在没有触摸的帧里更新（`ShengNovatekTouch` `0b392ed`，`UniXNU-sheng` `c84b64b`），取代让触控失灵的 `d01f9f7`。
@@ -45,8 +49,8 @@
 4. **在平板上跑 `scripts/tablet-fix-library-apple.sh`**（要 `sudo`，改的是平板 Data 卷上的 `/Library/Apple`，重启后仍然在，可以撤销）。命令在 2026-11-18 18:50 之后的那一轮回复里给了用户，跑没跑、结果如何还没有回音。命令和撤销办法在"待解决的新增实机问题记录"第 1 条。
 5. **"原生的 Xcode 安装体验"怎么改镜像**（用户 2026-11-18 19:0x 问的）。调研结果和三个做法在"记录"里 19:00 那一条，19:12 之后的那一轮回复里给了用户，等用户选做法、确认 Xcode 本体走 `.xip` 还是 App Store。没定之前不改种子脚本和启动任务。用户 19:13 接着问了 Apple ID 登录要做什么，19:13 初探与 20:30–20:52 深入根因定位（已查清 `-43004` 源于 `vmm-present = 1` 使 `adid` 只找不存在的 VirtIO `AvpFairPlayDriver` 且 `FairPlayIOKit` 未编入 prelink；完整边界分析见 `docs/superpowers/specs/2026-11-18-apple-id-login-investigation.md`）已落盘，等用户确认用途与是否值得做第一步实机验证，没定之前不改 `profile.toml` / `board.toml`。
 6. *(已解决)* 启动 `cd21-s2` 的同意：用户 2026-11-18 21:19 说"进fastboot了"，21:22 说"同意启动 cd21-s2"，随即启动。重启前的 `sudo dmesg` 没有取（用户直接进了 fastboot），`cd20` 那次开机里键盘壳的状态帧没留下来，见第 5 条"上机"。
-7. **键盘壳重吸计时要用户动手**（取代原先的"静默 30 分钟"）：失灵 21:32 已经复现并读过现场。请用户重吸键盘壳，之后每半分钟左右动一下触控板，持续 10 分钟，失灵了说一声。要核对的是"重吸后约 7 分钟、认证请求数到第 7 次时失灵"这个预测。21:3x 的回复里说了，到 21:40 采样里还没看到重吸。
-8. **键盘壳认证怎么做**（等上面的计时结果出来再定）：正路是实现认证应答，令牌要靠高通安全世界里小米的 `devauth` 可信应用算，工作量大；另一条是找平板侧能让壳重新倒计时的办法（未知有没有）。两条路写在第 5 条"`cd21` 上复现"。
+7. **启动 `cd22` 的同意**（`fastboot boot`，只从内存启动；启动前照例读槽位和重试次数）。建议启动 `cd22-nap`。启动后请用户正常用键盘壳 15 分钟以上，失灵了说一声、先别重吸。原先请用户做的"重吸后每半分钟动一下触控板"到 22:17 采样结束都没有发生（吸合次数一直是 1），`cd22` 的日志能给出同样的信息，不用单独再做。在那之前想用键盘的话重吸一次即可，约 7 分钟后会再失灵。
+8. **键盘壳认证怎么做**（等 `cd22` 的结果出来再定）：正路是实现认证应答，令牌要靠高通安全世界里小米的 `devauth` 可信应用算，工作量大；另一条是找平板侧能让壳重新倒计时的办法（未知有没有）。两条路写在第 5 条"`cd21` 上复现"。
 9. **触控板手势**（用户 2026-11-18 21:32 的新需求，原话："新增需求，增加触控板手势实现，如四指左滑右滑可以切换全屏窗口，上滑是开多窗口状态"）：还没设计，先要用户定两件事，见"记录"里 21:22 那一条末尾。
 
 ## 历史在哪
@@ -367,6 +371,20 @@
   - **第 3 处改动（`0624393`）已被这次现场否定**，22:2x 用 `git revert` 撤掉了（`5d66913`，不改历史，键盘相关主机测试全过）；第 2 处（`e54bc4f`）补的是真缺口，留着，但没在实机上触发过。
   - **新加的诊断**（`56e4244` `feat(keyboard): log the cover's authentication frames`）：每个认证帧打一行和吸合那一行同样格式的日志（帧的 12 个字节、它之前的帧序列、离上一帧输入多少毫秒、当时的各项计数）。没有主机测试可写（只是多调一次已有的日志函数），`check-log-formats.py` 通过，`kernel-compile-check.py` 单独编 `KeyboardProbe.cpp` `rc 0`。**Not run on hardware。**
   - **新加的试验，默认关闭**（`88302a9` `feat(keyboard): add a nap experiment for the cover's controller`）：启动参数 `keyboard-nap=秒数` 打开后，壳在位时每隔这么久把控制器的睡眠引脚拉低 `keyboard-nap-ms`（默认 500，限在 10–5000）毫秒再放开，等 25 ms，随后照常发保活命令和完整的输入状态；睡之前松开按键和手指，打一行 `sheng keyboard: nap, the controller asleep for … ms (frames …, auth …)`。不带参数时行为和原来一样。它要回答的只有一个问题：控制器睡一下再醒，壳会不会像重吸那样重新开始（看之后有没有新的吸合行、认证请求是不是从头再来、输入能不能撑过 8 分钟）。策略部分先写了会失败的主机测试（`check-keyboard-service-host.py`：`PASS keyboard service: 181 checks`，含默认关闭、间隔、离开后重来、睡后保活失败走原有重试）；`KeyboardProbe.cpp` 单独编 `rc 0`。**Not run on hardware。** 这是试验不是修复，成不成都要把结果写回来；成了也只是权宜之计（每个间隔输入断约半秒）。
+  - **`cd22` 的构建和核对（2026-11-18 22:27–22:34，没用 `sudo`，对平板没有任何操作）**：
+    - 第一轮构建（22:22 起）作废：我把构建日志看错了，以为内核阶段已经结束，在它还在跑的时候改了 `KeyboardService.h` 和 `KeyboardProbe.cpp`。等它结束后从已提交的 `88302a9` 重新构建，构建期间没再动设备仓库。
+    - 重新构建：`./unixnu build kernel payload --os macos-27 --data-ramdisk <output>/runtime/data.dbr` 退出码 0，日志（`UniXNU/out/build-logs/cd22-build.log`）里 warning 和 error 都是 0 处。内核 `92110ea7`，基础载荷 `dd3ec8c6`；`data.dbr`（`39f9ad3f`）和 `boot-bigwin.img`（`a0a9f8aa`）没变。溯源 `UniXNU/out/provenance/cd22-build.json`、`cd22-images.json`：内核参数、组件、内核补丁、工具链、固件卷、根卷策略、本机设置和 `cd21` 的记录逐项相同。
+    - 格式串落在哪一节（新写的 `UniXNU/local-tools/macho-string-section.py`）：`cd22` 的内核里 `sheng keyboard: cover %s`、`sheng keyboard: nap, the controller asleep`、`asks for authentication` 都在 `com.apple.kernel:__TEXT,__cstring`；拿 `cd20` 的内核对照，`sheng keyboard: cover %s` 在 `com.apple.kernel:__DATA_CONST,__const`。
+    - 主机测试（22:2x，全部通过）：`PASS keyboard service: 181 checks`、`PASS log formats: 31 IOLog calls pass a literal format`、`PASS keyboard HID (iPadOS): 5200 checks`、`PASS keyboard HID (macOS): 5120 checks`、`checks 25` / `PASS: keyboard link host tests`、`PASS: keyboard trace host tests`、`PASS WN8030: 5222 checks`。
+    - 两个镜像都用 `bootimg-contents.py --payload` 核对过装的是对应的载荷；固件那一段还是 `e8c690a1`。载荷参数：`cd22-s2` 是 `enable-jobs=com.openssh.sshd`，`cd22-nap` 是 `enable-jobs=com.openssh.sshd keyboard-nap=300`。
+    - 记录校验：`python3 -I scripts/porting-record.py check --device ../UniXNU-sheng --base 8883911`：`sheng: 18 structured areas checked`（`porting.toml` 的更新是 `7456261`：键盘条目改了步骤、限制和一条发现，加了两条发现、两条上机证据；诊断、显示、USB 三个条目各补了一处）。
+    - 上机：**Not run on hardware。**
+  - **`cd22` 上机怎么验**（要用户当次同意才启动；建议启动 `cd22-nap`）：
+    1. 启动后请用户正常用键盘和触控板 15 分钟以上。
+    2. 每个认证帧一行：`/usr/bin/log show --last boot --style compact --predicate 'processID == 0 AND eventMessage CONTAINS "sheng keyboard"'`。看 `cover asks for authentication` 各行的时刻、帧的字节（主线驱动的注释说参数 0/1 是初次、`0x64` 是重复请求）、`input` 那一项（离上一帧键盘或触控板多少毫秒）。输入是在第几次请求之后停的，就在这几行里。
+    3. `cd22-nap`：开机约 5 分钟后有一行 `sheng keyboard: nap, the controller asleep for 500 ms`。看它之后：有没有 `cover detached` / `attached` / `attached again`（控制器重新报了壳的状态）；认证请求是不是从头再来（一分钟一次、又是 7 次）；输入能不能撑过开机后 8 分钟，以及第 10、15 分钟各睡一次之后是不是一直能用。三样都有，说明"睡一下"等于重新上电，权宜之计可行；输入照旧在 7 分钟左右停掉，说明不行，这个参数就不用了。
+    4. 失灵了先别重吸，读一次日志和 `ioreg -r -c ShengKeyboardCover -l`（`local-tools/touchpad-timing.py` 解码）。
+    5. 试验参数的间隔和睡多久可以不重新构建就换：`make-payload-variant.py … --arg keyboard-nap=秒数 --arg keyboard-nap-ms=毫秒数`。
 - **还不知道的**：每条命令的两帧回复是主板侧的桥发的还是壳内控制器发的（是后者的话，③ 里"失灵窗口内命令都有回复"就说明壳内控制器当时还活着）；壳内控制器重启时是不是一定有状态帧；键盘是不是真的和触控板一起失灵；固件拿 `KEYBOARD_PLUGIN` 做什么。
 - **上机怎么验**（要用户当次同意才启动 `cd21`）：
   1. 重启之前（可选，要用户自己跑，需要 `sudo`）：在 `UniXNU/` 下 `python3 -I local-tools/tablet-ssh.py -t "sudo dmesg | grep -a 'sheng keyboard'"`。`cd20` 这次开机里失灵前后的状态帧在内核消息缓冲区里，这是判断 ① 的直接证据。重启后上一轮的日志还可以用 `sysctl -b kern.unixnu_prev_log` 读（`UniXNU-sheng/scripts/read-sheng-log.py --prev`），但两处各能留多久的消息都没核对过，重启前取一次更稳。
@@ -390,7 +408,7 @@
    4. 审阅意见在三个工作树里改：`ShengNovatekTouch-pr-reference/`、`UniXNU-pr-icon-cache/`、`UniXNU-pr-touch-docs/`（工作区仓库已忽略）。触控驱动的 fork 是这次新建的 `zus12873/ShengNovatekTouch`，在子模块检出里叫 `fork`（`origin` 仍是官方）。
    5. 没有提 PR 的：Antigravity 的卷组（`e77c6b9`/`bea0f51`/`0f5117d`）、`AppleCredentialManager`（`0d89526`）、`AdrenoMetal` 行对齐（`cd3e00f` 和子模块 `0b9ed7d`）、内建 `CI_ENABLE_MPS=0`（`203deb2`）。卷组那一组在 `cd20` 上看着是好的，要不要提由用户定。
 4. **修复第 4 项新增实机问题（锁屏 4K HEVC 动态壁纸 `VtHost.cpp` `IOSurface` 失控泄漏致桌面壁纸黑屏）**：按用户确认推进 `UniXNU-sheng` `VtHost.cpp` 的 `s->known[48]` 上限、`s->holder` 误置位锁死及 `!s->replyHasSurface` 漏发 `Dfub` 修复。
-5. **第 5 项新增实机问题（磁吸键盘壳失灵）：`cd21` 上复现了，现场指向认证没人应答；先做重吸计时，再定怎么修**。下面第 1 小条里"剩第 4 步"的静默测试已经不用做了（失灵和静默无关），改成：
+5. **第 5 项新增实机问题（磁吸键盘壳失灵）：`cd21` 上复现了，现场指向认证没人应答；`cd22` 已打好，等用户同意启动，再定怎么修**。2026-11-18 22:40 的安排：用户同意后启动 `cd22-nap`，照第 5 条"`cd22` 上机怎么验"看；结果写回第 5 条和 `UniXNU-sheng/porting.toml`（键盘条目的限制那一行写着"链路恢复和睡眠试验没上过机"）；然后和用户定走认证还是权宜之计（"等用户定的"第 8 项）。下面几条是 21:50 写的，其中"重吸计时"已经被 `cd22` 的日志取代，`0624393` 已经撤了：
    - 重吸计时：用户重吸后每半分钟动一下触控板，采样（`idle-watch.txt`，到本地 22:16 前后结束，末尾附这次开机全部 `sheng keyboard` 行，其中分离那一行会打出分离前的帧序列）里看失灵的时刻和当时的认证请求数。预测是重吸后约 7 分钟、第 7 次请求前后。对不上就回到取证，不要顺着认证往下做。
    - 对上了：把结果写进第 5 条和 `UniXNU-sheng/porting.toml`（键盘条目的限制那一行现在还写着"没上过机""原因未确定"，要改；上机证据要带命令和提交号），撤掉 `0624393`，然后和用户定走哪条路（"等用户定的"第 8 项）。
    - 想多一份证据的话，下一个镜像里把认证帧的内容和到达时刻记进日志（现在只有计数）。
@@ -695,3 +713,13 @@
   - 查重：`UniXNU`、`UniXNU-sheng` 里 `git log --all -S` 查 `DockSwipe`、`Magic Trackpad`、`MultitouchHID`、`Mission Control` 都是 0 个提交。查过，没有（用的是今天早些时候取回的远端，没重新 `fetch`）。
   - 看得到的两种做法：① 驱动里认出三指或四指的左右、上滑，发系统自带的快捷键（Control 加方向键：切换空间、调度中心）。小，主机上能测，但是一次一格，画面不跟手。② 让键盘壳在 macOS 眼里是一块苹果的触控板，手势全部交给系统自己认（跟手、带惯性，设置里的触控板面板也能用）。要先查 27.3 的内核和用户态里苹果触控板那一套在这台机器上起不起得来，工作量大得多，能不能成不知道。
   - 等用户定：手指数（三指还是坚持四指）、要"能用"还是要"跟手"。键盘壳本身 7 分钟就失灵，手势排在认证之后还是并行做，也由用户说。
+
+### 2026-11-18 22:17–22:40 采样结果、归档日志核对、撤掉一处改动、加认证帧日志和睡眠试验、构建 `cd22`（没上机）
+
+- 这一段用户没有新的消息。对平板只读了两次（22:17 的日志和计数器），没往平板发任何东西，没用 `sudo`。
+- 45 分钟采样的结果和归档日志里"一个吸合周期正好 7 次认证请求"都写在第 5 条"`cd21` 上复现"。
+- 设备仓库 `UniXNU-sheng` 本地 `main` 新增四个提交（用户身份，没有 AI 署名，没推送）：`5d66913` `fix(keyboard): stop repeating the touchpad state to a quiet cover`（撤 `0624393`）、`56e4244` `feat(keyboard): log the cover's authentication frames`、`88302a9` `feat(keyboard): add a nap experiment for the cover's controller`、`7456261` `docs(porting): record where the cover's input stops and its authentication requests`。
+- 核心仓库 `UniXNU` 本地 `main` 新增 `6a3bfe8` `local-tools: macho-string-section.py says where a string lies in a kernel`（本机工具，README 第 5 节加了一段）。
+- 为什么加睡眠试验而不是直接去做认证：认证要在 XNU 里补安全世界的对象调用、装载可信应用和 RPMB 转发，是按天算的工作，方向要用户定；试验只要一次开机就能知道有没有一个便宜的过渡办法。它默认关闭，不带参数的 `cd22-s2` 行为和 `cd21` 撤掉那一处之后一样。
+- 过程里的错：第一轮构建时看错日志、在构建还没结束时改了源码，那一轮产物作废重来（见第 5 条"`cd22` 的构建和核对"）。以后等构建的完成通知到了再动设备仓库。
+- 没做的：`cd22` 的 `sleep` 变体；`UniXNU-sheng` 变基到最新的 `upstream/main`；认证的设计；手势的设计。
