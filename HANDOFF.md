@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 11:10
+更新时间：2026-11-18 13:38
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -15,10 +15,11 @@
 - **图标机制二（设置侧边栏 `24pt@2x` 缺白色前景 SF Symbol）已完成代码修复并编出 `cd19` 基础载荷（`565f5e1f`），待打包 v4 镜像并上机验收**：
   - 实机排除 `RenderBox` 假说后定位真因：`CoreImage` 的 `CIMetalTextureCreateFromPaddedIOSurface` 要求 `IOSurface` 行距整除 `iosurfaceReadOnlyTextureAlignmentBytes` / `iosurfaceTextureAlignmentBytes`，此前 `AdrenoMetal` 返回 `64` 导致非 64 倍数行距（如 `288`、`160`）被静默返回 `nil` 跳过缩放。改为 `16` 后平板进程内探针实测侧边栏 `ISGraphicSymbolResource` 图标由 `5/22` 提升至 **`22/22` 全部正常**。
   - 新 `payload.img`（`565f5e1f`）已无需 `sudo` 构建完成；**`cd19` v4 启动镜像尚未打包、尚未上机（`Not run on hardware`）**。
-- **三项待解决的新增实机问题均已完成日志采集与 100% 根因定位，待实施修复（见"待解决的新增实机问题记录"）**：
-  1. **设备 Terminal 安装 Command Line Tools 报错**：已完成实机日志采集与 100% 根因定位（`/` 与独立挂载的 `/System/Volumes/Data` 不在同一 APFS `VolGroupUUID`，被 `IASFilesystemUtils` 判为外部卷拦截 `/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress`），**代码/脚本修复尚未实施**。
-  2. **触摸屏任意位置点击时有概率触发 `Apps`（应用启动器）弹出**：已完成全量实机日志与 `WindowServer` `EventLogBinary` 触点解码，**100% 定位为 `TouchProbe.cpp` 的 3 秒 doze 模式与 `NvtTouchCore.c` 全局 `if (!peak_active)` 基线漂移跟踪相互锁死，导致长时间运行温升后触控矩阵局部漂移节点 `(row=0, col=4)` 越过阈值，在任意点击唤醒控制器时生成精确落到 Dock 栏 `Apps` 图标坐标 `(115, 1015)` 的幽灵触点**；**代码修复尚未实施**。
-  3. **`System Settings` → `Privacy & Security`（如 `Device Control and Data Access`）密码弹窗拒绝正确密码（而 `sudo` 与锁屏解锁均正常）**：已完成实机日志采集与 100% 根因定位——**并非密码不一致，而是密码到达校验步骤前就因内核缺少 `AppleCredentialManager` IOKit 服务导致 `coreauthd` 的 `ACMContextCreateWithFlags` 返回 `-5`（`Code=-10 "ACMContextCreate failed: -5"`），且 `Privacy & Security` 的 TCC 授权代理不像 `loginwindow` 那样降级到 OpenDirectory 校验，直接以 `accepted: 0` 拒绝未验凭据**；**修复/替代方案尚未实施**。
+- **四项新增实机问题均已完成日志采集与 100% 根因定位（见"待解决的新增实机问题记录"）**：
+  1. **设备 Terminal 安装 Command Line Tools 报错**：已完成实机日志采集与 100% 根因定位（`/` 与独立挂载的 `/System/Volumes/Data` 不在同一 APFS `VolGroupUUID`，被 `IASFilesystemUtils` 判为外部卷拦截 `/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress`）。
+  2. **触摸屏任意位置点击时有概率触发 `Apps`（应用启动器）弹出**：已完成全量实机日志与 `WindowServer` `EventLogBinary` 触点解码，**100% 定位为 `TouchProbe.cpp` 的 3 秒 doze 模式与 `NvtTouchCore.c` 全局 `if (!peak_active)` 基线漂移跟踪相互锁死，导致长时间运行温升后触控矩阵局部漂移节点 `(row=0, col=4)` 越过阈值，在任意点击唤醒控制器时生成精确落到 Dock 栏 `Apps` 图标坐标 `(115, 1015)` 的幽灵触点**。
+  3. **`System Settings` → `Privacy & Security`（如 `Device Control and Data Access`）密码弹窗拒绝正确密码（而 `sudo` 与锁屏解锁均正常）**：已完成实机日志采集与 100% 根因定位——**并非密码不一致，而是密码到达校验步骤前就因内核缺少 `AppleCredentialManager` IOKit 服务导致 `coreauthd` 的 `ACMContextCreateWithFlags` 返回 `-5`（`Code=-10 "ACMContextCreate failed: -5"`），且 `Privacy & Security` 的 TCC 授权代理不像 `loginwindow` 那样降级到 OpenDirectory 校验，直接以 `accepted: 0` 拒绝未验凭据**。
+  4. **桌面壁纸黑屏**：已完成实机日志、`JetsamEvent` 与窗口栈采集并 100% 定位两段式根因——**一段（内存暴涨被杀）：锁屏播放 4K 10-bit HEVC 动态壁纸超过约 15–30 秒后，`QcomIris` 的 `VtHost.cpp` 因 `s->known[48]` 固定 48 槽上限丢弃第 49 个 `IOSurfaceID` 缓存，二次复用触发 `SurfaceLookup` `-536870206`（`stage 41`）并误置位 `s->holder` 永久旁路正常查找，转走 macOS 27 下返回空结果的 selector `0x22`（`stage 40`），且 `takeSurface` / `emitFrame` 在 `!s->replyHasSurface` 时未发 `Dfub`（`forgetSurfaces`）归还缓冲，导致每帧失控泄漏多个 `23.91 MiB` 4K P010 `IOSurface` 直至 `WallpaperAerialsExtension` 涨到 `12.25 GiB`（`3,211,637` 页）被 XNU Jetsam（`vm-pageshortage`）强杀；二段（桌面残留纯黑）：进程被杀 2 秒后解锁回桌面，`WallpaperAgent` 判定壁纸配置未变（`Computed lifecycle action nothing`）未拉起扩展，向死连接发属性更新报 `NSCocoaErrorDomain (4099)` 后释放离屏过渡窗口 `420`，桌面底层仅剩空的 `WindowManager` `"Wallpaper"` 容器窗口（`wid = 37`）而呈纯黑**；**代码修复尚未实施**。
 
 ## 接手时先做
 
@@ -195,14 +196,39 @@
 - **下一步方向（待与用户确认优先级）**：
   - 长期系统层修复需像 `AppleKeyStoreState` 一样在内核提供最小自有 `AppleCredentialManager` IOKit 服务与 user client（满足 `ACMLib` 的 `ioKitTransport` / 上下文与凭据句柄契约，配合 OpenDirectory 校验）；临时绕过具体应用的 TCC 授权需求（如 Clash Verge / 终端辅助功能或全盘访问）则在用户授权后可在命令行按需维护 TCC 数据库。
 
+### 4. 平板桌面壁纸黑屏（日志采集与 100% 根因定位已完成，代码修复待实施）
+
+- **用户报告现象（2026-11-18 13:18）**：平板桌面壁纸区域全部变成纯黑（Dock、菜单栏、桌面图标与常规应用窗口仍正常显示）。
+- **上游查重**：查过 `UniXNU/*`（含 `UniXNU-sheng` 的 `QcomIris` / `VtHost.cpp`、`AdrenoMetal`）、`CrossDarwin/*`、`rponeawa/*`、`steelbrain/metal2vulkan`、`rponeawa/metal2vulkan` 全部仓库、分支、提交、PR 与 issue，没有同类修复。
+- **实机日志、`JetsamEvent` 与桌面窗口栈证据（平板时间 `21:16:12`–`21:21` PST）**：
+  1. **`JetsamEvent-2026-11-17-211732.ips` 与内核 `memorystatus` 日志（用户反馈前约 50 秒触发）**：
+     - `21:17:29.121` PST 内核告警 `System is unhealthy! memorystatus_available_pages: 99020 compressor_size:799803`、`swap_exhausted: 1`（此前 `2.61 s` 内 `compressor_size` 从 `732,449` 页暴涨 `+67,354` 物理压缩页至 `799,803` 页，增长速率约 `380 MiB/s`；全机 `wired` 达 `1,453,700` 页 ≈ `5.55 GiB`，压缩池存有 `4,102,022` 未压缩页 ≈ `15.65 GiB`，`free` 仅剩 `6,212` 页 ≈ `24.3 MiB`）。
+     - `21:17:29.132`–`21:17:30.890` PST 内核以 `vm-pageshortage`（`status=0x9 reason=1/0x4`）杀死最大内存进程 **`WallpaperAerialsExtension`（PID `447`）**：其 `rpages = 3,211,637`（**`12,846,550 KB` ≈ `12.25 GiB`**），而进程自身 `physicalPages.internal` 仅 `[35317, 3160]`（合计 `150.3 MiB`），虚拟内存区域数异常高达 **`mem_regions = 750`**（多出约 `525` 个 `3840 × 2176` P010 `IOSurface` 映射，`525 × 25,067,520 B ≈ 12.26 GiB`）。进程退出瞬间系统 `wired` 下降 `500,861` 页（`~1.91 GiB`）、`compressor_size` 降至 `66,250` 页（释放 `~2.80 GiB` 物理页）。
+  2. **内核 `vt` 日志与 `CoreMedia` `VMC` 帧率退化精确吻合**：
+     - 开机后前几次锁屏会话（`vt 4`–`vt 8`、`vt 10`–`vt 15`）时长均在 `6`–`18 s` 内，解锁即调 `dinv` / `-dec` 释放 `s->surfaces`；而 `17:50:38` 的 `vt 9` 在运行 `14.8 s`（`17:50:53.555`）时首次打满 40 条错误上限：`vt: stage 41 failed: -536870206`（`kIOReturnBadArgument`）→ `vt: stage 40 failed: 0` → `vt: stage 42 failed: 527` → `vt: stage 80 failed: 0` → `vt: stage 82 failed: 0`，随后对 `529`、`528`、`530`..`535` 连续报 `stage 40 / 42 / 80 / 82`（因 `11.3 s` 后用户解锁触发 `dinv` 才未撑爆内存）。
+     - `21:16:12.704` 开启第 16 个锁屏会话 `vt 16`（`3840x2160 hvc1`，`direct, 6 surfaces`，`capture 3840x2176 stride 7680, P010`）：前 `18.7 s` `VMC` 每 `6 s` 稳定解码 `180`–`188` 帧（`30 fps`，`output late: 0`）；约 `28 s`（`21:16:43`）起吞吐骤降至每 `6 s` 仅 `53`–`58` 帧（`~9 fps`）且 `100% output late`，持续泄漏约 `48 s` 直至 `21:17:29.132` 触发 Jetsam。
+  3. **解锁后桌面壁纸保持纯黑的窗口与 XPC 证据**：
+     - 用户壁纸配置（`Store/Index.plist`）为 `Provider = "default"`（解析为 `com.apple.wallpaper.choice.aerials`，由 `WallpaperAerialsExtension` 承载）。
+     - `21:17:29.170` / `21:17:30.993` `WallpaperAgent`（PID `431`）收到 `com.apple.wallpaper.extension.aerials` 的 `interruptionHandler` 与 `processDidExit`（`jetsam(1) memory-vmpage-shortage(4)`）；`21:17:32.570` `WindowServer` 关闭 PID `447` 的连接 `0x5af03`。
+     - `21:17:33.148` `loginwindow` 完成解锁（`Presentation mode did change: 'locked' -> 'default'`），`WallpaperAgent` 执行 `REBUILD: Resolve Runtime` 时因壁纸描述未变而得出 **`Computed lifecycle action nothing`**（未重新拉起 `WallpaperAerialsExtension`），仅向已失效代理发送属性更新并报错 **`ERROR - [com.apple.wallpaper.extension.aerials] wallpaper(DB04FAB3) update: NSCocoaErrorDomain (4099)`**，随后在 `21:17:33.585` 执行 `Releasing offscreen window 420`。
+     - 实机 `CGWindowListCopyWindowInfo` 核对当前 `WallpaperAgent`（PID `431`）拥有 `0` 个窗口，`WallpaperAerialsExtension` 未运行；桌面图标层（`Finder` `wid = 55`）下方仅剩 `WindowManager`（PID `414`）的空容器窗口 `wid = 37`（`"Wallpaper"`，`1524×1016`，`layer = -2147483624`）与 `WindowServer` 根背景 `wid = 2`，故壁纸呈纯黑。
+- **代码级根因（`UniXNU-sheng/drivers/QcomIris/kernel/VtHost.cpp` 四步连锁缺陷 + `WallpaperAgent` 断连未自愈）**：
+  1. **`s->surfaces` 常驻持有 + `s->known[48]` 硬上限溢出（`VtHost.cpp:434, 2835`）**：内核为客户端任务额外打开的 `IOSurfaceRootUserClient`（`s->surfaces`）在会话存续期间一直持有并映射所有查过的 `IOSurface`。锁屏连续播放 4K P010 视频约 `15`–`28 s` 后，随 `CVPixelBufferPool` 周期性淘汰与新建缓冲，累计不同 `IOSurfaceID` 超过 `48` 个；第 49 个表面首次经 selector `4`（`SurfaceLookup`）映射成功后，因 `s->knownCount == 48` 未写入 `s->known[]`。
+  2. **二次复用触发 `-536870206` 并永久毒化 `s->holder`（`VtHost.cpp:277, 293, 2828–2833`）**：池中再次取出该第 49 个表面时，`s->known[0..47]` 未命中，再次调 selector `4` 被 `IOSurfaceRootUserClient` 以已持有为由返回 `kIOReturnBadArgument`（`-536870206`，`stage 41`）。代码将其误判为跨进程表面并置位 `s->holder = processSurfaceClient(c->pid)`，转调 selector `0x23` + `0x22`（`SurfaceLookupFromPort`），在 macOS 27.3 下返回 `status = 0` 但输出结构体全零（`view.planes == 0`，`stage 40`）；且因第 `2828` 行写了 `!s->holder && lookupSurface(...)`，`s->holder` 一旦非空即在整场会话剩余时间内**永久旁路正常的 selector `4`**，后续所有新建表面均直接落入 `stage 40` 失败分支。
+  3. **`takeSurface` / `emitFrame` 失败漏发 `Dfub` 导致每帧失控泄漏（`VtHost.cpp:766, 988, 1519`）**：当 `Dbuf` 回复 `s->replyError == 0`（用户态 `VideoToolbox` 已从池中分配 `23.91 MiB` `CVPixelBuffer` 并登记到待完成表）而 `!s->replyHasSurface` 时，`takeSurface()` 在第 `766` 行直接 `return false`，**未像第 `777` 行那样调用 `forgetSurfaces(s, &uuid, 1)` 发送 `Dfub`**（`emitFrame` 第 `988` 行同理）。用户态永远等不到该 `uuid` 的 `Demt` 或 `Dfub`，缓冲无法归还池中；而 `workerMain` 每解出一帧（依靠仅存命中 `s->known[0..47]` 的捕获槽维持约 `9 fps`）就对其余空槽循环重试 `takeSurface`（`stage 82`），迫使 `CVPixelBufferPool` 每帧新建数个 `25.07 MB` 的 4K P010 `IOSurface` 直至耗尽全机压缩池与交换区触发 Jetsam。
+- **下一步修复与恢复方向（待用户确认后实施）**：
+  - **代码根治（`UniXNU-sheng` `VtHost.cpp`）**：① 扩容或改为可淘汰/动态表管理 `s->known`（或按需释放不再使用的 surface client 引用），避免 48 槽上限溢出；② 不让跨进程回退逻辑污染本进程池的 `s->holder`（仅在无 `holder` 查找报 `kIOReturnNotPermitted` 时尝试 `holder`，且不阻断后续正常 selector `4` 查找，核对 macOS 27 下 selector `0x22` 参数契约）；③ 在 `takeSurface()` 与 `emitFrame()` 中只要 `replied && !s->replyError && uuid 有效` 但 `!s->replyHasSurface`，必须调 `forgetSurfaces` 发送 `Dfub` 归还用户态像素缓冲。
+  - **当前运行态临时恢复**：获用户同意后，在平板上重启 `WallpaperAgent`（`killall WallpaperAgent` 或 `launchctl kickstart -k gui/501/com.apple.wallpaper.agent`）即可立即重新拉起壁纸扩展恢复桌面显示；或在系统设置中切换为静态图片壁纸（走 `WallpaperImageExtension`）避开未打补丁内核下的锁屏长时 HEVC 视频解码泄漏。
+
 ## 接下来
 
 1. *(已完成)* 重放 12 GiB 本机层与 `BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0`，构建 `cd18` 并在实机验证 12 GiB 窗口、Wi-Fi 与图标机制一修复通过。
 2. *(已完成代码与载荷，待打包镜像)* 完成 `AdrenoMetal` 16 字节 `IOSurface` 行对齐修复与单测（`0b9ed7d` / `cd3e00f`），构建 `cd19` 基础 `payload.img`（`565f5e1f`）。
-3. **按用户确认的优先级推进三项已定位实机问题的修复（可与 `cd19` 合并打包后再重启上机）**：
+3. **按用户确认的优先级推进四项已定位实机问题的修复（可与 `cd19` 合并打包后再重启上机）**：
    - **触控温漂误弹 `Apps`**：在 `NvtTouchCore.c` 修复局部静默基线漂移跟踪死锁并补齐主机单测；
    - **Command Line Tools 安装报错**：实测 `sudo installer -pkg` 或实施卷组层修复，打通 CLT 与 Homebrew 安装；
-   - **`Privacy & Security` `LocalAuthentication` 弹窗**：评估内核最小 `AppleCredentialManager` 服务实现或按需提供命令行 TCC 授权方案。
+   - **`Privacy & Security` `LocalAuthentication` 弹窗**：评估内核最小 `AppleCredentialManager` 服务实现或按需提供命令行 TCC 授权方案；
+   - **锁屏 4K HEVC 动态壁纸 `VtHost.cpp` `IOSurface` 失控泄漏致桌面壁纸黑屏**：修复 `VtHost.cpp` 的 `s->known[48]` 上限、`s->holder` 误置位锁死及 `!s->replyHasSurface` 漏发 `Dfub` 泄漏。
 4. **打包下一版 v4 内存启动镜像并上机验收**：另存只读基础载荷，用 `local-tools/` 生成启动镜像并记录溯源；获用户当次明确同意后 `fastboot boot`，清理两处 `com.apple.iconservices.store` 旧缓存，验收设置侧边栏 28/28 图标与新增修复。
 5. 归档时没做完的其余事项（细节在归档的 `HANDOFF.md` "cd17 构建成功"一条）：
    - 连着网时 5 GHz 那一批 9 个信道的扫描每次都被固件拒绝（`received scan start failure event`，`status 9`），连在 2.4 GHz 上时列表里的 5 GHz 网络一分钟后消失。
@@ -309,3 +335,11 @@
 - **采集内容**：通过 SSH 只读采集平板账户状态（`dscl` / `sysadminctl -secureTokenStatus`）、IOKit 与已加载 kext（`ioreg` / `kmutil showloaded`）、以及 `SecurityPrivacyExtension`、`LocalAuthenticationRemoteService`、`coreauthd`、`loginwindow`、`opendirectoryd` 统一日志。
 - **定位结论**：
   - 并非密码不一致（`user 501 failedAttempts: 0`）：`sudo` 直接走 PAM → `opendirectoryd`；`loginwindow` 锁屏解锁遇到 `ACMContextCreate failed: -5` 后自动降级回 OpenDirectory；而 `Privacy & Security`（`SecurityPrivacyExtension`）修改受保护 TCC 权限时强依赖 `LAContext.externalizedContext`（由 `coreauthd` → `ACMLib` 打开内核 `AppleCredentialManager` IOKit 服务生成），因内核无 `AppleCredentialManager` 服务报错 `-5`，在口令被校验前即以 `Delegate processing of unverified credential from mechanism:1 accepted: 0` 拒绝输入。**修复/替代方案尚未实施**。
+
+### 2026-11-18 13:18–13:38 平板桌面壁纸黑屏实机日志采集与 100% 根因定位
+
+- **查重范围**：`UniXNU/*`（含 `UniXNU-sheng` 的 `QcomIris` / `VtHost.cpp`、`AdrenoMetal`）、`CrossDarwin/*`、`rponeawa/*`、`steelbrain/metal2vulkan`、`rponeawa/metal2vulkan` 全部仓库、分支、提交、PR 与 issue 均查过，没有同类修复。
+- **采集内容**：通过 SSH 只读采集平板进程与 `launchctl` 状态（`WallpaperAgent`、`WallpaperAerialsExtension`、`Dock`、`WindowServer`）、`vm_stat`、`/Library/Logs/DiagnosticReports/JetsamEvent-2026-11-17-211732.ips`、壁纸配置 `Store/Index.plist`、`CGWindowListCopyWindowInfo` 桌面窗口栈，以及内核（`memorystatus`、`vt`）与 `WallpaperAgent` / `WallpaperAerialsExtension` / `WindowManager` / `WindowServer` 统一日志，未向平板写入任何文件（注：排查中曾误调一次平板 `/usr/bin/python3` 桩命令，触发了一个 `Install Command Line Developer Tools` 提示框，随后即改用宿主机解析与内建 `osascript`/`plutil`）。
+- **定位结论**：
+  - **触发直接原因**：用户解锁前锁屏界面由 `WallpaperAerialsExtension`（PID `447`）通过 `VtParavirt` → `VtHost` → `QcomIris` 连续播放 4K 10-bit HEVC 动态壁纸（会话 `vt 16`，`21:16:12`–`21:17:29` PST）；运行约 `28 s` 后 `VtHost.cpp` 的 `s->known[48]` 槽满丢弃第 49 个 `IOSurfaceID` 缓存，二次复用报 `stage 41`（`-536870206`）并误设 `s->holder` 永久旁路 selector `4` 查找，转走返回全零结构体的 selector `0x22`（`stage 40`），叠加 `takeSurface` / `emitFrame` 在 `!s->replyHasSurface` 时漏发 `Dfub` 归还缓冲，导致每帧失控新建并泄漏 `23.91 MiB` 的 4K P010 `IOSurface`，48 秒内累积约 `525` 个表面（`rpages = 3,211,637` ≈ `12.25 GiB`，`mem_regions = 750`），耗尽压缩池与交换区后在 `21:17:29.132` PST 被 XNU Jetsam（`vm-pageshortage`）强杀。
+  - **黑屏持续原因**：2 秒后（`21:17:33.148` PST）解锁切回桌面时，`WallpaperAgent`（PID `431`）因壁纸配置项未变判定 `Computed lifecycle action nothing`，未重新拉起已死的 `WallpaperAerialsExtension`，仅向失效连接发属性更新并报错 `NSCocoaErrorDomain (4099)`，随后释放离屏窗口 `420`；当前 `WallpaperAgent` 无任何窗口，桌面图标层下仅剩空的 `WindowManager` `"Wallpaper"` 背景容器窗口（`wid = 37`）而显示纯黑。**代码修复尚未实施**。
