@@ -42,7 +42,7 @@
    - 2026-11-18 用户说"推到 unixnu 的 main"。核对后两条路都不能直接走：官方 `UniXNU/*` 仓库 `zus12873` 没有推送权限；fork 的 `main` 还是 11-13 的旧历史，和本地 `main` 分叉（`UniXNU` 落后 385 / 超前 624，`UniXNU-sheng` 落后 660 / 超前 799），要强推才能覆盖。问过用户，选的是**给官方开 PR**。这个选择只覆盖当次列出的几项（触控基线、触控诊断、图标缓存任务、文档），以后的推送和 PR 仍然先问。强推 fork 的 `main` 没有得到许可。
 3. *(已解决)* 重放计划、本地 `main` 推进、固件构建、无 `sudo` 构建 `cd18` 及 `cd18` 首次上机验证均已完成。
 4. **在平板上跑 `scripts/tablet-fix-library-apple.sh`**（要 `sudo`，改的是平板 Data 卷上的 `/Library/Apple`，重启后仍然在，可以撤销）。命令在 2026-11-18 18:50 之后的那一轮回复里给了用户，跑没跑、结果如何还没有回音。命令和撤销办法在"待解决的新增实机问题记录"第 1 条。
-5. **"原生的 Xcode 安装体验"怎么改镜像**（用户 2026-11-18 19:0x 问的）。调研结果和三个做法在"记录"里 19:00 那一条，19:12 之后的那一轮回复里给了用户，等用户选做法、确认 Xcode 本体走 `.xip` 还是 App Store。没定之前不改种子脚本和启动任务。
+5. **"原生的 Xcode 安装体验"怎么改镜像**（用户 2026-11-18 19:0x 问的）。调研结果和三个做法在"记录"里 19:00 那一条，19:12 之后的那一轮回复里给了用户，等用户选做法、确认 Xcode 本体走 `.xip` 还是 App Store。没定之前不改种子脚本和启动任务。用户 19:13 接着问了 Apple ID 登录要做什么，现状和答复在"记录"里 19:13 那一条，等用户说用途。
 
 ## 历史在哪
 
@@ -592,3 +592,13 @@
 - **镜像里现成的开机任务机制**：`UniXNU/scripts/build-boot-runtime.py` 把自己的任务并进系统的 launchd 缓存，图标缓存任务（`e1fec27`）就是这么加的，带主机测试 `tests/build/test_icon_cache_job.py`。
 - **三个做法**：① 开机任务把 `/Library/Apple` 从链接换成模板的真拷贝（不加大载荷，已有的 Data 卷不用重刷）；② 改种子脚本让 `Library/Apple` 一开始就是真目录（只对新做的 Data 卷有效，每个载荷多几十 MiB）；③ 只用现有的手工脚本。我的建议是 ①，种子保持原样。没验证的：包装进去之后的各步、`launchd` 和 `kernelmanagerd` 对真拷贝的反应、Xcode 装好之后能不能正常用（界面、模拟器、连设备）。
 - 证据：`UniXNU/out/boot-logs/cd20-20261118-1550/xcode-recon.txt`（不入库）。
+
+### 2026-11-18 19:13–19:22 调研：Apple ID 登录现在卡在哪（只读查看，没改任何东西）
+
+- 用户问"想做 Apple ID 的话要做什么"。平板上看到的（On hardware，标识符的值都没取，只看有没有）：
+  - `akd` 在平板时钟 03:11:49（有进程来要设备令牌）向苹果申请设备令牌（anisette）：`ADIGetIDMSRouting failed! Error: -45061`（还没申请过）→ `Start provisioning response code: 200`、`ADIProvisioningStart succeeded!` → **`ADIProvisioningEnd failed. Error: -43004`** → `Provisioning failed. No Anisette for you today!`（`AKAnisetteError -8004`）。这一步在输入账号密码之前，所以现在任何账号都登不上。`-43004` 是什么意思没查出来。
+  - `system_profiler`：`Model Identifier: Mac17,11`，序列号一栏是占位词（没有真的序列号），`Hardware UUID` 和 `Provisioning UDID` 有值，`Activation Lock Status: Disabled`。IORegistry 里没有任何安全隔区（SEP）的条目，`AppleCredentialManager` 在。
+  - `com.apple.mobileactivationd` 这个任务跑的是上游的替身 `unixnu-absentd`（`UniXNU/scripts/absent-service/`，内核把不能在这块板上跑的守护进程换成它），所以系统没有激活，也做不了激活。登录的账号 0 个。
+- 查过别人有没有做：`gh search issues`（含 PR）在 `UniXNU`、`CrossDarwin`、`rponeawa` 下查 `Apple ID`、`anisette`、`akd`、`mobileactivationd`、`activation` 都没有相关的；`git log --all --grep` 只有替身服务那两个提交。上游文档只有 iPadOS 侧 MobileGestalt 的激活属性。查过，没有。
+- 给用户的说法：第一步是只读地查清 `ADIProvisioningEnd` 缺的是什么。缺的如果是平板自己能如实提供的本地服务（像密码弹窗那次用内核凭据引擎顶替 SEP），就是普通的移植工作；如果是只有苹果出厂设备才有的身份（出厂序列号、SEP 签出的硬件证明、激活记录），就到此为止。让平板冒用另一台真 Mac 的身份、伪造硬件证明这类做法不做。用途上的绕路：Xcode 本体用 `.xip`，签名用从 Mac 导出的证书和描述文件，iCloud 数据走网页。
+- 证据：`UniXNU/out/boot-logs/cd20-20261118-1550/appleid-recon.txt`（不入库，标识符已打码）。等用户说要 Apple ID 是为了什么。
