@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 18:42
+更新时间：2026-11-18 20:52
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -43,7 +43,7 @@
    - 2026-11-18 用户说"推到 unixnu 的 main"。核对后两条路都不能直接走：官方 `UniXNU/*` 仓库 `zus12873` 没有推送权限；fork 的 `main` 还是 11-13 的旧历史，和本地 `main` 分叉（`UniXNU` 落后 385 / 超前 624，`UniXNU-sheng` 落后 660 / 超前 799），要强推才能覆盖。问过用户，选的是**给官方开 PR**。这个选择只覆盖当次列出的几项（触控基线、触控诊断、图标缓存任务、文档），以后的推送和 PR 仍然先问。强推 fork 的 `main` 没有得到许可。
 3. *(已解决)* 重放计划、本地 `main` 推进、固件构建、无 `sudo` 构建 `cd18` 及 `cd18` 首次上机验证均已完成。
 4. **在平板上跑 `scripts/tablet-fix-library-apple.sh`**（要 `sudo`，改的是平板 Data 卷上的 `/Library/Apple`，重启后仍然在，可以撤销）。命令在 2026-11-18 18:50 之后的那一轮回复里给了用户，跑没跑、结果如何还没有回音。命令和撤销办法在"待解决的新增实机问题记录"第 1 条。
-5. **"原生的 Xcode 安装体验"怎么改镜像**（用户 2026-11-18 19:0x 问的）。调研结果和三个做法在"记录"里 19:00 那一条，19:12 之后的那一轮回复里给了用户，等用户选做法、确认 Xcode 本体走 `.xip` 还是 App Store。没定之前不改种子脚本和启动任务。用户 19:13 接着问了 Apple ID 登录要做什么，现状和答复在"记录"里 19:13 那一条，等用户说用途。
+5. **"原生的 Xcode 安装体验"怎么改镜像**（用户 2026-11-18 19:0x 问的）。调研结果和三个做法在"记录"里 19:00 那一条，19:12 之后的那一轮回复里给了用户，等用户选做法、确认 Xcode 本体走 `.xip` 还是 App Store。没定之前不改种子脚本和启动任务。用户 19:13 接着问了 Apple ID 登录要做什么，19:13 初探与 20:30–20:52 深入根因定位（已查清 `-43004` 源于 `vmm-present = 1` 使 `adid` 只找不存在的 VirtIO `AvpFairPlayDriver` 且 `FairPlayIOKit` 未编入 prelink；完整边界分析见 `docs/superpowers/specs/2026-11-18-apple-id-login-investigation.md`）已落盘，等用户确认用途与是否值得做第一步实机验证，没定之前不改 `profile.toml` / `board.toml`。
 6. **启动 `cd21-s2` 的同意**（`fastboot boot`，只从内存启动；启动前照例读槽位和重试次数）。重启之前可以先让用户在平板上跑一次 `sudo dmesg | grep -a 'sheng keyboard'`，取 `cd20` 这次开机里键盘壳的状态帧，命令在第 5 条"上机怎么验"。2026-11-18 20:2x 的回复里问了，还没有回音。
 
 ## 历史在哪
@@ -375,6 +375,7 @@
    - Metal 0064 长时间稳定性继续观察；PR 没开。
    - 睡眠第 3 级（合盖 15 分钟以上）和第 5 级（拔电 1 小时）没做。
 7. 给上游的：#130 跟进；Metal 0064 的 PR；`BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0` 的 PR；`AdrenoMetal` 16 字节 `IOSurface` 行对齐上机验收后的 PR；把 cd17/cd18 的上机结果补给 #134 之后的验证记录；处理四个旧 PR。每一项开 PR 或留言前先问用户。
+8. **Apple ID 登录第一步可行性验证（等用户定用途与是否投入）**：`-43004` 根因已定位（详情见 `docs/superpowers/specs/2026-11-18-apple-id-login-investigation.md`）；若用户拍板继续追查“卡本地服务还是出厂硬件密钥”，先保留 `board.toml` 的 `vmm-present = 1`（不可去除），单独验证 `com.apple.driver.FairPlayIOKit` 纳入 prelink 后的 `start()` 与 `fairplayd`/`adid` 对 `IOAESAccelerator` 密钥选择器（`NativeAES.cpp` 故意拒绝除 `0`/`0x8a4` 外的硬件 key）的真实需求，不改动生产构建。
 
 ## 平板
 
@@ -636,3 +637,15 @@
   - 沙箱里 `gh` 验不了证书（`x509: OSStatus -26276`），要关沙箱跑。
 - 参考源码（主线 Linux 和小米原厂驱动）下载在会话的临时目录里，没有入库；出处写在第 5 条，需要时按分支名重新取。
 - 没做的：`sleep` 变体的镜像；`UniXNU-sheng` 变基到最新的 `upstream/main`；给上游的 PR（要等上机结果，并且先问用户）。
+
+### 2026-11-18 20:30–20:52 深入调研：定位 `ADIProvisioningEnd -43004` 根因与 `FairPlayIOKit` 依赖边界（只读，未改任何代码或镜像）
+
+- 在不改动平板、未修改任何构建文件的前提下，结合平板 `cd20-s2` 只读排查、主机 `akd` / `adid` / `fairplayd` `arm64e` 二进制分析、以及 `26C5035r` 解压内核 `kernelcache.decompressed` 静态核查，查清了 19:13 条目里未解的 `-43004` 含义与后续边界，完整报告落盘在 [`docs/superpowers/specs/2026-11-18-apple-id-login-investigation.md`](docs/superpowers/specs/2026-11-18-apple-id-login-investigation.md)：
+  - **服务端已应答**：`akd[635]` 在 `StartProvisioning`（HTTP 200）后收到 `EndProvisioning` HTTP 200（`1849 bytes`），主机 `akd` 反汇编（`0x100016b00..0x1000174f8`）证明其在调用 `ADIProvisioningEnd` 前解析 `"ptm"`、`"tk"` 与路由信息并先执行 `ADISetIDMSRouting`；平板实测 `ADISetIDMSRouting` 未触发任何空字段/失败日志。随后 `03:11:51.814–03:11:51.816`（以及 `04:42:05–04:42:07`）`adid[658]` 在 `ADISetIDMSRouting` 打出 `A6` / `A7: 2` / `A4: -45052` / `A5: -45052` / `A13` / `A5: -45056`，紧接 `ADIProvisioningEnd` 在 2 ms 内本地报 `-43004`。
+  - **双层本地阻断导致 `-43004`**：
+    1. **虚拟化分支分流（直接触发点）**：`UniXNU-sheng/board.toml` 配置了 `[adt.defaults.u32] "vmm-present" = 1`（AMFI、`watchdogd`、MobileGestalt、QuartzCore 依赖，不能拿掉），平板实测 `kern.hv_vmm_present: 1`。主机 `adid` `arm64e` 反汇编（`0x1000208fc..0x100021974`、`dyld_info` 跳转表基址 `0x1002c40c0`、`0x100001460` `_sysctlbyname` 及 `__DATA 0x1002dd098` 引用的 `"kern.hv_vmm_present"`）证明：在 `w25 == 0`（`[x8] == 0x40`）分支下 `adid` **只**查询虚拟机 VirtIO 半虚拟化代理驱动 `"AvpFairPlayDriver"`（主机 `.kext` `Info.plist` 显示 `IOVirtIOPrimaryMatch = 0x1a08106b`、`IOProviderClass = AppleVirtIOTransport`，`26C5035r` 实机 KC 中不存在），`IOIteratorNext == 0` 时**不回退尝试** `"com_apple_driver_FairPlayIOKit"`，直接在 `0x100021934` 返回 `0x00587c93`（减去基准 `0x0059248f` 正好等于 **`-43004`**）；平板返回 `-43004` 证明实机走入该 VM 分支（`sysctlbyname` 到 `[x8] == 0x40` 的中间混淆传参未动态单步验证，属基于 `AvpFairPlayDriver` 与实机结果的推断）。
+    2. **内核未预链接 `FairPlayIOKit`**：`UniXNU/profiles/os/macos-27.3-26C5035r/profile.toml` 的 `kernel.prelink.roots` 未纳入 `com.apple.driver.FairPlayIOKit`；平板 `ioreg` 中 `FairPlayIOKit` 与 `AvpFairPlay` 均为 0。同时平板 `launchctl print system/com.apple.fairplayd` 显示 `fairplayd`（`HostSpecialPort 17 = com.apple.unfreed`）已累计尝试拉起 **782 次**，每次均为 `last exit code = 0`（`spawn scheduled`），`/private/var/db/adi` 不存在。
+  - **`26C5035r` 内核 `FairPlayIOKit` 与 `SoftwareAES` 静态边界**（**Not run on hardware**）：
+    - `26C5035r` `kernelcache.decompressed` 中含 `com.apple.driver.FairPlayIOKit`（`72.19.0`，`0xfffffe0007898bb0`），795 个外部修复全部分配给 `com.apple.kernel`（依赖仅 `com.apple.kpi.*`，0 个外部 kext 依赖），匹配 `IOResources`/`IOKit`；`ucSendFPMessage` 为 `selector 0x1a`（`sMethods[19]`，`16B in / 16B out`），`adid` 与 `fairplayd` 均自带 `com.apple.private.FairPlayIOKitUserClient.access` 与 `AvpFairPlayUserClient.access`。
+    - 但 `FairPlayIOKit::start` 须依次通过 `LSKDKext_start()` 与 `_cmam7f()`，且运行期调用 `IOAESAccelerator::performAES`（`+0x890`）、`IODeviceTree:/product`、`IODeviceTree:/op.fp-stattions` / NVRAM、`mach_msg_rpc_from_kernel_proper` 与 `_vnode_open`。`UniXNU/drivers/SoftwareAES/NativeAES.cpp`（`"NativeAESSoftwareKeysOnly" = Yes`）有意仅支持 `selector == 0` 与引导 nonce 选择器 `0x8a4`，对其余硬件 UID/GID 密钥返回 `kIOReturnUnsupported`（`0xe00002c7`）。上游资料 `UniXNU/docs/devices/raphael-guowenye.md`（iPadOS `21H461`，**Not run on `sheng`/macOS hardware**）记录：即使 prelink 了 `FairPlayIOKit`，`fairplayd` 随后请求的硬件密钥选择器 `2201`（`0x899`）仍会触发 `0xe00002c7` 并被转换为 `-22`。
+  - **未做的**：未修改 `profile.toml`、`board.toml` 或任何代码，未构建/启动新内核，全部实机运行表现待用户确定需求与许可后再测。
