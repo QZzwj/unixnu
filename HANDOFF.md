@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 14:28
+更新时间：2026-11-18 14:38
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -15,7 +15,7 @@
 - **`cd19`（合入设置侧边栏图标 + CLT 卷组对等 + 触控温漂跟踪 + 内核 `AppleCredentialManager` 共四项系统层组件修复）已完成主机单测、内核（`94c0a29b`）与载荷（`26521e66`）重编，并打包好两份 v4 内存启动镜像（`s2` `eab8dcd8`、`sleep` `8e5ecc08`），待用户同意后 `fastboot boot` 上机验收（`Not run on hardware`）**：
   1. **设置侧边栏 `24pt@2x` 缺白色前景 SF Symbol（`AdrenoMetal` `0b9ed7d` / `UniXNU` `cd3e00f`）**：`iosurfaceTextureAlignmentBytes` 与 `iosurfaceReadOnlyTextureAlignmentBytes` 返回 `16`；主机单测通过，平板进程内探针实测 `22/22` 侧边栏符号渲染正常。
   2. **设备 Terminal 安装 Command Line Tools 报错 & 桌面黄色 `Data` 外置盘图标（`UniXNU` `e77c6b9`、`bea0f51`）**：新增 `macos-owner-volume-group.patch`（Data 底层块设备补 `Internal` + `MNT_DONTBROWSE` + `vfs_setmntsystemdata` + IORegistry `VolGroupUUID`/`RoleValue`/`gIOServicePlane` 双向子项关联 + 根卷共享容器可用空间与 `VOL_CAP_FMT_VOL_GROUPS`）；主机单测与 156 补丁构建通过，待 `cd19` 上机验收。
-  3. **触摸屏温漂误触与重度温漂加剧（`ShengNovatekTouch` `d01f9f7` / `UniXNU-sheng` `4dbc47b` / `UniXNU` `5bfa8c2`）**：用活跃触点与手掌 `±3` 邻域外逐帧 `1/32` 跟踪 + 保护区内余数累积共模跟随替代全局 `if (!peak_active)`，并加 `area >= 2` 新触点耦合门限；4 套触控测试在 ASan+UBSan 下全绿并编入 `cd19` 内核，待上机验收。**注：14:27 用户反馈平板持续升温并回退 `boot_a` 旧镜像后触控温漂显著恶化；代码复核发现 `d01f9f7` 在长时 doze 累积使相邻热点（`area >= 2`）首帧即越过 `300` 时仍存在 `prot[]` 保护区自锁风险，上机测 `cd19` 时须重点检验并准备 doze 期基线采样/静止伪触点超时去保护补强。**
+  3. **触摸屏误触与"之前没有、重启后更严重"的差异源排查（`ShengNovatekTouch` `d01f9f7` / `UniXNU-sheng` `4dbc47b` / `UniXNU` `5bfa8c2`）**：已编入 `cd19` 待上机验收；但用户指出**之前几天触控完全没有此问题**，且核对 `cd6`–`cd17` 与 `cd18` 触控代码/固件逐字节零改动、`14:18` 重启重采 `reference` 后 9 分钟内反而更严重——高度指向 ① **当前外接充电头/线材共模开关纹波干扰（`NvtProtocol.c` 未发 Charger Mode 抗噪指令）**、② **`14:18` 退回 `boot_a` 旧镜像重新带回 `Wn8030` 触控板跨屏大跳**、或 ③ **开机首 8 帧受噪声/触碰污染基准**，待拔线对照与 `cd19` 上机区分。
   4. **`System Settings` → `Privacy & Security` 密码弹窗拒绝正确密码（`UniXNU` `0d89526`）**：在 `profile.toml` 预链接纳入苹果原生 `com.apple.driver.AppleCredentialManager`（排除 `!com.apple.driver.AppleSEPManager`）并置 `adt.defaults.u32.insecure_hpr = 1` 启用无 SEP 内核态凭据引擎（`KE[0]`）；预链接零未解析符号编入 `cd19` 内核与设备树，待上机验收。
 - **另一项已定位待修的实机问题（见"待解决的新增实机问题记录"第 4 条）**：
   - **桌面壁纸黑屏**：已完成实机日志、`JetsamEvent` 与窗口栈采集并 100% 定位两段式根因——**一段（内存暴涨被杀）：锁屏播放 4K 10-bit HEVC 动态壁纸超过约 15–30 秒后，`QcomIris` 的 `VtHost.cpp` 因 `s->known[48]` 固定 48 槽上限丢弃第 49 个 `IOSurfaceID` 缓存，二次复用触发 `SurfaceLookup` `-536870206`（`stage 41`）并误置位 `s->holder` 永久旁路正常查找，转走 macOS 27 下返回空结果的 selector `0x22`（`stage 40`），且 `takeSurface` / `emitFrame` 在 `!s->replyHasSurface` 时未发 `Dfub`（`forgetSurfaces`）归还缓冲，导致每帧失控泄漏多个 `23.91 MiB` 4K P010 `IOSurface` 直至 `WallpaperAerialsExtension` 涨到 `12.25 GiB`（`3,211,637` 页）被 XNU Jetsam（`vm-pageshortage`）强杀；二段（桌面残留纯黑）：进程被杀 2 秒后解锁回桌面，`WallpaperAgent` 判定壁纸配置未变（`Computed lifecycle action nothing`）未拉起扩展，向死连接发属性更新报 `NSCocoaErrorDomain (4099)` 后释放离屏过渡窗口 `420`，桌面底层仅剩空的 `WindowManager` `"Wallpaper"` 容器窗口（`wid = 37`）而呈纯黑**；**代码修复尚未实施**。
@@ -182,12 +182,14 @@
      - 当用户点击屏幕任意位置唤醒控制器输出 `type = 4` 矩阵时，已漂移到 `NVT_DOWN_THRESHOLD`（`300`）边缘的 `(row=0, col=4)` 节点随热噪声越过阈值 ≥2 帧，即生成落在 `(115, 1015)` Dock `Apps` 图标上的幽灵点击。
 - **系统层修复与构建状态（`ShengNovatekTouch` `d01f9f7`、`UniXNU-sheng` `4dbc47b`、`UniXNU` `5bfa8c2`）**：
   - 在 `NvtTouchCore` 用活跃触点与手掌 `±3` 节点保护区外逐帧 `1/32` 慢速跟随 + 保护区内带余数累积的共模跟随替代全局 `if (!peak_active)`，并要求新建触点满足 `area >= 2` 耦合节点门限。4 套主机测试在 ASan+UBSan 下全绿并已编入 `cd19` 内核，**上机验证：`Not run on hardware`（待 `cd19` `fastboot boot` 验收）**。
-- **后续恶化反馈与重度温漂边界风险（2026-11-18 14:27）**：
-  1. **用户实机反馈**：平板持续插电升温并在 `14:18` 前后重启回退到 `boot_a` 旧日常镜像（`11-14` 内核 `33d294c8`，不含 `cd19` 的 `d01f9f7` 修复）后，**触控造成的温漂问题明显加剧**。
-  2. **重度局部热点温漂下的代码边界复核（`NvtTouchCore.c` `d01f9f7` + `TouchProbe.cpp` `8581069`）**：即便后续内存启动 `cd19`，当前 `d01f9f7` 在高温大幅漂移场景下仍存在三项潜在缺口：
-     - **长时 doze 累积致热点成团越界后的"首帧自锁"风险**：`TouchProbe.cpp` 无触控 3 秒进 doze 后完全不向 `nvt_touch_process` 输入 `type = 4` 帧。若长时静置升温使局部相邻热点（如实测 `row = 0, col = 1..4` 连续 4 列或 `row = 32, col = 20..24`）同时漂移越过 `NVT_DOWN_THRESHOLD`（`300`）且满足 `area >= 2`，唤醒首帧在 `NvtTouchCore.c:369–380` 会先于基线更新将其建为活跃触点 `slots[s].active = 1`，随即在第 `392–397` 行罩上 `±3` 保护区 `prot[i] = 1` 禁止逐节点 `1/32` 跟随；而保护区内的 `common_move` 只跟随全屏安静节点的平均漂移，无法消除局部热点高出全屏均值的差模温漂，导致幽灵触点自我锁死、持续误触或乱飘。
-     - **热机重启时的初始参考帧偏移**：在面板已处于高温态时重启或 `fastboot boot` 启动新镜像，`form_reference()` 会将热态矩阵定为初始 `reference`；后续温度回落或继续局部升温时会产生反向或差模偏移。
-     - **后续演进与补强方向（随 `cd19` 上机验证一并评估）**：① 在 `TouchProbe.cpp` 的空闲/doze 周期补充低频静默 `type = 4` 基线刷新（或长空闲唤醒时的无触控基线校准），避免数十分钟温漂集中落在唤醒首帧；② 在 `NvtTouchCore.c` 对长时间完全静止、无正常手指微动特征的可疑恒定触点增加超时衰减去保护机制，防止热点越界后被 `prot[]` 永久锁死。
+- **后续恶化反馈、历史代码比对与真正差异源排查（2026-11-18 14:27–14:35）**：
+  1. **用户关键纠正（"之前触控没有这个问题"）与跨版本代码比对**：
+     - 核对 `cd6`–`cd17`（`11-16`～`11-17`，含连续运行 >2 小时的 `cd9` 与跑满 33W 快充的 `cd16`）与 `cd18`（`11-18`）的源码与溯源记录：`TouchProbe.cpp`、`ShengNovatekTouch`（同为 `3b44b1b`/`69fdd62`，仅改 4 行文档）、`ShengHidInput`（`1140614`）及固件 `novatek_nt36532_n81a_fw_csot.bin`（`750508bb`）**逐字节完全一致（0 行触控代码改动）**。
+     - 同时 `14:18` 重启会重新下载固件并重跑 `form_reference()` 清零开机累积漂移，但 `14:27`（重启仅 9 分钟）问题未消退反而更严重——说明**单纯"随开机时长慢速累积的软件基线温漂"不足以解释"之前几天完全没有、且重启后立即更严重"**。
+  2. **待与用户现场交叉确认的三大真实差异源**：
+     - **差异源 A（头号嫌疑：外接充电头/线材共模开关纹波干扰，"充电跳屏"）**：`14:21` 实拍显示平板正插着白色充电线充电（菜单栏带 `⚡`）。此前调试多接在共地良好的 Mac USB 口或拔线运行；换用部分非接地快充头/线材时，开关电源共模噪声会直接耦合进 NT36532E THP 裸电容边缘通道（如底边靠近 USB-C/排线的 `row = 0, col = 1..4`），而当前 `NvtProtocol.c` 未向芯片下发任何 Charger Mode（抗噪/跳频）指令。此类干扰重启不消失，**拔掉充电线 5 秒即可直接验证**。
+     - **差异源 B（`14:18` 重启退回 `boot_a` `11-14` 旧镜像，重新引入 `Wn8030` 触控板跨屏乱跳）**：`boot_a` 内核（`33d294c8`）不含 `11-16` `cd8`（`b921a49`）才合入的键盘壳触控板 `Wn8030.c` 60 ms 丢抬手帧修复（未修前每十余秒发生 500+ px 跨屏大跳），若与触摸屏异常叠加，体感会瞬间恶化数倍。
+     - **差异源 C（开机初始化前 8 帧受触碰/噪声污染锁死坏基准 + `d01f9f7` 重度热点自锁边界）**：若重启初始化时手指触屏或充电纹波污染了 `NvtTouchCore.c:198–206` 的初始参考帧，整场开机从第 1 秒起即带固定偏置；此外 `cd19` 的 `d01f9f7` 在长时 doze 后若相邻热点（`area >= 2`）首帧即越过 `300`，仍存在被 `±3` `prot[]` 保护区自锁的边界缺口（必要时需补 doze 期低频基线刷新或静止伪触点超时去保护）。
 
 ### 3. `System Settings` → `Privacy & Security`（`Device Control and Data Access` 等）密码弹窗拒绝正确密码（根因已定位，内核 `AppleCredentialManager` 集成已合入 `cd19`，待上机验收）
 
@@ -373,6 +375,6 @@
 - **现场核实（结合用户实拍与物理网卡 `en0` 端口核查）**：
   - 平板在 `14:18` 前后重启，从内存态 `cd18-rbcpu` 回退至 `boot_a` 旧日常镜像（`11-14` 内核 `33d294c8`）：金门大桥壁纸恢复、右上角无 Wi-Fi 连接、`en0` 全网段无平板 SSH 主机密钥响应（`BootWatchdogPolicy.c` 开机重写 `disabled.plist` 关掉了 `sshd`）。
   - 定位屏幕中央白屏转圈卡死窗口为 `/System/Library/CoreServices/Problem Reporter.app` 嵌入的 Beta 反馈组件 `Feedback.framework`（按钮 `Cancel` / `Share with Apple`）：因 `boot_a` 旧镜像无 `CI_ENABLE_MPS=0` 引发 `iconservicesagent` 与后台扩展开机连环 `SIGABRT`、登录补弹历史 `.ips` 报告、会话窗口重开及缺 SEP/基带守护进程（`locationd`、`fairplayd.A2`、`passd`）报错叠加，且无网络/Apple 账号导致远程反馈表单加载挂死。
-- **触控温漂加剧记录与 `cd19` 边界复核**：
-  - `14:27` 用户反馈当前触控温漂问题显著加剧（当前运行 `boot_a` 旧内核，`cd19` 尚未上机）。
-  - 复核 `NvtTouchCore.c`（`d01f9f7`）与 `TouchProbe.cpp`（`8581069`）记录重度温漂风险：长时 doze 期间无 `type = 4` 帧更新基线，若相邻热点（`row = 0, col = 1..4` 等，`area >= 2`）累积漂移越过 `300`，唤醒首帧会先建立活跃触点再罩上 `±3` `prot[]` 掩码，仅靠全屏 `common_move` 无法消除局部差模热点，存在幽灵触点自锁风险；待 `cd19` 上机验证时重点观测并按需补强 doze 期低频基线刷新与静止伪触点超时去保护。
+- **触控异常加剧与"之前没有此问题"的根因重审**：
+  - `14:27`–`14:33` 用户反馈当前触控问题显著加剧，并明确指出**之前几天触控没有这个问题**。
+  - 比对 `cd6`–`cd17` 与 `cd18` 确认 `TouchProbe.cpp`、`ShengNovatekTouch`、`ShengHidInput` 与 NT36532E 固件逐字节零改动，且 `14:18` 重启重跑 `form_reference()` 后并未恢复反而更严重——排除单纯"开机时长慢速温漂"作为唯一解释，增补三大真实差异源至第 2 条：外接充电器共模纹波干扰（缺 Charger Mode）、退回 `boot_a` 旧镜像重现 `Wn8030` 触控板大跳、以及开机前 8 帧参考基准被污染。
