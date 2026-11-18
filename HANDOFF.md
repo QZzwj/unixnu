@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 01:46
+更新时间：2026-11-18 09:36
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -8,12 +8,16 @@
 
 ## 现在的状态
 
-- **本机 12 GiB 层与未进上游的修复已全部重放到新的 `main` / `sheng` 上**（核心 `UniXNU` `6c5e1d8` +4、设备 `UniXNU-sheng` `214ab94` +4、固件 `uefi-sheng` `e8a70f33` +2，子模块 `AdrenoMetal` `0c9cc79` 带 `0064`），所有提交均无 AI 署名。
-- **新增了 `iconservicesagent` 的 CoreImage / MPS 崩溃确定性修复**（`UniXNU-sheng` `203deb2`）：在 `package/BootWatchdogPolicy.c` 的 `PE_builtin_boot_args[]`（`#if XNU_TARGET_OS_OSX`）加入 `exec-env=iconservicesagent:CI_ENABLE_MPS=0`，0 字节引导命令行开销。同时查清了系统图标"部分正常、部分为 `null`/空白"的三层根因，见下节。
-- **第一轮完整新构建（`cd18`：内核、GPU 运行时、载荷、固件模板与 3 份 v4 测试镜像）已全部构建并通过校验，全程无需 `sudo`**：
-  - 上游 `#304` 更新后的 `list-metal-libraries.py` 已跳过受保护目录，配合将 `141-22233-021.dmg` 只读预挂到系统盘临时目录（构建完已卸载），`build kernel` 与 `build payload` 均以普通用户退出码 `0` 完成。
-  - 产物已按规范只读归档并记录溯源（`cd18-build.json`、`cd18-images.json`）：内核 `kernel.macho`（`49dbf5ba`）、基础载荷 `payload.cd18-base.img`（`4a9905e2`）、12 GiB 固件模板 `boot-bigwin.img`（`a0a9f8aa`），以及 `UniXNU/out/flash/` 下三份就绪的 v4 内存启动镜像：`boot-v4-payload.bigwin-cd18-s2.img`（`681eaca8`）、`boot-v4-payload.bigwin-cd18-sleep.img`（`8ad5e9fc`）、`boot-v4-payload.bigwin-cd18-rbcpu.img`（`03faead8`）。
-- **还没有上过机（`Not run on hardware`）。** 平板上跑的还是归档时的镜像。下一步等用户当次同意后 `fastboot boot` 从内存启动验证。
+- **本机 12 GiB 层与两项系统图标修复已全部提交到本地默认分支**（核心 `UniXNU` `cd3e00f` +5、设备 `UniXNU-sheng` `214ab94` +4、固件 `uefi-sheng` `e8a70f33` +2，子模块 `AdrenoMetal` `0b9ed7d` 带 `0064` 与 16 字节 `IOSurface` 行对齐修复），所有提交均无 AI 署名。
+- **`cd18` 已上机验证（`boot-v4-payload.bigwin-cd18-rbcpu.img`）**：
+  - 12 GiB 内存窗口（`hw.memsize = 10,141,614,080`）、原生 4K 代码签名（`bad 0 err 0`）、开机自动连 Wi-Fi 与 `kern.unixnu_wifi_log` 导出均实机通过。
+  - **图标机制一（`iconservicesagent` 的 `CoreImage`/`MPS` 崩溃与 `null` 图标）实机验证修复通过**：`BootWatchdogPolicy.c` 内建 `exec-env=iconservicesagent:CI_ENABLE_MPS=0` 生效，`iconservicesagent` `runs = 1` 零崩溃，816 张位图压测 `0 failed`。
+- **图标机制二（设置侧边栏 `24pt@2x` 缺白色前景 SF Symbol）已完成代码修复并编出 `cd19` 基础载荷（`565f5e1f`），待打包 v4 镜像并上机验收**：
+  - 实机排除 `RenderBox` 假说后定位真因：`CoreImage` 的 `CIMetalTextureCreateFromPaddedIOSurface` 要求 `IOSurface` 行距整除 `iosurfaceReadOnlyTextureAlignmentBytes` / `iosurfaceTextureAlignmentBytes`，此前 `AdrenoMetal` 返回 `64` 导致非 64 倍数行距（如 `288`、`160`）被静默返回 `nil` 跳过缩放。改为 `16` 后平板进程内探针实测侧边栏 `ISGraphicSymbolResource` 图标由 `5/22` 提升至 **`22/22` 全部正常**。
+  - 新 `payload.img`（`565f5e1f`）已无需 `sudo` 构建完成；**`cd19` v4 启动镜像尚未打包、尚未上机（`Not run on hardware`）**。
+- **两项待解决的新增实机问题已记录（见"待解决的新增实机问题记录"）**：
+  1. **设备 Terminal 安装 Command Line Tools 报错**：已完成实机日志采集与 100% 根因定位（`/` 与独立挂载的 `/System/Volumes/Data` 不在同一 APFS `VolGroupUUID`，被 `IASFilesystemUtils` 判为外部卷拦截 `/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress`），**代码/脚本修复尚未实施**。
+  2. **触摸屏任意位置点击时有概率触发 `Apps`（应用启动器）弹出**：2026-11-18 09:34 用户实机反馈记录，**待采集日志并定位根因**。
 
 ## 接手时先做
 
@@ -25,9 +29,9 @@
 
 ## 等用户定的
 
-1. **上机测试许可（`fastboot boot`）**：三份 `cd18` v4 内存启动镜像已在 `UniXNU/out/flash/` 就绪，等用户将平板切到 fastboot 并给当次许可后启动验证（先核对 `slot-retry-count:a`，`<= 4` 时补 `fastboot set_active a`）。
+1. **后续上机验证许可（`fastboot boot`）**：打包好 `cd19`（或合入后续修复的新镜像）后，每次执行 `fastboot boot` 前均须取得用户当次明确同意。
 2. **推送和开 PR 先问**（`CLAUDE.md` "提交"一节现在是这么写的）。旧规则里"验证过的主题分支直接推到 fork"的许可没有沿用，要不要恢复由用户说。
-3. *(已解决)* 重放计划、本地 `main` 推进、LLVM 23.1.5 固件构建与无 `sudo` 完整构建 `cd18` 均已完成。
+3. *(已解决)* 重放计划、本地 `main` 推进、固件构建、无 `sudo` 构建 `cd18` 及 `cd18` 首次上机验证均已完成。
 
 ## 历史在哪
 
@@ -42,11 +46,11 @@
 
 ## 环境（2026-11-17 21:2x 到 21:4x 搭建，逐项核对过）
 
-**检出（2026-11-18 01:05 重放后核对）**
+**检出（2026-11-18 09:31 核对）**
 
 | 目录 | 分支 | 提交 | 相对上游 |
 | --- | --- | --- | --- |
-| `UniXNU/` | `main` | `6c5e1d8` | 比 `upstream/main`（`429d337`）超前 4 个提交；子模块 `Adreno740` 在 `fd7a0ca4`、`DarwinBoot` 在 `bdb6ff71`、`AdrenoMetal` 在 `local/copy-in-fix`（`0c9cc79`，基于 `8c7f9502`） |
+| `UniXNU/` | `main` | `cd3e00f` | 比 `upstream/main`（`429d337`）超前 5 个提交；子模块 `Adreno740` 在 `fd7a0ca4`、`DarwinBoot` 在 `bdb6ff71`、`AdrenoMetal` 在 `local/copy-in-fix`（`0b9ed7d`，基于 `8c7f9502`） |
 | `UniXNU-sheng/` | `main` | `214ab94` | 比 `upstream/main`（`6c42e10`）超前 4 个提交；工作区里保留 9 个未暂存的本机根卷策略文件（不提交） |
 | `UniXNU-sm8550-common/` | `main` | `2dc650c` | 一致（0/0），和设备仓库 `feeds.toml` 钉的是同一个提交 |
 | `uefi-sheng/` | `sheng` | `e8a70f33` | 比 `upstream/sheng`（`b303410c`）超前 2 个提交；53 个子模块对齐（0 个 `+/-`），工作区干净，`SILICIUM_UEFI.fd` 已编出（3,145,728 字节） |
@@ -102,7 +106,8 @@
 | 12 GiB：内核窗口最大 9 GiB 和下限、GPU 页表位图、`memory-outside-report`，子模块 `Adreno740` `fd7a0ca4`、`DarwinBoot` `bdb6ff71` | `9d461f6` | 归档 `29e63b4` | 本机，不提 PR |
 | `--auto-login` 的文档行 | `baccf3c` | 归档 `c0f8627` | 可提 PR |
 | 本机工具 `local-tools/`（测试镜像、刷机、检查，带单测） | `84b25de` | 归档 `29e63b4..2130c59` 中 `local-tools/` 变更合并 | 本机，不提 PR |
-| Metal 修复 0064（拷贝时不碰没映射的页） | `6c5e1d8`（子模块 `AdrenoMetal` `local/copy-in-fix` `0c9cc79`，基于上游新钉 `8c7f9502`） | 归档 `471172b` / `685f37cf` | 要提 PR（查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`、`steelbrain/metal2vulkan` 全部提交与 PR，没有等价修复） |
+| Metal 修复 0064（拷贝时不碰没映射的页） | `6c5e1d8`（子模块 `AdrenoMetal` `0c9cc79`） | 归档 `471172b` / `685f37cf` | 要提 PR（查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`、`steelbrain/metal2vulkan` 全部提交与 PR，没有等价修复） |
+| `AdrenoMetal` `IOSurface` 纹理行对齐返回 `16`（修设置侧边栏 SF Symbol 缺失，带单测 `tools/test-iosurface-alignment.mm`） | `cd3e00f`（子模块 `AdrenoMetal` `local/copy-in-fix` `0b9ed7d`） | 新增（查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`、`steelbrain/metal2vulkan`、`rponeawa/metal2vulkan`，没有） | `cd19` 整包上机验收通过后提独立 PR |
 
 **设备 `UniXNU-sheng`**（基点 `upstream/main` `6c42e10`，Wi-Fi 模块保持上游 `f087c7d`）
 
@@ -110,7 +115,7 @@
 | --- | --- | --- | --- |
 | 12 GiB 的 `board.toml`：9 GiB 窗口和下限、只收低端内存、压缩池固定 6 GiB、`ci-mps=0`、去掉 `autoreset`、载荷 200 MiB、不带初始化 Data 的启动项 | `45ac734` | 归档 `8ca560d` | 本机，不提 PR |
 | Wi-Fi 日志导出 `kern.unixnu_wifi_log` | `ad17448` | 归档 `a28b056` | 等上游 PR #130；本机联调先带着 |
-| 在 `PE_builtin_boot_args` 内建 `exec-env=iconservicesagent:CI_ENABLE_MPS=0` | `203deb2` | 新增（查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`，没有） | 上机验证通过后可提独立 PR |
+| 在 `PE_builtin_boot_args` 内建 `exec-env=iconservicesagent:CI_ENABLE_MPS=0` | `203deb2` | 新增（查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`，没有） | `cd18` 已上机验证通过，可提独立 PR |
 | `porting.toml` 记录同步（`configuration`、`usb`、`network`、`packaging`、`diagnostics`） | `214ab94` | 新增 | 随本机层保留 |
 
 **固件 `uefi-sheng`**（基点 `upstream/sheng` `b303410c`）
@@ -122,37 +127,65 @@
 
 ## 系统图标部分正常、部分空白（`null`）的三层根因
 
-1. **机制一（返回 `null` + `iconservicesagent` 崩溃循环 + 连带卡死 App 启动）**：
+1. **机制一（返回 `null` + `iconservicesagent` 崩溃循环 + 连带卡死 App 启动）—— 已在 `cd18` 上机验证修复通过**：
    - 预渲染位图图标（Finder/Safari `.icns`、`Assets.car` 位图）不经 GPU 合成，始终正常；而合成类图标（文件夹徽标、文档缩略图、液态玻璃边缘模糊）在 `iconservicesagent` 内调 `-[CIImage imageByApplyingGaussianBlurWithSigma:]` → `CIBlurProcessor` → `MPSImageGaussianBlur` 时崩在 `MPSImageUnaryKernel.mm:335`，IPC 连接中断导致客户端拿到 `nil`（`null`）。
    - **为什么 `board.toml` 里的 `ci-mps=0` 救不了它**：在 `cd13`（带 `ci-mps=0`）上仍有 15 份同栈崩溃日志。原因是 `CoreImage` 在构造滤镜图（CPU 阶段）就通过 `dispatch_once` 读取 `getenv("CI_ENABLE_MPS")` 锁死全局开关，早于 `CIContext` 首次打开 `MTLDevice` 触发 `NativeAdrenoMetalPlugin` 构造器 `setenv("CI_ENABLE_MPS", "0", 0)` 的时机；而 `cd17` 为凑够 1001 字节引导参数又删掉了命令行上的 `exec-env=iconservicesagent:CI_ENABLE_MPS=0`。
-   - **已落盘修复（主机验证通过，待上机）**：`UniXNU-sheng` `203deb2` 把 `exec-env=iconservicesagent:CI_ENABLE_MPS=0` 放进 `BootWatchdogPolicy.c` 的 `PE_builtin_boot_args[]`（`zzzz-sheng-ipados27-bringup.patch` 中 `PE_parse_boot_arg_str` 已回退读取 `PE_builtin_boot_args`，命令行同名键仍可覆盖），0 字节命令行开销即可从第 1 次 `execve` 起禁用 `iconservicesagent` 的 MPS。
-2. **机制二（系统设置侧边栏 `48×48` 图标有彩色底板、无白色 SF Symbol 前景）**：
-   - `GeneralSettings.appex`、`LockScreen.appex` 等扩展不含 `.icns` / `Assets.car`，全部由 `iconservicesagent` 按 `UTType` 动态合成。实测 `256×256`（`128pt@2x`）28/28 全部清晰有符号，而 `48×48`（`24pt@2x`）22/28 符号层全透明。
-   - 查过 `steelbrain/metal2vulkan`（本机当前钉在 `R2507` `46e7cc96`，上游 `main` 已到 `R2538` `053e789a0e`）与归档 `replay-renderbox-alpha.mm`：`RenderBox` 在小尺寸路径下用 `scissorRect` 子区域（`render_area < texture`）配合 `MTLLoadActionClear` + 颜色附件自读（`RG16Float` 覆盖率 + `RGBA16Float`）绘制符号，命中 `metal2vulkan` 的 `Unturned::Area` 预拷贝顺序缺陷（`steelbrain/metal2vulkan#17`：Clear 前把未初始化旧内容拷进自读 shadow 纹理）及 `R2507` 之后的修复 `fa40e8416a`（`RUNTIME 2516` 管线缓存并发读锁修复）与 `4114585b2a`（`RUNTIME 2517` 附件跨队列布局迁移）。待 `cd18` 上机做 `exec-env`（`RB_DEVICE=1` 等）A/B 实验确认。
+   - **修复与实机结果**：`UniXNU-sheng` `203deb2` 把 `exec-env=iconservicesagent:CI_ENABLE_MPS=0` 放进 `BootWatchdogPolicy.c` 的 `PE_builtin_boot_args[]`（0 字节命令行开销）。`cd18` 上机实测 `launchctl print gui/501/com.apple.iconservices.iconservicesagent` 的 `runs = 1`、`last exit code = (never exited)`，无任何 `.ips` 崩溃日志，`tablet-icon-stress.js 2` 816 张位图压测 `0 failed`。
+2. **机制二（系统设置侧边栏 `48×48` 图标有彩色底板、无白色 SF Symbol 前景）—— 代码已修复并编出 `cd19` 载荷（`565f5e1f`），待整包上机验收**：
+   - `cd18-rbcpu` 上机实测排除了 `RenderBox` 假说（带 `RB_DEVICE=1` 清缓存后侧边栏仍只有底板），进一步定位到 `IconFoundation` → `CoreImage` 路径：`-[IFSymbol imageForGraphicSymbolDescriptor:]` 先在 CPU `CGBitmapContext` 按约 2× 尺寸光栅化 SF Symbol（8-bit BGRA 行距 32 字节对齐，如 `72×52` `bpr = 288`），再经 `CoreImage` 的 `CIAppleSmithGossettScale` 缩放到 `IOSurfaceCreate` 创建的目标 `IOSurface`（16/32 字节对齐，如 `36×26`、`38×38` `bpr = 160`）。
+   - `CoreImage` 的 `CIMetalTextureCreateFromPaddedIOSurface` 在调用 `newTextureWithDescriptor:iosurface:plane:` 前，先检查 `bytesPerRow % [dev iosurfaceReadOnlyTextureAlignmentBytes] == 0`（只读）与 `bytesPerRow % [dev iosurfaceTextureAlignmentBytes] == 0`（读写渲染目标）。此前 `AdrenoMetal`（`0ce1aef`）返回 `64`，导致凡 `bpr % 64 != 0` 的 `IOSurface` 均提前返回 `nil`，前景符号层缩放被静默跳过；仅尺寸恰好凑上 64 倍数行距的少数图标（如蓝牙 `32×48` `bpr = 128`）和 `128pt@2x`（`256×256`）能显示。
+   - `metal2vulkan` 的 `Buffer::new_texture_with_iosurface_plane`（`linear_plan.rs` `LINEAR_ALIGNMENT = 16`）本身支持任意 16 字节对齐平面（64 倍数零拷贝，非 64 倍数自动走 shadow 拷贝）。`AdrenoMetal` `0b9ed7d`（`UniXNU` `cd3e00f`）将 `iosurfaceTextureAlignmentBytes` 与 `iosurfaceReadOnlyTextureAlignmentBytes` 改为 `16`，同时保持 `minimumLinearTextureAlignmentForPixelFormat:` 等 `MTLBuffer` 线性对齐仍为 `64`。
+   - **验证进度**：主机单测 `tools/test-iosurface-alignment.mm` 通过，交叉编译（`arm64-apple-ios17.0` / `arm64e-apple-macos27.0` `-Wall -Wextra -Werror`）通过；平板进程内探针实测 `Sidebar124.plist` 全部 22 个 `ISGraphicSymbolResource` 图标在 `24pt@2x` 下由 `5/22` 提升至 **`22/22` 全部渲染正常**（白色像素数与宿主 Apple M5 一致）；新 `payload.img`（`565f5e1f`）已构建完成，待打包 `cd19` v4 镜像并重启上机清缓存验收。
 3. **机制三（磁盘图标缓存持久化）**：
-   - 机制二生成的空白符号 `48×48` 图是合法 `CGImage`，已被写入 `/var/folders/.../com.apple.iconservices.store` 与 `/Library/Caches/com.apple.iconservices.store`。后续验证机制二时必须加 `[q setIgnoreCache:YES]` 或清理缓存目录后再重启 `iconservicesagent`。
+   - 修复前生成的空白符号 `48×48` 图是合法 `CGImage`，已被写入 `/var/folders/.../com.apple.iconservices.store` 与 `/Library/Caches/com.apple.iconservices.store`。`cd19` 启动后须清理这两处缓存并重启 `iconservicesagent` / `System Settings`。
+
+## 待解决的新增实机问题记录
+
+### 1. 设备 Terminal 安装 Command Line Tools 报错（根因已 100% 定位，代码/脚本修复待实施）
+
+- **用户报告现象（2026-11-18 08:2x）**：在平板系统的 Terminal 中尝试安装 Command Line Tools（`xcode-select --install`），弹窗提示安装错误（找不到可用软件）。
+- **实机日志与探针证据**：
+  - `softwareupdated` 扫描 Apple 官方源 `merged-1.sucatalog.gz` 时命中候选产品 **`142-50405`**（`Command Line Tools for Xcode 27.2`，`hostArchitectures="arm64"`，`os-version min="26.6" before="28.0"`），`InstallationCheck` 与 `VolumeCheck` 均通过，但 `choice id="su"` 可见性为 `false`（`Zero recommended products match predicate`）。
+  - `/var/log/install.log` 报错：`IFJS: Package Authoring Error: access to path "/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress" requires <options allow-external-scripts='true'>`。
+- **根因链路**：
+  - `142-50405.English.dist` 通过 `system.files.fileExistsAtPath(prefix + '/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress')` 判断是否由按需安装触发。
+  - `DistributionKit` 校验路径安全性时要求路径每级目录的 `st_dev` 等于根卷 `"/"` 或系统数据卷 `dataVolPath`，其中 `dataVolPath` 由 `IASUtilitiesCore` 的 `+[IASFilesystemUtils dataVolumePathGivenSystemPath:@"/"]` 解析。
+  - `IASFilesystemUtils` 读取 `"/"` 的 APFS `VolGroupUUID`，只接纳**同一 APFS 容器内拥有相同 `VolGroupUUID` 的 Data 角色卷**。而 UniXNU 的分盘挂载方案（`macos-owner-data-firmlinks.patch`）中，`"/"` 为只读 OS 镜像容器，`/System/Volumes/Data` 挂载自独立块设备并由内核手工建立 `/usr/share/firmlinks`，二者不在同一 APFS Volume Group。
+  - 因此 `dataVolumePathGivenSystemPath:@"-"` 返回 `nil`，经 firmlink 落到 Data 卷上的 `/tmp`（`/private/tmp`）、`/var`、`/Library`、`/Applications` 全被判为非受信外部卷，`fileExistsAtPath` 返回 `false`。
+- **下一步动作**：查重上游仓库后，在平板实测 `sudo installer -pkg` 直接安装 `142-50405` 子包时 `installd` / `PackageKit` 写入阶段是否同样受 `VolGroupUUID` 限制，据此决定实施 UniXNU 卷组层修复或官方 CLT 包安装方案。
+
+### 2. 触摸屏任意位置点击有概率触发 `Apps`（应用启动器）弹出（已记录现象，待采集日志定位）
+
+- **用户报告现象（2026-11-18 09:34）**：在平板触摸屏任意位置点击时，有概率误触发 macOS `Apps`（应用启动器）弹出。
+- **当前状态**：已按用户要求记录现场现象，**尚未在触发瞬间采集实机日志，未下根因结论**。
+- **后续排查采集清单（待执行）**：
+  1. 先按规则查重上游（`UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`）关于 macOS 触控数字化仪、`NativeHidInput`、`TouchProbe`、`WindowServer` 手势/热角或 Consumer 按键误触的提交与 PR。
+  2. 在平板复现一次误弹 `Apps` 时，采集对应时间窗的统一日志与内核触控统计：
+     - `WindowServer` / `Dock` / `Apps`（`com.apple.Apps` / Launchpad 启动路径：热角 Hot Corner、触控板多指捏合手势、Dock 图标命中或 HID Consumer Usage `0x0c`/`0x40` Menu 键）；
+     - `ShengHidInput`（`NativeHidInput.cpp`：报告 2 Consumer 位掩码 `tick`/`buttonsAction`、报告 3 多指 `native_touch_hid_multi`、边缘位 `kFromEdgeTip` `native_touch_edge_stats`）与 `TouchProbe.cpp`（`native_touch_strokes` 起止坐标是否偶发跳变到屏幕四角/Dock 区域，或抬手/落指帧多触点噪声）。
 
 ## 接下来
 
-1. *(已完成)* 把本机这一层重放到新的 `main` / `sheng` 上，加上 `BootWatchdogPolicy.c` 的 `iconservicesagent` 内建环境修复，跑通主机检查、策略预检并编出 `SILICIUM_UEFI.fd`。
-2. *(已完成)* 构建第一份新镜像 `cd18`（全程无需 `sudo`）：内核 `49dbf5ba`、基础载荷 `4a9905e2`、固件模板 `a0a9f8aa`，以及 `UniXNU/out/flash/` 下的三份 v4 测试镜像（`s2` `681eaca8`、`sleep` `8ad5e9fc`、`rbcpu` `03faead8`），溯源已写入 `cd18-build.json` 与 `cd18-images.json`。
-3. **用户当次同意后只从内存启动（`fastboot boot`）**，对照 cd17 的上机结果：
-   - 先运行 `cd18-s2`（或直接 `cd18-sleep`）：验证 `iconservicesagent` 崩溃次数降为 `0`、Finder/Dock 图标无 `null`、Terminal 秒开；
-   - 验证开机自动连 Wi-Fi、时间戳、连着时扫描、睡眠第 1 级、WindowServer 稳定性（Metal `0064`）；
-   - 运行 `cd18-rbcpu`（带 `exec-env=iconservicesagent:CI_ENABLE_MPS=0,RB_DEVICE=1`，测试时加 `setIgnoreCache:YES`）做 `48×48` SF Symbol 渲染的 A/B 对照实验。
-4. 归档时没做完的其余事项（细节在归档的 `HANDOFF.md` "cd17 构建成功"一条）：
+1. *(已完成)* 重放 12 GiB 本机层与 `BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0`，构建 `cd18` 并在实机验证 12 GiB 窗口、Wi-Fi 与图标机制一修复通过。
+2. *(已完成代码与载荷，待打包镜像)* 完成 `AdrenoMetal` 16 字节 `IOSurface` 行对齐修复与单测（`0b9ed7d` / `cd3e00f`），构建 `cd19` 基础 `payload.img`（`565f5e1f`）。
+3. **打包 `cd19` v4 内存启动镜像**：另存只读 `payload.cd19-base.img`，用 `local-tools/` 生成 `boot-v4-payload.bigwin-cd19-s2.img` 与 `sleep.img` 并记录溯源。
+4. **解决两项新增实机问题**：
+   - 完成 Command Line Tools 安装问题的 `installer -pkg` 实机验证与代码/脚本修复；
+   - 采集触摸屏点击概率弹出 `Apps` 的日志并定位修复。
+5. **用户当次同意后 `fastboot boot` 上机验收 `cd19`（或合入新修复后的下一版镜像）**：清旧图标缓存（`/Library/Caches/com.apple.iconservices.store` 与 `/var/folders/.../com.apple.iconservices.store`），实机确认设置侧边栏 28/28 图标前景符号全部正常显示。
+6. 归档时没做完的其余事项（细节在归档的 `HANDOFF.md` "cd17 构建成功"一条）：
    - 连着网时 5 GHz 那一批 9 个信道的扫描每次都被固件拒绝（`received scan start failure event`，`status 9`），连在 2.4 GHz 上时列表里的 5 GHz 网络一分钟后消失。
    - 信道在扫描请求发出时就记成"扫过"，失败也照记，20 秒内不重试。先看上游收进去的版本里还有没有这个毛病。
-   - Metal 0064 只观察了 14 分钟没崩（cd16 上第一次崩在 12 分钟），还不能下结论；PR 没开。
+   - Metal 0064 长时间稳定性继续观察；PR 没开。
    - 睡眠第 3 级（合盖 15 分钟以上）和第 5 级（拔电 1 小时）没做。
-5. 给上游的：#130 跟进；Metal 0064 的 PR；`BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0` 上机验证后的 PR；把 cd17/cd18 的上机结果补给 #134 之后的验证记录；处理四个旧 PR。每一项开 PR 或留言前先问用户。
+7. 给上游的：#130 跟进；Metal 0064 的 PR；`BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0` 的 PR；`AdrenoMetal` 16 字节 `IOSurface` 行对齐上机验收后的 PR；把 cd17/cd18 的上机结果补给 #134 之后的验证记录；处理四个旧 PR。每一项开 PR 或留言前先问用户。
 
 ## 平板
 
-归档时的状态（11-17 20:17 最后一次读，之后没有连过平板）：
+当前状态（2026-11-18 上午实机运行中）：
 
-- cd17 测试镜像在内存里跑（20:03 启动）。重启后回到 `boot_a` 上的日常镜像（11-14 的，内核 `33d294c8`）。
-- 20:00 在 fastboot 里读到：当前槽位 a，重试次数 a 6、b 7。
+- 平板从内存运行 `boot-v4-payload.bigwin-cd18-rbcpu.img`（`03faead8`，内核 `49dbf5ba`）。重启后回到 `boot_a` 上的日常镜像（11-14 的，内核 `33d294c8`）。
+- 启动 `cd18` 前在 fastboot 核对过：当前活动槽位 `a`（`slot-retry-count:a` 充足，未动槽位 `b`）。
 - 规矩见 `CLAUDE.md` 的"平板"一节。
 - 恢复用的镜像在归档的 `tablet-restore/`：日常镜像 `boot-v4-flash.prev.img`（`40234c20`）、cd17 测试镜像 `boot-v4-payload.bigwin-cd17-sleep.img`（`6aa21a9a`）、系统盘 `userdata-root.sparse.img`（`01e4bebb`）。
 
@@ -214,3 +247,18 @@
     2. `boot-v4-payload.bigwin-cd18-sleep.img`（`8ad5e9fc`，载荷 `417ab26e`）：与 `cd17-sleep` 逐项对齐的睡眠测试镜像（`enable-jobs=com.openssh.sshd platform-sleep=1 platform-sleep-wake-after=60 darkwake=1`，`debug=334`，去 `log-gpu`）。
     3. `boot-v4-payload.bigwin-cd18-rbcpu.img`（`03faead8`，载荷 `bf7ce530`）：用于系统设置侧边栏 `48×48` SF Symbol A/B 对照的镜像（`enable-jobs=com.openssh.sshd exec-env=iconservicesagent:CI_ENABLE_MPS=0,RB_DEVICE=1`，`debug=334`，去 `log-gpu`）。
   - **上机验证**：`Not run on hardware`（未连接平板，未执行任何 `fastboot` 命令）。
+
+### 2026-11-18 07:30–09:36 `cd18` 上机验证、设置侧边栏图标修复（`cd19` 载荷构建）与两项新增问题记录
+
+- **`cd18` 上机验证（获用户当次同意后 `fastboot boot` 启动 `boot-v4-payload.bigwin-cd18-rbcpu.img`）**：
+  - 12 GiB 内存窗口（`hw.memsize = 10,141,614,080`）、`vm.cs_native4k_stats`（`bad 0 err 0`）、Wi-Fi 自动连网与 `kern.unixnu_wifi_log` 导出均实机通过。
+  - 图标机制一实机通过：`iconservicesagent` `runs = 1`、`last exit code = (never exited)`，无任何 `.ips` 崩溃日志，`tablet-icon-stress.js 2` 816 张位图压测 `0 failed`。
+- **设置侧边栏 `24pt@2x` 图标缺白色前景 SF Symbol 定位、修复与 `cd19` 载荷构建**：
+  - 查重范围：`UniXNU/*`（含 `AdrenoMetal`）、`CrossDarwin/*`、`rponeawa/*`、`steelbrain/metal2vulkan`、`rponeawa/metal2vulkan` 均查过，没有同类修复。
+  - 根因：`CoreImage` `CIMetalTextureCreateFromPaddedIOSurface` 检查 `IOSurface` 行距是否整除 `iosurfaceReadOnlyTextureAlignmentBytes` / `iosurfaceTextureAlignmentBytes`，此前 `AdrenoMetal` 返回 `64` 拦截了 `IconFoundation` 生成的 16/32 字节对齐 `IOSurface`（`bpr = 288`、`160` 等）。
+  - 代码修复与主机测试：`AdrenoMetal` `0b9ed7d`（`UniXNU` `cd3e00f`）将该两属性改为 `16`（保持 `minimumLinearTextureAlignmentForPixelFormat:` 等仍为 `64`），新增主机单测 `tools/test-iosurface-alignment.mm`（先红后绿）并通过 `arm64-apple-ios17.0` / `arm64e-apple-macos27.0` `-Wall -Wextra -Werror` 交叉编译。
+  - 平板进程内探针验证：`Sidebar124.plist` 全部 22 个 `ISGraphicSymbolResource` 图标在 `24pt@2x` 下由 `5/22` 提升至 **`22/22` 全部渲染正常**。
+  - 构建进度：`./unixnu build payload --os macos-27 --data-ramdisk <output>/runtime/data.dbr` 退出码 `0`，产出新 `payload.img`（`565f5e1f`）；**`cd19` v4 启动镜像尚未打包，整包尚未上机（`Not run on hardware`）**。
+- **新增实机问题记录（用户实机测试反馈）**：
+  1. **设备 Terminal 安装 Command Line Tools 报错**：已完成实机日志采集与 100% 根因定位（`142-50405` 的 `.dist` 脚本检查 `/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress` 时，`IASFilesystemUtils` 因 `"/"` 与独立挂载的 `/System/Volumes/Data` 不在同一 APFS `VolGroupUUID` 而返回 `dataVolPath = nil`，将该 firmlink 路径按外部卷拦截）；**代码/脚本修复尚未编写**。
+  2. **触摸屏任意位置点击有概率触发 `Apps`（应用启动器）弹出**（09:34 用户报告）：已落盘记录到"待解决的新增实机问题记录"，**待采集触发瞬间日志并定位根因**。
