@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 09:36
+更新时间：2026-11-18 10:31
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -15,9 +15,9 @@
 - **图标机制二（设置侧边栏 `24pt@2x` 缺白色前景 SF Symbol）已完成代码修复并编出 `cd19` 基础载荷（`565f5e1f`），待打包 v4 镜像并上机验收**：
   - 实机排除 `RenderBox` 假说后定位真因：`CoreImage` 的 `CIMetalTextureCreateFromPaddedIOSurface` 要求 `IOSurface` 行距整除 `iosurfaceReadOnlyTextureAlignmentBytes` / `iosurfaceTextureAlignmentBytes`，此前 `AdrenoMetal` 返回 `64` 导致非 64 倍数行距（如 `288`、`160`）被静默返回 `nil` 跳过缩放。改为 `16` 后平板进程内探针实测侧边栏 `ISGraphicSymbolResource` 图标由 `5/22` 提升至 **`22/22` 全部正常**。
   - 新 `payload.img`（`565f5e1f`）已无需 `sudo` 构建完成；**`cd19` v4 启动镜像尚未打包、尚未上机（`Not run on hardware`）**。
-- **两项待解决的新增实机问题已记录（见"待解决的新增实机问题记录"）**：
+- **两项待解决的新增实机问题均已完成日志采集与 100% 根因定位，待实施修复（见"待解决的新增实机问题记录"）**：
   1. **设备 Terminal 安装 Command Line Tools 报错**：已完成实机日志采集与 100% 根因定位（`/` 与独立挂载的 `/System/Volumes/Data` 不在同一 APFS `VolGroupUUID`，被 `IASFilesystemUtils` 判为外部卷拦截 `/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress`），**代码/脚本修复尚未实施**。
-  2. **触摸屏任意位置点击时有概率触发 `Apps`（应用启动器）弹出**：2026-11-18 09:34 用户实机反馈记录，**待采集日志并定位根因**。
+  2. **触摸屏任意位置点击时有概率触发 `Apps`（应用启动器）弹出**：已完成全量实机日志与 `WindowServer` `EventLogBinary` 触点解码，**100% 定位为 `TouchProbe.cpp` 的 3 秒 doze 模式与 `NvtTouchCore.c` 全局 `if (!peak_active)` 基线漂移跟踪相互锁死，导致长时间运行温升后触控矩阵局部漂移节点 `(row=0, col=4)` 越过阈值，在任意点击唤醒控制器时生成精确落到 Dock 栏 `Apps` 图标坐标 `(115, 1015)` 的幽灵触点**；**代码修复尚未实施**。
 
 ## 接手时先做
 
@@ -154,15 +154,29 @@
   - 因此 `dataVolumePathGivenSystemPath:@"-"` 返回 `nil`，经 firmlink 落到 Data 卷上的 `/tmp`（`/private/tmp`）、`/var`、`/Library`、`/Applications` 全被判为非受信外部卷，`fileExistsAtPath` 返回 `false`。
 - **下一步动作**：查重上游仓库后，在平板实测 `sudo installer -pkg` 直接安装 `142-50405` 子包时 `installd` / `PackageKit` 写入阶段是否同样受 `VolGroupUUID` 限制，据此决定实施 UniXNU 卷组层修复或官方 CLT 包安装方案。
 
-### 2. 触摸屏任意位置点击有概率触发 `Apps`（应用启动器）弹出（已记录现象，待采集日志定位）
+### 2. 触摸屏任意位置点击有概率触发 `Apps`（应用启动器）弹出（日志采集与 100% 根因定位已完成，代码修复待实施）
 
 - **用户报告现象（2026-11-18 09:34）**：在平板触摸屏任意位置点击时，有概率误触发 macOS `Apps`（应用启动器）弹出。
-- **当前状态**：已按用户要求记录现场现象，**尚未在触发瞬间采集实机日志，未下根因结论**。
-- **后续排查采集清单（待执行）**：
-  1. 先按规则查重上游（`UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`）关于 macOS 触控数字化仪、`NativeHidInput`、`TouchProbe`、`WindowServer` 手势/热角或 Consumer 按键误触的提交与 PR。
-  2. 在平板复现一次误弹 `Apps` 时，采集对应时间窗的统一日志与内核触控统计：
-     - `WindowServer` / `Dock` / `Apps`（`com.apple.Apps` / Launchpad 启动路径：热角 Hot Corner、触控板多指捏合手势、Dock 图标命中或 HID Consumer Usage `0x0c`/`0x40` Menu 键）；
-     - `ShengHidInput`（`NativeHidInput.cpp`：报告 2 Consumer 位掩码 `tick`/`buttonsAction`、报告 3 多指 `native_touch_hid_multi`、边缘位 `kFromEdgeTip` `native_touch_edge_stats`）与 `TouchProbe.cpp`（`native_touch_strokes` 起止坐标是否偶发跳变到屏幕四角/Dock 区域，或抬手/落指帧多触点噪声）。
+- **上游查重**：查过 `UniXNU/*`（含 `UniXNU-sheng`、`ShengNovatekTouch`、`ShengHidInput`）、`CrossDarwin/*`、`rponeawa/*` 全部提交、PR 与 issue，没有同类修复。
+- **实机日志与 `EventLogBinary` 解码证据（平板时间 `15:25`–`18:10` PST 全程 1,316 个 LZ4 事件块）**：
+  1. **对比同一分钟内的干净单指点击与误弹点击（`17:33:35`–`17:33:43` 连续 9 次桌面点击）**：
+     - 第 1–5 次点击（如 `(785, 665)`、`(1185, 715)`、`(1045, 660)`、`(1145, 685)`、`(1115, 675)`）：`BackBoard:TouchEvents` 仅有 1 个触点按下并抬起（持续 `50`–`100 ms`），`Dock` 零触控事件、**未弹出 `Apps`**。
+     - 第 6–9 次点击（以及 `17:33:02`–`17:33:13`、`17:51:19`–`17:51:25`、`17:54:02` 等全部 12+ 次误弹）：每次用户单指轻触屏幕任意位置（如 `(1140, 680)`、`(1270, 680)`、`(1160, 665)`，持续 `50`–`109 ms` 正常抬指）时，同一数字化仪帧集合内同时多出 **固定整数像素坐标 `(115, 1015)`**（以及偶发伴随 `(40, 1015)`、`(75, 1015)`、`(525, 190)`、`(575, 190)`、`(625, 190)`）的幽灵触点。
+     - 在 `1524 × 1016` 桌面上，`(115, 1015)` 被 `WindowServer` 精确命中测试到 `Dock` 窗口（`wid = 0x31`，`conn = 0x24503`）左下方的第 2 个 Dock 图标——即 **`Apps.app`（`com.apple.apps.launcher`）**。用户真实手指抬起后，`(115, 1015)` 继续维持约 `100`–`180 ms` 后发送抬指事件（`0x2d`），触发 `Dock` 执行 `-[DockBar handleDockEventMouseLeave:]` → `Sending .launchAppsBrowsing`，弹出 `Apps` 界面。
+  2. **温升时间线完全吻合**：
+     - 开机前 1 小时 45 分钟（`15:25`–`17:06`，共 `4,767` 帧正常触控）：上述 6 个固定坐标出现 **`0` 次**（`0.00%`）。
+     - 静置插电温升约 27 分钟后（`17:30`–`17:55`）：`(115, 1015)` 累计出现 **`1,770` 帧**，`(40, 1015)` **`918` 帧**，`(525, 190)` **`813` 帧**，`(625, 190)` **`579` 帧**。
+     - 将坐标反算回 `NvtTouchCore.c` 的 `40 × 60` 电容矩阵（`kRowMap` / `kColumnMap` + Y 轴镜像），全部精确落在两处热漂移热点：
+       - `row = 0, col = 1..4` → 屏幕底边 `(40, 1015)`、`(75, 1015)`、**`(115, 1015)`**；
+       - `row = 32, col = 20, 22, 24` → 屏幕中上部 `(525, 190)`、`(575, 190)`、`(625, 190)`。
+- **代码级根因（`TouchProbe.cpp` `8581069` 与 `NvtTouchCore.c` `8b4aa47` 的机制互锁）**：
+  1. `NvtTouchCore.c`（`8b4aa47`）依靠连续空闲 `type = 4` 帧在**全屏无任何节点 `delta >= NVT_PEAK_THRESHOLD`（`220`）**（`if (!peak_active)`）时以 `1/32` 步长慢速更新 `core->reference[2400]` 跟踪面板温漂。
+  2. 但 `TouchProbe.cpp`（`8581069`）在无触控 3 秒后将控制器送入 doze 模式（`nvt_set_custom_cmd(0x01, 0x02)`），且手指抬起后的空闲扫描帧并非 `type = 2/4`（`TouchProbe.cpp:905` 直接 `break` 不进 `nvt_touch_process`）：
+     - **空闲时**：不进 `nvt_touch_process`，面板温漂期间 `reference` 完全冻结在开机初值；同时 doze 下不发 `type = 4` 帧，因此不碰屏幕时不会自发乱点。
+     - **触摸时**：用户手指自身 `delta >= 900 >= 220` 令全局 `peak_active = 1`，连带禁止了其余远端安静节点的 `reference` 更新；且一旦温漂使任一热点节点越过 `220`，即便收到空闲帧也会因 `peak_active == 1` 永久锁死基线更新。
+     - 当用户点击屏幕任意位置唤醒控制器输出 `type = 4` 矩阵时，已漂移到 `NVT_DOWN_THRESHOLD`（`300`）边缘的 `(row=0, col=4)` 节点随热噪声越过阈值 ≥2 帧，即生成落在 `(115, 1015)` Dock `Apps` 图标上的幽灵点击。
+- **下一步修复方向（待用户确认进入修复阶段后实施）**：
+  - 在 `NvtTouchCore.c` 将全局一刀切的 `if (!peak_active)` 基线更新改为**逐节点局部静默更新**（仅排除峰值及其邻域内的活跃触点区域，允许远离触点的安静/慢漂节点持续慢速跟随，并在长时间空闲唤醒后或发送 `0x19` idle baseline update / 重采样无触点基线时消除累积温漂），配合主机单测验证不吞真实长按手指且能收敛局部 >300 温漂。
 
 ## 接下来
 
@@ -262,3 +276,12 @@
 - **新增实机问题记录（用户实机测试反馈）**：
   1. **设备 Terminal 安装 Command Line Tools 报错**：已完成实机日志采集与 100% 根因定位（`142-50405` 的 `.dist` 脚本检查 `/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress` 时，`IASFilesystemUtils` 因 `"/"` 与独立挂载的 `/System/Volumes/Data` 不在同一 APFS `VolGroupUUID` 而返回 `dataVolPath = nil`，将该 firmlink 路径按外部卷拦截）；**代码/脚本修复尚未编写**。
   2. **触摸屏任意位置点击有概率触发 `Apps`（应用启动器）弹出**（09:34 用户报告）：已落盘记录到"待解决的新增实机问题记录"，**待采集触发瞬间日志并定位根因**。
+
+### 2026-11-18 09:50–10:33 触摸屏点击误弹 `Apps` 实机日志采集与 100% 根因定位
+
+- **查重范围**：`UniXNU/*`（含 `UniXNU-sheng`、`ShengNovatekTouch`、`ShengHidInput`）、`CrossDarwin/*`、`rponeawa/*` 均查过，没有同类修复。
+- **采集内容**：通过 SSH 只读采集平板 `Dock`、`WindowServer`（`BackBoard:TouchEvents`、`SystemGestures`、全程 1,316 个 LZ4 压缩 `EventLogBinary` 块）、`WindowManager`、`ioreg`（`NativeHidInput` / `ShengKeyboardCover`）与 `CGWindowListCopyWindowInfo` 窗口布局，未向平板写入任何文件。
+- **定位结论**：
+  - 每次误弹均并非手势或热角，而是点击任意位置唤醒 NT36532E 控制器输出 `type = 4` 电容帧时，矩阵 `(row=0, col=4)` 热漂移热点越过 `NVT_DOWN_THRESHOLD`（`300`），在同一数字化仪报文中生成固定坐标 **`(115, 1015)`** 的幽灵触点，精确落中 `Dock`（`wid = 0x31`）左下方的 `Apps.app` 图标并在抬指时触发 `Sending .launchAppsBrowsing`。
+  - 时间线验证：开机前 1 小时 45 分钟（`4,767` 帧）出现 `0` 次；插电静置温升后（`17:30`–`17:55`）在 `(row=0, col=1..4)` 与 `(row=32, col=20..24)` 累计出现逾 `4,000` 帧。
+  - 代码机制：`TouchProbe.cpp`（`8581069`）3 秒无触控进 doze + 空闲帧非 `type = 2/4` 提前 `break`，叠加 `NvtTouchCore.c`（`8b4aa47`）全局 `if (!peak_active)` 条件，使温漂期间既无空闲帧更新 `reference`，触摸期间及单点越过 `220` 后又全局锁死 `reference` 更新。**代码修复尚未实施**。
