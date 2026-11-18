@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 22:40
+更新时间：2026-11-18 22:54
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -47,7 +47,9 @@
    - 2026-11-18 用户说"推到 unixnu 的 main"。核对后两条路都不能直接走：官方 `UniXNU/*` 仓库 `zus12873` 没有推送权限；fork 的 `main` 还是 11-13 的旧历史，和本地 `main` 分叉（`UniXNU` 落后 385 / 超前 624，`UniXNU-sheng` 落后 660 / 超前 799），要强推才能覆盖。问过用户，选的是**给官方开 PR**。这个选择只覆盖当次列出的几项（触控基线、触控诊断、图标缓存任务、文档），以后的推送和 PR 仍然先问。强推 fork 的 `main` 没有得到许可。
 3. *(已解决)* 重放计划、本地 `main` 推进、固件构建、无 `sudo` 构建 `cd18` 及 `cd18` 首次上机验证均已完成。
 4. **在平板上跑 `scripts/tablet-fix-library-apple.sh`**（要 `sudo`，改的是平板 Data 卷上的 `/Library/Apple`，重启后仍然在，可以撤销）。命令在 2026-11-18 18:50 之后的那一轮回复里给了用户，跑没跑、结果如何还没有回音。命令和撤销办法在"待解决的新增实机问题记录"第 1 条。
-5. **"原生的 Xcode 安装体验"怎么改镜像**（用户 2026-11-18 19:0x 问的）。调研结果和三个做法在"记录"里 19:00 那一条，19:12 之后的那一轮回复里给了用户，等用户选做法、确认 Xcode 本体走 `.xip` 还是 App Store。没定之前不改种子脚本和启动任务。用户 19:13 接着问了 Apple ID 登录要做什么，19:13 初探与 20:30–20:52 深入根因定位（已查清 `-43004` 源于 `vmm-present = 1` 使 `adid` 只找不存在的 VirtIO `AvpFairPlayDriver` 且 `FairPlayIOKit` 未编入 prelink；完整边界分析见 `docs/superpowers/specs/2026-11-18-apple-id-login-investigation.md`）已落盘，等用户确认用途与是否值得做第一步实机验证，没定之前不改 `profile.toml` / `board.toml`。
+5. **"原生的 Xcode 安装体验"怎么改镜像 & Apple ID 登录方案确认**：
+   - Xcode 安装体验（用户 2026-11-18 19:0x 问的）：调研结果和三个做法在"记录"里 19:00 那一条，等用户选做法、确认 Xcode 本体走 `.xip` 还是 App Store。没定之前不改种子脚本和启动任务。
+   - **Apple ID 登录方案设计（待用户审阅确认设计文档）**：用户已拍板目标范围（对标苹果官方 macOS 虚拟机能力范围：系统登录 + iCloud 云盘/备忘录/书签等同步 + Xcode 账号登录，并尝试本地打通 iMessage/FaceTime 与 App Store）及技术路线（路线一：内核 `hvg_sysctl.c` 按 `vmm-hide` 进程名屏蔽 `kern.hv_vmm_present` + 预链接原装 `FairPlayIOKit` + `NativeAES` 基于 `unique-chip-id` 派生 `0x899` 本地包裹键 + 两阶段推进子服务）。完整设计文档已落盘在 [`docs/superpowers/specs/2026-11-18-apple-id-login-design.md`](docs/superpowers/specs/2026-11-18-apple-id-login-design.md) 并通过独立实现者视角核查，**等用户审阅批准后再写实施计划与动手改代码**。
 6. *(已解决)* 启动 `cd21-s2` 的同意：用户 2026-11-18 21:19 说"进fastboot了"，21:22 说"同意启动 cd21-s2"，随即启动。重启前的 `sudo dmesg` 没有取（用户直接进了 fastboot），`cd20` 那次开机里键盘壳的状态帧没留下来，见第 5 条"上机"。
 7. **启动 `cd22` 的同意**（`fastboot boot`，只从内存启动；启动前照例读槽位和重试次数）。建议启动 `cd22-nap`。启动后请用户正常用键盘壳 15 分钟以上，失灵了说一声、先别重吸。原先请用户做的"重吸后每半分钟动一下触控板"到 22:17 采样结束都没有发生（吸合次数一直是 1），`cd22` 的日志能给出同样的信息，不用单独再做。在那之前想用键盘的话重吸一次即可，约 7 分钟后会再失灵。
 8. **键盘壳认证怎么做**（等 `cd22` 的结果出来再定）：正路是实现认证应答，令牌要靠高通安全世界里小米的 `devauth` 可信应用算，工作量大；另一条是找平板侧能让壳重新倒计时的办法（未知有没有）。两条路写在第 5 条"`cd21` 上复现"。
@@ -422,7 +424,7 @@
    - Metal 0064 长时间稳定性继续观察；PR 没开。
    - 睡眠第 3 级（合盖 15 分钟以上）和第 5 级（拔电 1 小时）没做。
 7. 给上游的：#130 跟进；Metal 0064 的 PR；`BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0` 的 PR；`AdrenoMetal` 16 字节 `IOSurface` 行对齐上机验收后的 PR；把 cd17/cd18 的上机结果补给 #134 之后的验证记录；处理四个旧 PR。每一项开 PR 或留言前先问用户。
-8. **Apple ID 登录第一步可行性验证（等用户定用途与是否投入）**：`-43004` 根因已定位（详情见 `docs/superpowers/specs/2026-11-18-apple-id-login-investigation.md`）；若用户拍板继续追查“卡本地服务还是出厂硬件密钥”，先保留 `board.toml` 的 `vmm-present = 1`（不可去除），单独验证 `com.apple.driver.FairPlayIOKit` 纳入 prelink 后的 `start()` 与 `fairplayd`/`adid` 对 `IOAESAccelerator` 密钥选择器（`NativeAES.cpp` 故意拒绝除 `0`/`0x8a4` 外的硬件 key）的真实需求，不改动生产构建。
+8. **Apple ID 登录与子服务打通（设计文档已完成，等用户审阅批准后转入实施计划）**：范围与路线已由用户拍板，详见 [`docs/superpowers/specs/2026-11-18-apple-id-login-design.md`](docs/superpowers/specs/2026-11-18-apple-id-login-design.md)；批准后先出实施计划并完成第一阶段（`FairPlayIOKit` prelink + `NativeAES` `0x899` + `vmm-hide` 内核过滤与主机单测），未批准前不改 `UniXNU` / `UniXNU-sheng` 代码。
 
 ## 平板
 
@@ -725,3 +727,15 @@
 - 22:38 又读了一次平板（只读）：还是没重吸，触控板报告 1356，认证请求 7，吸合 1 次，命令 782；日志里键盘壳的行只有开机那一行吸合和 06:15 的合盖、开盖。开机 75 分钟，认证请求没有再增加。
 - **手势的摸底补了一条（只读源码，没写代码）**：四指在硬件上是报得出来的，但现在的驱动不认。主线 Linux 驱动里触控板的报告描述符写着触点数最大 8、一份报告三个手指（`hid-nanosic-wn8030.c` 的 `hid_touchpad_descriptor`，触点数那一项 Logical Maximum 8），也就是超过三指的一帧会分成几份报告发。我们的驱动把每份报告当成完整的一帧（`UniXNU-sheng/package/Wn8030.h` 里 `wn8030_census.more` 的注释自己写着），所以四指手势要先做"把几份报告拼成一帧"。实机上四指到底怎么发，可以不加代码就量：让用户四指放上去，`more`（触点数大于 3 的报告数）会涨；它在启动日志的 `KP reports=… more=…` 那一行，本次开机的值要等下次开机后从 `kern.unixnu_prev_log` 读（当前开机没有只读的读法，`kern.unixnu_diag_request` 要写，没用）。键盘壳现在是失灵的，量不了，等 `cd22` 上机时一起量。
 - 没做的：`cd22` 的 `sleep` 变体；`UniXNU-sheng` 变基到最新的 `upstream/main`；认证的设计；手势的设计。
+
+### 2026-11-18 21:21–22:54 Apple ID 登录与子服务打通：补充静态核查、范围与路线确认、完成方案设计文档
+
+- **补充只读核查（主机 `27.2` 二进制与 `26C5035r` 解压内核 + 已编 XNU 内核，未碰平板、未改源码）**：
+  1. `adid` 之外，宿主 `fairplayd`（`CoreFP.framework`）、`fairplaydeviceidentityd` 与 `libMobileGestalt.dylib` 均包含 `kern.hv_vmm_present` 与 `AvpFairPlayDriver` 分流逻辑；单独把 `FairPlayIOKit` 放进 prelink 而不做分流处理无法让 `fairplayd` 打开 `FairPlayIOKitUserClient`。
+  2. 宿主 `AppleVirtualPlatform.framework` 反查表明：当用户态读到 `kern.hv_vmm_present = 1` 时，`akd` 会走 `AppleVirtualPlatformGuestCopyStrongIdentityData` 索要真 Mac 宿主机 SEP 签发的 `HostCertificate`（`AVPIdentity`）；而在 XNU `bsd/kern/hvg_sysctl.c` 中，内核 `AMFI` 读的是设备树 `/defaults/vmm-present`，用户态统一读独立的 `sysctl_vmm_present()`，可在内核按进程名（必须用 32 字节 `proc_best_name(req->p)` 覆盖 23 字符的 `fairplaydeviceidentityd` 与 17 字符的 `identityservicesd`）解耦。
+  3. 反查 `26C5035r` 内核 `AppleS8000AES` 的 `gSpecialKeySeeds` 与 `IOAESAccelerator::createSpecialKeys` 证实：`FairPlayIOKit` 请求的选择器 `2201`（`0x899`）父密钥为 `2000`（每机独立 UID1，苹果服务端不可知），与 `NativeAES.cpp` 已基于 `/chosen/unique-chip-id` 软件派生的 `2212`（`0x8a4`）完全同源；仅 `2209`（`0x8a1`）父密钥为 `1001`（全芯片共享秘密 GID1）。
+  4. 比对 `26C5035r` `FairPlayIOKit` 的 418 个未定义导入符号与已编译 `mach.development.bcm2837.unstripped.noctf`，缺失符号数为 **0**。
+- **用户决策与设计落盘**：
+  - 用户确认目标范围：对标苹果官方 macOS 虚拟机能力范围（系统 Apple ID 登录 + iCloud 云盘/备忘录/书签等同步 + Xcode 开发者账号登录），并尝试本地打通 iMessage/FaceTime 与 Mac App Store；
+  - 用户选定**路线一**：保留设备树 `/defaults/vmm-present = 1`，在 XNU `hvg_sysctl.c` 按启动参数 `vmm-hide=...` 定向屏蔽 `kern.hv_vmm_present` + 预链接原装 `FairPlayIOKit` + `NativeAES.cpp` 基于 `unique-chip-id` 派生 `0x899` 本地包裹键并记录 `last_unsupported_selector` + 分两阶段推进子服务；
+  - 完整设计文档已写入 [`docs/superpowers/specs/2026-11-18-apple-id-login-design.md`](docs/superpowers/specs/2026-11-18-apple-id-login-design.md)，经独立实现者视角核查无遗留阻塞问题。**等用户审阅批准设计文档后，再编写实施计划并改动代码**。
