@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 20:52
+更新时间：2026-11-18 21:50
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -8,8 +8,8 @@
 
 ## 现在的状态
 
-- **`cd21-s2` 已构建，没上过机，等用户当次同意再启动**（2026-11-18 20:16 打好）。它是 `cd20` 的源码加 `UniXNU-sheng` 的四个键盘壳提交（`fa74208`、`e54bc4f`、`0624393`、`5505aec`），别的都没变。镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd21-s2.img`（`e4932a09`），内核 `de96a98d`，基础载荷 `2a98bd03`，载荷 `d7b9f966`。设备仓库现在是 `8883911`（超前 `upstream/main` 12、落后 3），其余仓库和下面 `cd20` 那一条写的一样。改了什么、为什么、怎么验见"待解决的新增实机问题记录"第 5 条。
-- **`cd20-s2` 正在平板上跑**（用户同意后 2026-11-18 15:48 `fastboot boot`，只从内存启动；启动前槽位 a、重试次数 6、4062 mV）。开机头 4 分钟远程看到的：空闲时没有触点、一次触摸抬起后没有幽灵触点、Finder 和终端没有新的崩溃报告、`osascript` 能用、图标缓存被清掉并在重建。开机 21 分钟时（已过 `cd19` 出事的 13 分钟）：42 次抬指、最多 3 个峰，抬起后都没有残留触点，空闲差值在 ±15 以内，没有新的崩溃报告。**设置图标：用户 16:18 确认全部正常**（用户原话："设置图标都正常了"）。**还没验的**：两小时以上的温漂（旧规则是开机约 2 小时后才出固定位置的幽灵触点）、同一个插件第二次开机时缓存应当保留。细节见"记录"里 15:48、16:10、16:18 三条。**三项改动已给官方开 PR**：`UniXNU/ShengNovatekTouch#5`（触控基线）、`UniXNU/UniXNU#307`（图标缓存任务）、`UniXNU/UniXNU#308`（触控文档）。它是 `cd19b` 的源码加三项改动：
+- **`cd21-s2` 正在平板上跑**（用户同意后 2026-11-18 21:22 `fastboot boot`，只从内存启动；启动前槽位 a、重试次数 6、4351 mV；开机 46 秒后 SSH 就通了）。键盘壳的上机结果到 21:30 为止：吸合那一行日志进了统一日志；触控板不碰时计数器照样更新，命令每 12 秒涨 2、每条命令两帧回复；开机后触控板能用。**但失灵在 `cd21` 上复现了，四处改动没有治好它**：开机后 6–8 分钟、用户还在用的时候，键盘和触控板一起没了响应（用户 21:32 报告）。当时壳在位、链路没断过、驱动的输入开关开着、每条命令都有回复，壳发来的认证请求停在 7 次。现在的头号怀疑是**键盘壳的认证没人应答**（驱动只计数不回复），还没有被证明。细节见"待解决的新增实机问题记录"第 5 条的"上机"和"`cd21` 上复现"。镜像是 2026-11-18 20:16 打好的，它是 `cd20` 的源码加 `UniXNU-sheng` 的四个键盘壳提交（`fa74208`、`e54bc4f`、`0624393`、`5505aec`），别的都没变。镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd21-s2.img`（`e4932a09`），内核 `de96a98d`，基础载荷 `2a98bd03`，载荷 `d7b9f966`。设备仓库现在是 `8883911`（超前 `upstream/main` 12、落后 3），其余仓库和下面 `cd20` 那一条写的一样。改了什么、为什么、怎么验见"待解决的新增实机问题记录"第 5 条。
+- **`cd20-s2` 在平板上从 2026-11-18 15:48 跑到 21:19**（用户进 fastboot 换 `cd21` 为止，约 5 小时 31 分；用户同意后 `fastboot boot`，只从内存启动；启动前槽位 a、重试次数 6、4062 mV）。开机头 4 分钟远程看到的：空闲时没有触点、一次触摸抬起后没有幽灵触点、Finder 和终端没有新的崩溃报告、`osascript` 能用、图标缓存被清掉并在重建。开机 21 分钟时（已过 `cd19` 出事的 13 分钟）：42 次抬指、最多 3 个峰，抬起后都没有残留触点，空闲差值在 ±15 以内，没有新的崩溃报告。**设置图标：用户 16:18 确认全部正常**（用户原话："设置图标都正常了"）。**还没验的**：两小时以上的温漂（旧规则是开机约 2 小时后才出固定位置的幽灵触点）、同一个插件第二次开机时缓存应当保留。细节见"记录"里 15:48、16:10、16:18 三条。**三项改动已给官方开 PR**：`UniXNU/ShengNovatekTouch#5`（触控基线）、`UniXNU/UniXNU#307`（图标缓存任务）、`UniXNU/UniXNU#308`（触控文档）。它是 `cd19b` 的源码加三项改动：
   1. **触控基线**：只在没有触摸的帧里更新（`ShengNovatekTouch` `0b392ed`，`UniXNU-sheng` `c84b64b`），取代让触控失灵的 `d01f9f7`。
   2. **触控实时诊断**：`sysctl -n kern.unixnu_touch_diag`（`UniXNU-sheng` `5386ce7`），输出触控线程的一帧：计数、休眠计数、触点、每个节点相对基线的差值。
   3. **图标缓存自动失效**：GPU 插件的构建记录变了就在开机时清两处 `com.apple.iconservices.store`（`UniXNU` `e1fec27`）。
@@ -26,7 +26,7 @@
   4. **`System Settings` → `Privacy & Security` 密码弹窗拒绝正确密码（`UniXNU` `0d89526`）**：在 `profile.toml` 预链接纳入苹果原生 `com.apple.driver.AppleCredentialManager`（排除 `!com.apple.driver.AppleSEPManager`）并置 `adt.defaults.u32.insecure_hpr = 1` 启用无 SEP 内核态凭据引擎（`KE[0]`）；预链接零未解析符号编入 `cd19` 内核与设备树，待上机验收。
 - **另外两项已定位待修的实机问题（见"待解决的新增实机问题记录"第 4、5 条）**：
   - **桌面壁纸黑屏**：已完成实机日志、`JetsamEvent` 与窗口栈采集并 100% 定位两段式根因——**一段（内存暴涨被杀）：锁屏播放 4K 10-bit HEVC 动态壁纸超过约 15–30 秒后，`QcomIris` 的 `VtHost.cpp` 因 `s->known[48]` 固定 48 槽上限丢弃第 49 个 `IOSurfaceID` 缓存，二次复用触发 `SurfaceLookup` `-536870206`（`stage 41`）并误置位 `s->holder` 永久旁路正常查找，转走 macOS 27 下返回空结果的 selector `0x22`（`stage 40`），且 `takeSurface` / `emitFrame` 在 `!s->replyHasSurface` 时未发 `Dfub`（`forgetSurfaces`）归还缓冲，导致每帧失控泄漏多个 `23.91 MiB` 4K P010 `IOSurface` 直至 `WallpaperAerialsExtension` 涨到 `12.25 GiB`（`3,211,637` 页）被 XNU Jetsam（`vm-pageshortage`）强杀；二段（桌面残留纯黑）：进程被杀 2 秒后解锁回桌面，`WallpaperAgent` 判定壁纸配置未变（`Computed lifecycle action nothing`）未拉起扩展，向死连接发属性更新报 `NSCocoaErrorDomain (4099)` 后释放离屏过渡窗口 `420`，桌面底层仅剩空的 `WindowManager` `"Wallpaper"` 容器窗口（`wid = 37`）而呈纯黑**；**代码修复尚未实施**。
-  - **磁吸键盘壳静默久后键盘与触控板同时失灵、分离重吸即恢复**：原先记的四层机制逐条核对过，成立的是"日志进不了统一日志"（`d8e8165` 把格式串挪出了 `__TEXT`）；"壳在位时链路断过不重发输入状态"是真的代码缺口，但没有证据说明这几次失灵就是它；"`0xe4` 供电不刷新"和"保活盲读、命令无间隔"两条不成立。四处改动已提交并编进 `cd21`，主机测试和内核单独编译通过，**Not run on hardware**，失灵的直接原因仍未确定。详见第 5 条。
+  - **磁吸键盘壳静默久后键盘与触控板同时失灵、分离重吸即恢复**：原先记的四层机制逐条核对过，成立的是"日志进不了统一日志"（`d8e8165` 把格式串挪出了 `__TEXT`）；"壳在位时链路断过不重发输入状态"是真的代码缺口，但没有证据说明这几次失灵就是它；"`0xe4` 供电不刷新"和"保活盲读、命令无间隔"两条不成立。四处改动已提交并编进 `cd21`，主机测试和内核单独编译通过；`cd21` 21:22 上机，日志和计数器两项看到了预期的现象，**但失灵在开机后 6–8 分钟复现了，和静默无关，四处改动没有治好**。现场指向键盘壳的认证没人应答（上游的记录里本来就写着认证未实现），还没证明。详见第 5 条。
 
 ## 接手时先做
 
@@ -44,7 +44,10 @@
 3. *(已解决)* 重放计划、本地 `main` 推进、固件构建、无 `sudo` 构建 `cd18` 及 `cd18` 首次上机验证均已完成。
 4. **在平板上跑 `scripts/tablet-fix-library-apple.sh`**（要 `sudo`，改的是平板 Data 卷上的 `/Library/Apple`，重启后仍然在，可以撤销）。命令在 2026-11-18 18:50 之后的那一轮回复里给了用户，跑没跑、结果如何还没有回音。命令和撤销办法在"待解决的新增实机问题记录"第 1 条。
 5. **"原生的 Xcode 安装体验"怎么改镜像**（用户 2026-11-18 19:0x 问的）。调研结果和三个做法在"记录"里 19:00 那一条，19:12 之后的那一轮回复里给了用户，等用户选做法、确认 Xcode 本体走 `.xip` 还是 App Store。没定之前不改种子脚本和启动任务。用户 19:13 接着问了 Apple ID 登录要做什么，19:13 初探与 20:30–20:52 深入根因定位（已查清 `-43004` 源于 `vmm-present = 1` 使 `adid` 只找不存在的 VirtIO `AvpFairPlayDriver` 且 `FairPlayIOKit` 未编入 prelink；完整边界分析见 `docs/superpowers/specs/2026-11-18-apple-id-login-investigation.md`）已落盘，等用户确认用途与是否值得做第一步实机验证，没定之前不改 `profile.toml` / `board.toml`。
-6. **启动 `cd21-s2` 的同意**（`fastboot boot`，只从内存启动；启动前照例读槽位和重试次数）。重启之前可以先让用户在平板上跑一次 `sudo dmesg | grep -a 'sheng keyboard'`，取 `cd20` 这次开机里键盘壳的状态帧，命令在第 5 条"上机怎么验"。2026-11-18 20:2x 的回复里问了，还没有回音。
+6. *(已解决)* 启动 `cd21-s2` 的同意：用户 2026-11-18 21:19 说"进fastboot了"，21:22 说"同意启动 cd21-s2"，随即启动。重启前的 `sudo dmesg` 没有取（用户直接进了 fastboot），`cd20` 那次开机里键盘壳的状态帧没留下来，见第 5 条"上机"。
+7. **键盘壳重吸计时要用户动手**（取代原先的"静默 30 分钟"）：失灵 21:32 已经复现并读过现场。请用户重吸键盘壳，之后每半分钟左右动一下触控板，持续 10 分钟，失灵了说一声。要核对的是"重吸后约 7 分钟、认证请求数到第 7 次时失灵"这个预测。21:3x 的回复里说了，到 21:40 采样里还没看到重吸。
+8. **键盘壳认证怎么做**（等上面的计时结果出来再定）：正路是实现认证应答，令牌要靠高通安全世界里小米的 `devauth` 可信应用算，工作量大；另一条是找平板侧能让壳重新倒计时的办法（未知有没有）。两条路写在第 5 条"`cd21` 上复现"。
+9. **触控板手势**（用户 2026-11-18 21:32 的新需求，原话："新增需求，增加触控板手势实现，如四指左滑右滑可以切换全屏窗口，上滑是开多窗口状态"）：还没设计，先要用户定两件事，见"记录"里 21:22 那一条末尾。
 
 ## 历史在哪
 
@@ -299,7 +302,7 @@
   - **代码根治（`UniXNU-sheng` `VtHost.cpp`）**：① 扩容或改为可淘汰/动态表管理 `s->known`（或按需释放不再使用的 surface client 引用），避免 48 槽上限溢出；② 不让跨进程回退逻辑污染本进程池的 `s->holder`（仅在无 `holder` 查找报 `kIOReturnNotPermitted` 时尝试 `holder`，且不阻断后续正常 selector `4` 查找，核对 macOS 27 下 selector `0x22` 参数契约）；③ 在 `takeSurface()` 与 `emitFrame()` 中只要 `replied && !s->replyError && uuid 有效` 但 `!s->replyHasSurface`，必须调 `forgetSurfaces` 发送 `Dfub` 归还用户态像素缓冲。
   - **当前运行态临时恢复**：获用户同意后，在平板上重启 `WallpaperAgent`（`killall WallpaperAgent` 或 `launchctl kickstart -k gui/501/com.apple.wallpaper.agent`）即可立即重新拉起壁纸扩展恢复桌面显示；或在系统设置中切换为静态图片壁纸（走 `WallpaperImageExtension`）避开未打补丁内核下的锁屏长时 HEVC 视频解码泄漏。
 
-### 5. 磁吸键盘壳静默一段时间后键盘与触控板同时失灵，分离重吸即恢复（四层机制逐条核对过：一条成立、一条是真缺口但没证明是这次的原因、两条不成立；四处改动已提交，主机测试和内核单独编译通过，`cd21` 已构建；Not run on hardware）
+### 5. 磁吸键盘壳静默一段时间后键盘与触控板同时失灵，分离重吸即恢复（四层机制逐条核对过：一条成立、一条是真缺口但没证明是这次的原因、两条不成立；四处改动已提交，主机测试和内核单独编译通过；`cd21` 2026-11-18 21:22 上机，日志和计数器两项符合预期，**但失灵在开机后 6–8 分钟复现，四处改动没有治好；现场指向认证没人应答，未证明**）
 
 - **用户报告现象（2026-11-18 16:17、18:10）**：键盘壳静默久了之后，键盘和触控板同时失灵；将键盘壳从磁吸触点分离一次再重新吸上，两者立即恢复正常。
 - **上游查重**：查过 `UniXNU/*`（含 `UniXNU-sheng` 的 `KeyboardProbe.cpp`、`KeyboardService.h`、`Wn8030.c`、`ShengBattmgr.c` 及 PR `#70`/`#93`/`#111`/`#127`）、`CrossDarwin/*`、`rponeawa/*` 全部提交、分支、PR 与 issue，对照过 Linux `ianchb/sm8550-mainline` 的 `drivers/hid/hid-nanosic-wn8030.c` 与小米原厂 `drivers/input/keyboard/nanosic_driver_v2/`；上游 `docs/zh/devices/sheng.md` 第 523/528 行列有待办 `"keyboard/touchpad response after extended idle"`，`e0fbcad`（`#93`）只做了 I2C 传输失败后的重试与固件重载，**没有处理 I2C 零报错下壳内 MCU 休眠/掉电状态变化、PMIC 单次供电未刷新与保活盲读问题**。
@@ -340,11 +343,30 @@
   - 整条构建（2026-11-18 20:10–20:15，没用 `sudo`）：`./unixnu build kernel payload --os macos-27 --data-ramdisk <output>/runtime/data.dbr` 退出码 0，日志里没有 warning 和 error。内核 `de96a98d`，基础载荷 `2a98bd03`；`data.dbr`（`39f9ad3f`）和 `boot-bigwin.img`（`a0a9f8aa`）没变。内核参数、组件、内核补丁、工具链和 `cd20` 的构建记录逐项相同，源码上只多 `UniXNU-sheng` 的四个键盘提交。链接后的内核里（按 Mach-O 加载命令定位每条字符串落在哪一节，用的是一次性脚本）：`sheng keyboard: cover %s`、`sheng keyboard: keep-awake`、`link interrupted`、`link resumed`、`attached again`、`link interruptions %u` 都在 `com.apple.kernel` 的 `__TEXT,__cstring`，和能进统一日志的 `sheng-fb:` 同一节；`cd20` 的内核里前两条在 `__DATA_CONST,__const`。
   - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd21-s2.img`（`e4932a09`；载荷 `d7b9f966`，是基础载荷加 `enable-jobs=com.openssh.sshd`，`bootimg-contents.py --payload` 核对过；固件那一段和 `cd20-s2` 是同一份 `e8c690a1`）。溯源 `UniXNU/out/provenance/cd21-build.json`、`cd21-images.json`。只做了 `s2`，没做 `sleep` 变体。
   - 记录校验：在 `UniXNU/` 下 `python3 -I scripts/porting-record.py check --device ../UniXNU-sheng --base 5386ce7`：`sheng: 18 structured areas checked`（`porting.toml` 的更新是 `8883911`）。
-  - 上机：**Not run on hardware**。
+  - 上机（`cd21-s2`，2026-11-18 21:22 启动；平板时钟是 PST，本地时间 = 平板时间 + 16 小时；对平板只读）：
+    - **吸合那一行进了统一日志**：`log show --last boot --style compact --predicate 'processID == 0 AND eventMessage CONTAINS "sheng keyboard"'` 有一行：`sheng keyboard: cover attached; frame 3880a20d 0100ff23 f601340f; before it -, ms since a frame 409, input -1, accelerometer -1; frames 2, controller interrupts 1, i2c failures 0, last i2c error 0x0, auth 0, attaches 0, reloads 0, link interruptions 0`。整个日志库里有四次开机的 `sheng-fb: default surface` 行，只有这一次开机旁边有 `sheng keyboard` 行；前三次开机键盘壳也吸着（`cd20` 吸合过 6 次），一行都没有。
+    - **触控板不碰时计数器照样更新**：平板 05:28:24 和 05:29:12 各读一次（隔 48 秒，四个保活周期），触控板报告两次都是 1180，`commands` 69 → 77（每 12 秒 2 条：保活加一条触控板开关），`other frames` 136 → 152（每条命令两帧回复），`frames − interrupts` 26 → 30（四次保活后的盲读），`i2c failures` 0，`attached 1 after 1 attaches`。
+    - **开机后触控板能用**：到 05:28 已有 1180 次触控板报告、发出 613 次指针报告（用户在用）。
+    - **没验到的**：静默 30 分钟以上之后还好不好用（21:31 起每 30 秒采一次计数器，共 45 分钟，写在 `idle-watch.txt`；要用户放着不碰再回来试）；链路中断和恢复（`link interrupted` / `link resumed` / `attached again`）到 21:30 一次也没出现，这一路没被触发过。
+    - **上一轮日志没留下 `cd20` 的状态帧**：`sysctl -b kern.unixnu_prev_log`（4,395,008 字节）解出来的内核消息只有最后 128 KiB，是 `cd20` 关机前约两分钟的内容（内核时间 19919–20056 秒），里面没有 `sheng keyboard`。重启前的 `sudo dmesg` 没取。所以 ① 是不是那几次失灵的原因，`cd20` 那次开机已经查不了了。
+    - 证据文件（不入库）：`UniXNU/out/boot-logs/cd21-20261118-2122/` 下的 `cover-1.txt`、`cover-2.txt`、`cover-log-6.txt`、`cover-log-7.txt`、`idle-watch.txt`、`fail-1.txt`、`prev/`。
+- **`cd21` 上复现（2026-11-18 21:32 用户报告"当前键盘离线了，触控板和键盘都没有响应了"；我在平板 05:32:57 起只读地读了现场，On hardware）**：
+  - **什么时候**：触控板报告在平板 05:29:12 是 1180，从 05:31:19 起一直是 1355。也就是在开机（05:22:59）后 6 分 13 秒到 8 分 20 秒之间停的，停之前用户还在用（两分钟里多了 175 次报告）。**不是静默引起的。**
+  - **当时的状态**（05:31:19 到 05:40:25，每 30 秒一个样本，都一样）：`attached 1`、链路中断位 0、吸合次数 1；霍尔那一个字是 0（没合盖、没翻到背面、霍尔中断 0 次）；`input enabled 1`；`i2c failures 0`；`commands` 98 → 192，`other frames` 195 → 383（每条命令照样两帧回复，触控板开关命令每 12 秒都在重发）；键盘报告一直是 15，触控板 1355；**认证请求一直是 7**。除了回复之外壳每秒还来约 0.36 帧，不是键盘、触控板、认证，也不算在 `other frames` 里，按编解码只剩加速度帧（等分离时那一行日志确认，它会打出离上一帧加速度有多少毫秒）。
+  - **日志**：这次开机只有吸合那一行，没有 `link interrupted` / `link resumed` / `attached again`。
+  - **所以**：① 不是这一次的原因（壳没报过中间状态，也没再报在位）；第 3 处改动（触控板静默时重发开关）在失灵期间一直在发、壳一直在应答，触控板没回来，这条猜测不成立；第 2 处改动（链路恢复后重发）没被触发过；第 1、4 处（日志、计数器）起了作用，这次的现场就是靠它们读到的。
+  - **认证请求的时间**：05:24:45 是 1 次，05:28:24 和 05:29:12 是 5 次，05:31:19 是 7 次，之后 9 分钟没再涨。大约每分钟一次，第 7 次前后输入停掉，之后不再请求。`cd20` 上能对上的一次：重吸（Attach #4，01:57:07）之后 7 分 7 秒屏幕亮起时已经失灵。
+  - **现在的头号怀疑（没有证明）**：键盘壳的控制器要平板做认证，约每分钟问一次，问了 7 次没人应答就停掉键盘和触控板（加速度帧和命令应答照旧）；重吸等于给它重新上电，倒计时重来。支持它的：上面两次的时间、认证计数停在 7、主线 Linux 给这块平板配了认证应答。对它不利或还缺的：没抓到认证帧的内容和时刻；不知道不应答认证的 Linux 上是不是同样失灵；`yzddmr6/xiaomipad-8pro-mainline` 给另一款键盘（没有触控板）写的说明里把认证守护进程叫"可选"。
+  - **认证是怎么回事**（读的是主线 Linux `hid-nanosic-wn8030.c` 和 `ianchb/sheng_devauth`，后者没有许可证，只当协议资料看，不抄代码）：壳发 `0x24`（参数 0/1 是初次，`0x64` 是重复请求）→ 平板回 `0x31` 带 `MIAUTH` → 壳回 `0x31` 带 16 字节 UID → 平板发 `0x32`（4 字节密钥信息 `00 00 00 02` 加 16 字节挑战）→ 壳回 `0x32` 带它的 16 字节挑战 → 平板发 `0x33` 带 16 字节令牌。令牌不是内核算的：Linux 上有个守护进程把小米的 `devauth` 可信应用（`devauth.mbn`，厂商固件）经 MinkIPC 装进高通的安全世界，发 `0x2020` 命令（注释写的是 `devauth_OfflineToken_get`，用壳给的 16 字节和一把离线密钥算出平板的令牌），还要 RPMB 监听服务（`0x2000`）在场。Debian（`ianchb/debian-sheng` 的 `sheng-devauth`）和 NixOS（`dianqk/nixos-android-devices` 的 `pkgs/sheng/devauth.nix`）都带这个守护进程。
+  - **上游早就写着没做**：`UniXNU-sheng/porting.toml` 键盘条目的限制里有"Cover authentication needs the devauth trusted application and is not implemented; its requests stay unanswered."，下一步里有"Implement authentication and controller suspend and resume."；`KeyboardProbe.cpp` 开头也写着认证请求只计数不回复。我 19:25–20:20 那一轮核对时看到了 `auth 43` 这个数，没有把它和失灵连起来，是漏看。
+  - **两条路**（等重吸计时的结果出来、用户定了再动手）：
+    1. 实现认证。驱动这一侧的握手不大，可以先写主机测试。大头是令牌：要在 XNU 里做高通安全世界的对象调用（现在只有 `QcomScm.h` 里 PAS 那几个 SMC 调用）、共享内存、装载可信应用、RPMB 监听（把可信应用签好的帧转给 UFS 的 RPMB 逻辑单元）。`devauth.mbn` 是厂商固件，不能入库，要像别的固件那样构建时从平板自己的分区取。是按天算的工作，要先写设计。
+    2. 找平板侧能让壳重新倒计时的办法（键盘电源命令 `0x25` 先 0 后 1、睡眠引脚、pogo 供电），赶在第 7 次请求之前做一次。有没有这样的办法不知道，每试一种要一个新镜像；就算有，每隔几分钟输入会断一下。只能算权宜之计。
+  - **第 3 处改动（`0624393`）已被这次现场否定**，下次构建前用 `git revert` 撤掉（不改历史）；第 2 处（`e54bc4f`）补的是真缺口，留着，但写明没在实机上触发过。
 - **还不知道的**：每条命令的两帧回复是主板侧的桥发的还是壳内控制器发的（是后者的话，③ 里"失灵窗口内命令都有回复"就说明壳内控制器当时还活着）；壳内控制器重启时是不是一定有状态帧；键盘是不是真的和触控板一起失灵；固件拿 `KEYBOARD_PLUGIN` 做什么。
 - **上机怎么验**（要用户当次同意才启动 `cd21`）：
   1. 重启之前（可选，要用户自己跑，需要 `sudo`）：在 `UniXNU/` 下 `python3 -I local-tools/tablet-ssh.py -t "sudo dmesg | grep -a 'sheng keyboard'"`。`cd20` 这次开机里失灵前后的状态帧在内核消息缓冲区里，这是判断 ① 的直接证据。重启后上一轮的日志还可以用 `sysctl -b kern.unixnu_prev_log` 读（`UniXNU-sheng/scripts/read-sheng-log.py --prev`），但两处各能留多久的消息都没核对过，重启前取一次更稳。
-  2. 启动后：`log show --last 5m --predicate 'eventMessage CONTAINS "sheng keyboard"'` 应当有吸合那一行（④ 修好的标志）。
+  2. 启动后：`/usr/bin/log show --last boot --style compact --predicate 'processID == 0 AND eventMessage CONTAINS "sheng keyboard"'` 应当有吸合那一行（④ 修好的标志）。三个要注意的地方（2026-11-18 21:2x 上机时碰到的）：开机头 25 秒左右、系统校时之前的内核行带的是校时前的时间（这次是 `2026-11-16 17:24`），按 `--last 10m` 或 `--start` 搜不到，要用 `--last boot`；内核在统一日志里的进程名是 `kernel.development`，`process == "kernel"` 一行也匹配不到，用 `processID == 0`；经 SSH 跑时 `log` 会被 zsh 的内建命令抢走，要写全路径 `/usr/bin/log`。第 1 步里说的上一轮日志只留内核消息的最后 128 KiB（约两分钟），取不到更早的状态帧，要靠重启前的 `sudo dmesg`。
   3. 壳吸着不碰，隔一分钟读两次 `ioreg -r -c ShengKeyboardCover`（`local-tools/touchpad-timing.py` 解码）：`frames` 和 `commands` 应当在涨；`commands` 每 12 秒涨 2（保活加一条触控板开关）。
   4. 放 30 分钟以上（中间会灭屏），回来直接用触控板和键盘。还失灵的话**先别重吸**：读一次计数器和 `log show`，看有没有 `link interrupted` / `link resumed` / `attached again`，`commands` 还涨不涨，`other frames` 是不是还等于 2 倍的 `commands`。
 
@@ -364,8 +386,11 @@
    4. 审阅意见在三个工作树里改：`ShengNovatekTouch-pr-reference/`、`UniXNU-pr-icon-cache/`、`UniXNU-pr-touch-docs/`（工作区仓库已忽略）。触控驱动的 fork 是这次新建的 `zus12873/ShengNovatekTouch`，在子模块检出里叫 `fork`（`origin` 仍是官方）。
    5. 没有提 PR 的：Antigravity 的卷组（`e77c6b9`/`bea0f51`/`0f5117d`）、`AppleCredentialManager`（`0d89526`）、`AdrenoMetal` 行对齐（`cd3e00f` 和子模块 `0b9ed7d`）、内建 `CI_ENABLE_MPS=0`（`203deb2`）。卷组那一组在 `cd20` 上看着是好的，要不要提由用户定。
 4. **修复第 4 项新增实机问题（锁屏 4K HEVC 动态壁纸 `VtHost.cpp` `IOSurface` 失控泄漏致桌面壁纸黑屏）**：按用户确认推进 `UniXNU-sheng` `VtHost.cpp` 的 `s->known[48]` 上限、`s->holder` 误置位锁死及 `!s->replyHasSurface` 漏发 `Dfub` 修复。
-5. **第 5 项新增实机问题（磁吸键盘壳静默后失灵）：改动已提交，等上机**。
-   1. 用户同意后启动 `cd21-s2`，照第 5 条"上机怎么验"的四步看。开机后先读上一轮的日志（`sysctl -b kern.unixnu_prev_log`，`UniXNU-sheng/scripts/read-sheng-log.py --prev`），找 `cd20` 那次开机里 `sheng keyboard: cover` 的行，看失灵前有没有中间状态的帧。
+5. **第 5 项新增实机问题（磁吸键盘壳失灵）：`cd21` 上复现了，现场指向认证没人应答；先做重吸计时，再定怎么修**。下面第 1 小条里"剩第 4 步"的静默测试已经不用做了（失灵和静默无关），改成：
+   - 重吸计时：用户重吸后每半分钟动一下触控板，采样（`idle-watch.txt`，到本地 22:16 前后结束，末尾附这次开机全部 `sheng keyboard` 行，其中分离那一行会打出分离前的帧序列）里看失灵的时刻和当时的认证请求数。预测是重吸后约 7 分钟、第 7 次请求前后。对不上就回到取证，不要顺着认证往下做。
+   - 对上了：把结果写进第 5 条和 `UniXNU-sheng/porting.toml`（键盘条目的限制那一行现在还写着"没上过机""原因未确定"，要改；上机证据要带命令和提交号），撤掉 `0624393`，然后和用户定走哪条路（"等用户定的"第 8 项）。
+   - 想多一份证据的话，下一个镜像里把认证帧的内容和到达时刻记进日志（现在只有计数）。
+   1. *(已做)* 2026-11-18 21:22 启动 `cd21-s2`，"上机怎么验"的第 2、3 步看过了，结果在第 5 条"上机"。上一轮日志里没有 `cd20` 的状态帧（只留最后约两分钟）。剩第 4 步：21:31 起的采样在 `UniXNU/out/boot-logs/cd21-20261118-2122/idle-watch.txt`（每 30 秒一行，45 分钟，末尾附这次开机全部 `sheng keyboard` 行）。用户回来说结果之后，对着采样看静默那一段 `commands` 和 `other frames` 是不是一直在涨、有没有出现链路中断的行，再把结果写进第 5 条和 `UniXNU-sheng/porting.toml`（键盘条目的限制那一行现在还写着"没上过机"，要改；上机证据要带命令和提交号）。
    2. 还失灵的话，按读到的计数器和日志重新定位，不要在现有四处改动上再叠猜测的改动。
    3. 上机确认有效之后再问用户要不要给上游开 PR（只带键盘这几项，从最新的 `upstream/main` 开分支；`porting.toml` 里证据的提交号到时要换）。
    4. `UniXNU-sheng` 本地 `main` 落后 `upstream/main` 3 个只动触控的提交（`57f9428`、`7f269ce`、`c8f92b2`），还没变基；变基时会和本地的 `c84b64b` 冲突。
@@ -649,3 +674,20 @@
     - `26C5035r` `kernelcache.decompressed` 中含 `com.apple.driver.FairPlayIOKit`（`72.19.0`，`0xfffffe0007898bb0`），795 个外部修复全部分配给 `com.apple.kernel`（依赖仅 `com.apple.kpi.*`，0 个外部 kext 依赖），匹配 `IOResources`/`IOKit`；`ucSendFPMessage` 为 `selector 0x1a`（`sMethods[19]`，`16B in / 16B out`），`adid` 与 `fairplayd` 均自带 `com.apple.private.FairPlayIOKitUserClient.access` 与 `AvpFairPlayUserClient.access`。
     - 但 `FairPlayIOKit::start` 须依次通过 `LSKDKext_start()` 与 `_cmam7f()`，且运行期调用 `IOAESAccelerator::performAES`（`+0x890`）、`IODeviceTree:/product`、`IODeviceTree:/op.fp-stattions` / NVRAM、`mach_msg_rpc_from_kernel_proper` 与 `_vnode_open`。`UniXNU/drivers/SoftwareAES/NativeAES.cpp`（`"NativeAESSoftwareKeysOnly" = Yes`）有意仅支持 `selector == 0` 与引导 nonce 选择器 `0x8a4`，对其余硬件 UID/GID 密钥返回 `kIOReturnUnsupported`（`0xe00002c7`）。上游资料 `UniXNU/docs/devices/raphael-guowenye.md`（iPadOS `21H461`，**Not run on `sheng`/macOS hardware**）记录：即使 prelink 了 `FairPlayIOKit`，`fairplayd` 随后请求的硬件密钥选择器 `2201`（`0x899`）仍会触发 `0xe00002c7` 并被转换为 `-22`。
   - **未做的**：未修改 `profile.toml`、`board.toml` 或任何代码，未构建/启动新内核，全部实机运行表现待用户确定需求与许可后再测。
+
+### 2026-11-18 21:19–21:50 `cd21` 上机；键盘壳失灵在开机 6–8 分钟后复现，现场指向认证没人应答；新需求：触控板手势
+
+- **启动**：用户 21:19 说"进fastboot了"。只读地读了槽位（`a`，重试次数 6，已解锁，4351 mV），核对镜像哈希 `e4932a09`。第一次发启动命令被 Claude Code 的自动权限判定拦下，没有绕过；用户 21:22 说"同意启动 cd21-s2"后再发，`boot-sheng.py` 报 `the bootloader stayed away for 45 s: the image is running`，开机 46 秒后 SSH 通。往平板发的只有这一次 `fastboot boot`；之后全是只读命令（`ioreg`、`log show`、`sysctl`），没用 `sudo`。中间有一条命令写成了把 `log show` 的输出重定向到平板的 `/tmp/sheng-kernel.txt`，那条命令没有产生输出；事后核对（平板 05:42:44 `ls`）平板上没有这个文件，没有写进去东西。以后在平板上不用临时文件，结果放在 shell 变量里。
+- **上机结果、复现的现场、认证的来龙去脉、两条路**：都在"待解决的新增实机问题记录"第 5 条的"上机"和"`cd21` 上复现"。一句话：日志和计数器两处改动起了作用；失灵照旧，和静默无关；头号怀疑是认证没人应答，未证明。
+- **查重**：认证这件事上游自己记着没做（`porting.toml` 键盘条目）。`gh search code nanosic_auth` 找到的实现只有 Linux 那一套（内核驱动加 `ianchb/sheng_devauth` 守护进程），没有人在 XNU 上做过。查过，没有。
+- **过程里碰到的**：
+  - 统一日志里开机头 25 秒左右的内核行带的是校时前的时间，内核的进程名是 `kernel.development`，经 SSH 跑 `log` 会撞上 zsh 的内建命令。三条都写进了第 5 条"上机怎么验"第 2 步。
+  - `kern.uuid` 和构建输出里 `kernel.macho` 的 UUID 对不上，不能拿它认镜像；这次是靠"触控板没报告时计数器照样更新"和新的日志行认出 `cd21` 的。
+  - 开机后头 4 分钟统一日志有 190 万行，其中 157 万行是 `audiomxd` 的；5 分钟后再看，5 秒内 0 行。是开机时的一阵，没有追。
+  - 沙箱里 `fastboot` 看不到 USB 设备（一直 `< waiting for any device >`），要关沙箱跑。
+- **触控板手势（用户 21:32 的新需求，原话见"等用户定的"第 9 项），只做了摸底，没设计、没写代码**：
+  - 现状：macOS 这一路键盘壳是"一个键盘加一个指针"。触控板的报告在驱动里被换成相对位移、滚动步数和两个按键（`Wn8030.c` 的 `wn8030_pointer_report_at`）：一指移动，两指及以上滚动。原因写在 `KeyboardCover.cpp` 开头：macOS 的 HID 事件驱动不从触控板的手指集合生成指针事件，只有苹果自己的触控板有驱动。
+  - 硬件上的限制：壳的一份触控板报告只有三个手指的位置（`WN8030_TOUCHPAD_FINGERS 3`），另带一个触点数。四指时它是分两份报告发、只报触点数、还是根本只认三指，没在实机上看过。**四指手势做不做得了要先量这一点**；macOS 自己的设置里这两个手势本来就可以选三指或四指。
+  - 查重：`UniXNU`、`UniXNU-sheng` 里 `git log --all -S` 查 `DockSwipe`、`Magic Trackpad`、`MultitouchHID`、`Mission Control` 都是 0 个提交。查过，没有（用的是今天早些时候取回的远端，没重新 `fetch`）。
+  - 看得到的两种做法：① 驱动里认出三指或四指的左右、上滑，发系统自带的快捷键（Control 加方向键：切换空间、调度中心）。小，主机上能测，但是一次一格，画面不跟手。② 让键盘壳在 macOS 眼里是一块苹果的触控板，手势全部交给系统自己认（跟手、带惯性，设置里的触控板面板也能用）。要先查 27.3 的内核和用户态里苹果触控板那一套在这台机器上起不起得来，工作量大得多，能不能成不知道。
+  - 等用户定：手指数（三指还是坚持四指）、要"能用"还是要"跟手"。键盘壳本身 7 分钟就失灵，手势排在认证之后还是并行做，也由用户说。
