@@ -54,6 +54,7 @@
 7. **启动 `cd22` 的同意**（`fastboot boot`，只从内存启动；启动前照例读槽位和重试次数）。建议启动 `cd22-nap`。启动后请用户正常用键盘壳 15 分钟以上，失灵了说一声、先别重吸。原先请用户做的"重吸后每半分钟动一下触控板"到 22:17 采样结束都没有发生（吸合次数一直是 1），`cd22` 的日志能给出同样的信息，不用单独再做。在那之前想用键盘的话重吸一次即可，约 7 分钟后会再失灵。
 8. **键盘壳认证怎么做**（等 `cd22` 的结果出来再定）：正路是实现认证应答，令牌要靠高通安全世界里小米的 `devauth` 可信应用算，工作量大；另一条是找平板侧能让壳重新倒计时的办法（未知有没有）。两条路写在第 5 条"`cd21` 上复现"。
 9. **触控板手势**（用户 2026-11-18 21:32 的新需求，原话："新增需求，增加触控板手势实现，如四指左滑右滑可以切换全屏窗口，上滑是开多窗口状态"）：还没设计，先要用户定两件事，见"记录"里 21:22 那一条末尾。
+10. ~~熄屏时要不要关背光~~：用户 23:0x 定了要做（"改成熄屏即关背光"），已实现，见"待解决的新增实机问题记录"第 6 条。
 
 ## 历史在哪
 
@@ -393,6 +394,44 @@
   2. 启动后：`/usr/bin/log show --last boot --style compact --predicate 'processID == 0 AND eventMessage CONTAINS "sheng keyboard"'` 应当有吸合那一行（④ 修好的标志）。三个要注意的地方（2026-11-18 21:2x 上机时碰到的）：开机头 25 秒左右、系统校时之前的内核行带的是校时前的时间（这次是 `2026-11-16 17:24`），按 `--last 10m` 或 `--start` 搜不到，要用 `--last boot`；内核在统一日志里的进程名是 `kernel.development`，`process == "kernel"` 一行也匹配不到，用 `processID == 0`；经 SSH 跑时 `log` 会被 zsh 的内建命令抢走，要写全路径 `/usr/bin/log`。第 1 步里说的上一轮日志只留内核消息的最后 128 KiB（约两分钟），取不到更早的状态帧，要靠重启前的 `sudo dmesg`。
   3. 壳吸着不碰，隔一分钟读两次 `ioreg -r -c ShengKeyboardCover`（`local-tools/touchpad-timing.py` 解码）：`frames` 和 `commands` 应当在涨；`commands` 每 12 秒涨 2（保活加一条触控板开关）。
   4. 放 30 分钟以上（中间会灭屏），回来直接用触控板和键盘。还失灵的话**先别重吸**：读一次计数器和 `log show`，看有没有 `link interrupted` / `link resumed` / `attached again`，`commands` 还涨不涨，`other frames` 是不是还等于 2 倍的 `commands`。
+
+### 6. 不合盖熄屏时屏幕下方中间有一个小亮点（根因已定位；进度条修复和"熄屏即关背光"都已提交，主机测试通过，`cd23` 构建中，没上机）
+
+- **现象**（用户 2026-11-18 22:43，原话："不合盖睡眠的时候会有个小亮点"，附照片，照片不进仓库）：屏幕全黑，下方正中有一个白色小方块。照片上量出来约 6.5×4 个照片像素，折合面板上约 16×9 像素，在屏高 92–93% 处、水平方向正中略偏右（照片左边被裁掉，水平位置是按键盘壳的宽度估的，误差几个百分点）。屏幕的黑比边框的黑亮，说明背光开着。
+- **现场（22:47–22:57，全部只读）**：
+  - `pmset -g`：`displaysleep 10`、`sleep 0`。也就是闲置 10 分钟只熄屏，系统不睡。`pmset -g log`：熄屏 05:40:07，亮屏 06:15:53（那次合盖又打开），再熄屏 06:26:07（平板时间，本机时间加 16 小时）。
+  - 熄屏那一刻的日志：WindowServer `IOMFBDisplay::set_display_state … target_state=off`，内核 `sheng-fb: frame 1 kind 1: 0 lit pixels in (0,0)-(0,0)`（显示驱动把启动帧缓冲填成全黑、扫描切回它），接着 `request_power_change … powerstate 0`。之后没有新的帧。所以白块不是合成器的帧带来的，是熄屏之后别的东西写进启动帧缓冲的。
+  - `sysctl kern.progressmeterenable` 读到 **3**（`kProgressMeterKernel`），`kern.progressmeter` 读到 **512**（`kProgressMeterEnd`）。这是开机 92 分钟后读的：内核的开机进度条从来没被关掉，并且已经走到它的终点。
+  - 熄屏期间背光没关：`ioreg -r -k backlight-control` 里亮度 1390 / 2047（06:57 读，屏幕从 06:26 起就是熄的）。
+- **根因**（内核源码在构建树 `tree/.cache/xnu-work/osfmk/console/video_console.c`、`progress_meter_data.c`）：
+  - macOS 的内核开机接管屏幕时（`initialize_screen(NULL, kPEAcquireScreen)`）就启动进度条，也就是 Mac 开机时苹果标志下面那一条。定时器 `vc_progressmeter_task` 每 125 ms 跑一次，每次只把新走的那一小段画进启动帧缓冲（`internal_set_progressmeter` → `vc_draw_progress_meter`）。条的位置是 `94% × 屏高 − 34 × 倍率 − 条高 / 2`，水平居中，条宽 234 × 倍率；内核这一段只走到 512 / 1024，正好是屏幕水平正中。按 `incr[]` 的步长走完要 11475 拍，约 24 分钟（根卷被当成虚拟盘时每拍慢一倍，约 48 分钟）。
+  - 显示驱动在合成器的第一帧只调了 `PE_initialize_console(nullptr, kPEDisableScreen)`。它走到 `gc_pause(TRUE)`，只清 `vc_progress_enable`，不取消定时器，也不关进度条；而 `vc_progressmeter_task` 只看 `vc_progressmeter_enable`，所以照画不误。
+  - 平时看不到：`dpu-scanout=2` 下屏幕扫的是合成器的表面，启动帧缓冲不在屏上。熄屏时驱动把启动帧缓冲填黑并切回它，之后定时器每画一小段就单独露在黑底上，成了一个慢慢变宽的白块；背光又没关，所以看得见。
+  - 对得上的数：位置（屏高 91–92%、止于水平正中）、厚度（条的可见部分 2 倍下 12 像素）、宽度（第一次熄屏在开机后 17 分钟，到走完还剩约 12–26 像素）。
+  - **没核对的一条，用户的回答对得上**：按这个解释，亮点只会出现在开机后头 24（或 48）分钟内的熄屏里，进度条走完以后就不再变。用户 23:0x 说"现在屏幕上没有"（这次开机已经 1 小时 40 分钟）。照片是哪一次熄屏拍的仍没问。
+- **查过别人有没有做过，没有**：`git fetch --all` 后 `git log --all -S` 查 `vc_progress_set`、`progressmeter`、`noprogress`、`vc_enable_progressmeter`，`UniXNU`、`UniXNU-sheng`、`UniXNU-sm8550-common`、`UniXNU/drivers/GopFramebuffer` 都没有（`GopFramebuffer` 里只有下面这个新提交）；`gh search code` 和 `gh search prs` 在 `UniXNU`、`CrossDarwin`、`rponeawa` 下查 `vc_progress_set`、`progressmeter`、`progress meter` 都没有结果。
+- **修复**（没推送）：
+  - `UniXNU/drivers/GopFramebuffer`（子模块，官方仓库 `UniXNU/GopFramebuffer`，这个检出只有 `origin` 一个远端）本地 `main` `e9ed763` `fix: stop the kernel's progress meter when the compositor takes the panel`：交接搬进 `handOffConsole()`，先 `vc_progress_set(FALSE, 0)` 再暂停控制台。顺序有讲究：`vc_progress_set` 要看到 `vc_progress_enable` 还是真才会取消定时器，暂停之后就看不到了。只在 macOS 分支里。README 加了一段。
+  - `UniXNU` 本地 `main` `0279086` `build(drivers): GopFramebuffer stops the kernel's progress meter at the hand-off` 记子模块指针。这个指针指向的提交只在本机，推 `UniXNU` 之前要先让 `GopFramebuffer` 那个提交进官方仓库。
+- **验证**：
+  - 主机测试：`python3 Test/check-console-handoff.py`（新写的，把驱动里真实的 `handOffConsole` 方法抽出来，对着按 `video_console.c` 写的假控制台跑）。先看它失败：没有这个方法时 `FAIL: NativeLegacyDisplay.cpp has no handOffConsole method`；只搬代码不加修复时断言 `console.stoppedAt==1 && console.pausedAt==2` 失败；加上修复后 `PASS: the hand-off stops the kernel's progress meter, then pauses the console, once`。原有的 `Test/check-fence-wait.py` 仍然 `PASS`。
+  - 单独编译：这个驱动要构建时生成的 ABI 头，`kernel-compile-check.py` 编不了（`rc 1`，缺 `OriginalLegacyFramebufferABI.h`），以完整构建为准。
+  - 完整构建和镜像：见"现在的状态"里 `cd23` 那一条。
+  - 上机：**Not run on hardware。**
+- **上机怎么验**：
+  1. 开机登录后 `sysctl kern.progressmeterenable` 应该读 0（旧镜像读 3）。
+  2. 开机后 5 分钟内让屏幕熄掉（等 10 分钟，或者用户同意后远程 `pmset displaysleepnow`），不合盖看 5 分钟，黑屏上不应该有白块。
+  3. 对照（可选）：旧镜像照第 2 步做，应该看到一小段白线从正中偏左往正中长。
+  4. `cd23` 还带了下面的"熄屏即关背光"，熄屏后背光就灭了，第 2 步看不出亮点也可能只是因为背光灭了；要单独验进度条，看第 1 步的 `sysctl`。
+- **熄屏即关背光（用户 23:0x 定的，原话："改成熄屏即关背光"）**：
+  - 原来的情况：背光驱动只在合盖和整机睡眠时变暗（`UniXNU-sheng/package/LidClamshell.h` 的 `lid_backlight_dark`）；这台平板 `sleep 0`，不合盖熄屏后背光一直亮着（06:57 读到亮度 1390 / 2047，屏幕 06:26 起就是熄的）。
+  - **先量了信号，第一个方案被现场否掉**：本想跟着显示驱动的电源状态走（`native_legacy_pm_observed` 第 3 段，`setPowerState` 的 0 / 1），代码写好、单独编译通过，但提交前在平板上量了：07:05:59 亮屏后每 30 秒只读一次 `ioreg -r -c NativeLegacyDisplay`，07:18:37 熄屏，07:19:00 读到 `"IOPowerManagement" = {"DevicePowerState"=1,"CurrentPowerState"=1,…}`。熄屏不经过驱动的 `setPowerState`，那个钩子不会触发，撤掉了，没提交。
+  - **用的信号**：WindowServer 熄屏前先交一帧空白帧（没有图层、整屏黑），显示驱动校验时以 `reason 5` 接受并填黑（日志里的 `sheng-fb: frame N kind 1`）；亮着的时候交的是带画面的帧（`reason 0`）。每份交换校验完都会回调板级代码 `native_legacy_swap_validation_observed`（`UniXNU-sheng/package/LegacyDisplayProbe.cpp`），钩子接在这里，不用轮询。
+  - **行为**：空白帧被接受，背光立刻变暗，和合盖一样（亮度值保留、照常发布）。之后第一份带画面的帧被接受，走整机唤醒那套等待：显示出了 2 帧（或者 1.5 秒内一帧都没有）再点亮，免得先亮出那块填黑的启动帧缓冲。整机唤醒结束时如果显示还是熄的，背光继续暗着。开盖时如果显示还熄着，日志写"dark until the display shows frames"，不再写"back to its level"。
+  - 已知的副作用（判断无害）：显示亮着时如果合成器也交空白帧（屏幕本来就是全黑的），背光会暗一下，下一份带画面的帧来了再亮。这次开机（05:22:59 起）里空白帧有三帧，正好是三次熄屏：`sheng-fb: frame 0/1/2 kind 1` 在 05:40:07.061、06:26:07.599、07:18:37.629，`pmset -g log` 的"Display is turned off"在 05:40:07、06:26:07、07:18:37；两次亮屏（06:15:53、07:05:59）和其余时间一帧也没有（07:23 只读查的）。
+  - 提交：`UniXNU-sheng` 本地 `main` `d680bc8` `feat(display): turn the backlight off while the display is off`（没推送）。
+  - 验证：主机测试先看失败（`lid_backlight_dark` 多一个参数、`lid_display_from_swap` 不存在时编译失败），实现后 `python3 scripts/check-lid-clamshell-host.py`：`checks 71`、`PASS: lid clamshell host tests`；`check-log-formats.py` `PASS log formats: 33 IOLog calls pass a literal format`；`check-keyboard-service-host.py` `PASS keyboard service: 181 checks`；`check-touch-lid-host.py` 通过。单独编译 `AppleARMBacklight.cpp`、`LegacyDisplayProbe.cpp` 都是 `rc 0`，`LegacyDisplayProbe.o` 里 `_sheng_backlight_display` 是弱引用、按 C 名字链接。**Not run on hardware。**
+  - 上机怎么验：熄屏（等 10 分钟或用户同意后 `pmset displaysleepnow`）后日志里有 `sheng backlight: display off, panel dark`，`ioreg -r -k backlight-control` 的亮度值不变（发布的是要求的亮度，不是写进面板的），暗处看屏幕不发灰；点一下屏幕或按键，有 `display on, panel waits for its frames` 和 `panel back to its level N ms after the wake or the display coming on, M frames shown`，N 应该在几十到几百毫秒，屏幕直接亮出桌面，没有先黑一下或彩条。再试一次合盖、开盖，和整机睡眠（如果打开了 `platform-sleep`）各一次。
 
 ## 接下来
 
