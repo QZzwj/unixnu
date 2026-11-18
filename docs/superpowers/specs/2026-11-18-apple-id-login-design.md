@@ -1,7 +1,7 @@
 # 设计文档：小米平板 6S Pro（sheng）macOS 27.3 Apple ID 登录与子服务打通方案
 
 - 日期：2026-11-18
-- 状态：Draft（待用户审阅确认）
+- 状态：Approved（2026-11-18 用户审阅通过）
 - 目标环境：小米平板 6S Pro（`sheng`，SM8550，12 GiB 本机配置），UniXNU `macos-27.3-26C5035r`
 - 前置排查依据：[`docs/superpowers/specs/2026-11-18-apple-id-login-investigation.md`](2026-11-18-apple-id-login-investigation.md)
 

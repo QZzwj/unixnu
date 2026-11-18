@@ -49,7 +49,7 @@
 4. **在平板上跑 `scripts/tablet-fix-library-apple.sh`**（要 `sudo`，改的是平板 Data 卷上的 `/Library/Apple`，重启后仍然在，可以撤销）。命令在 2026-11-18 18:50 之后的那一轮回复里给了用户，跑没跑、结果如何还没有回音。命令和撤销办法在"待解决的新增实机问题记录"第 1 条。
 5. **"原生的 Xcode 安装体验"怎么改镜像 & Apple ID 登录方案确认**：
    - Xcode 安装体验（用户 2026-11-18 19:0x 问的）：调研结果和三个做法在"记录"里 19:00 那一条，等用户选做法、确认 Xcode 本体走 `.xip` 还是 App Store。没定之前不改种子脚本和启动任务。
-   - **Apple ID 登录方案设计（待用户审阅确认设计文档）**：用户已拍板目标范围（对标苹果官方 macOS 虚拟机能力范围：系统登录 + iCloud 云盘/备忘录/书签等同步 + Xcode 账号登录，并尝试本地打通 iMessage/FaceTime 与 App Store）及技术路线（路线一：内核 `hvg_sysctl.c` 按 `vmm-hide` 进程名屏蔽 `kern.hv_vmm_present` + 预链接原装 `FairPlayIOKit` + `NativeAES` 基于 `unique-chip-id` 派生 `0x899` 本地包裹键 + 两阶段推进子服务）。完整设计文档已落盘在 [`docs/superpowers/specs/2026-11-18-apple-id-login-design.md`](docs/superpowers/specs/2026-11-18-apple-id-login-design.md) 并通过独立实现者视角核查，**等用户审阅批准后再写实施计划与动手改代码**。
+   - **Apple ID 登录方案设计（已批准）与实施计划确认**：设计文档 [`docs/superpowers/specs/2026-11-18-apple-id-login-design.md`](docs/superpowers/specs/2026-11-18-apple-id-login-design.md) 已获用户审阅批准；5 任务实施计划已落盘在 [`docs/superpowers/plans/2026-11-18-apple-id-login.md`](docs/superpowers/plans/2026-11-18-apple-id-login.md)，**等用户审阅计划并选定执行方式（Subagent-driven 或 Native）后再动手改代码**。
 6. *(已解决)* 启动 `cd21-s2` 的同意：用户 2026-11-18 21:19 说"进fastboot了"，21:22 说"同意启动 cd21-s2"，随即启动。重启前的 `sudo dmesg` 没有取（用户直接进了 fastboot），`cd20` 那次开机里键盘壳的状态帧没留下来，见第 5 条"上机"。
 7. **启动 `cd22` 的同意**（`fastboot boot`，只从内存启动；启动前照例读槽位和重试次数）。建议启动 `cd22-nap`。启动后请用户正常用键盘壳 15 分钟以上，失灵了说一声、先别重吸。原先请用户做的"重吸后每半分钟动一下触控板"到 22:17 采样结束都没有发生（吸合次数一直是 1），`cd22` 的日志能给出同样的信息，不用单独再做。在那之前想用键盘的话重吸一次即可，约 7 分钟后会再失灵。
 8. **键盘壳认证怎么做**（等 `cd22` 的结果出来再定）：正路是实现认证应答，令牌要靠高通安全世界里小米的 `devauth` 可信应用算，工作量大；另一条是找平板侧能让壳重新倒计时的办法（未知有没有）。两条路写在第 5 条"`cd21` 上复现"。
@@ -424,7 +424,7 @@
    - Metal 0064 长时间稳定性继续观察；PR 没开。
    - 睡眠第 3 级（合盖 15 分钟以上）和第 5 级（拔电 1 小时）没做。
 7. 给上游的：#130 跟进；Metal 0064 的 PR；`BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0` 的 PR；`AdrenoMetal` 16 字节 `IOSurface` 行对齐上机验收后的 PR；把 cd17/cd18 的上机结果补给 #134 之后的验证记录；处理四个旧 PR。每一项开 PR 或留言前先问用户。
-8. **Apple ID 登录与子服务打通（设计文档已完成，等用户审阅批准后转入实施计划）**：范围与路线已由用户拍板，详见 [`docs/superpowers/specs/2026-11-18-apple-id-login-design.md`](docs/superpowers/specs/2026-11-18-apple-id-login-design.md)；批准后先出实施计划并完成第一阶段（`FairPlayIOKit` prelink + `NativeAES` `0x899` + `vmm-hide` 内核过滤与主机单测），未批准前不改 `UniXNU` / `UniXNU-sheng` 代码。
+8. **Apple ID 登录与子服务打通（设计已批准，实施计划已完成，等用户选执行方式后开工）**：详见 [`docs/superpowers/specs/2026-11-18-apple-id-login-design.md`](docs/superpowers/specs/2026-11-18-apple-id-login-design.md) 与 [`docs/superpowers/plans/2026-11-18-apple-id-login.md`](docs/superpowers/plans/2026-11-18-apple-id-login.md)；用户确认计划与执行方式后按 Task 1–4 实施主机单测与镜像构建（未确认前不改 `UniXNU` / `UniXNU-sheng` 代码）。
 
 ## 平板
 
@@ -738,4 +738,4 @@
 - **用户决策与设计落盘**：
   - 用户确认目标范围：对标苹果官方 macOS 虚拟机能力范围（系统 Apple ID 登录 + iCloud 云盘/备忘录/书签等同步 + Xcode 开发者账号登录），并尝试本地打通 iMessage/FaceTime 与 Mac App Store；
   - 用户选定**路线一**：保留设备树 `/defaults/vmm-present = 1`，在 XNU `hvg_sysctl.c` 按启动参数 `vmm-hide=...` 定向屏蔽 `kern.hv_vmm_present` + 预链接原装 `FairPlayIOKit` + `NativeAES.cpp` 基于 `unique-chip-id` 派生 `0x899` 本地包裹键并记录 `last_unsupported_selector` + 分两阶段推进子服务；
-  - 完整设计文档已写入 [`docs/superpowers/specs/2026-11-18-apple-id-login-design.md`](docs/superpowers/specs/2026-11-18-apple-id-login-design.md)，经独立实现者视角核查无遗留阻塞问题。**等用户审阅批准设计文档后，再编写实施计划并改动代码**。
+  - 完整设计文档已写入 [`docs/superpowers/specs/2026-11-18-apple-id-login-design.md`](docs/superpowers/specs/2026-11-18-apple-id-login-design.md)，经独立实现者视角核查无遗留阻塞问题，并已获用户审阅批准；随后完成 5 任务实施计划 [`docs/superpowers/plans/2026-11-18-apple-id-login.md`](docs/superpowers/plans/2026-11-18-apple-id-login.md)（补充发现 `SoftwareAES` 为独立子模块且 `build-gop-legacy-display-27.py` 的 `sources` 尚未纳入 `NativeAES.cpp`，已一并列入 Task 1 与 Task 3）。**等用户确认计划与执行方式后再改动代码**。
