@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 15:39
+更新时间：2026-11-18 15:52
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -8,7 +8,7 @@
 
 ## 现在的状态
 
-- **`cd20` 已编好、打包好，等用户同意后 `fastboot boot` 上机**（主机测试和构建通过；Not run on hardware）。它是 `cd19b` 的源码加三项改动：
+- **`cd20-s2` 正在平板上跑**（用户同意后 2026-11-18 15:48 `fastboot boot`，只从内存启动；启动前槽位 a、重试次数 6、4062 mV）。开机头 4 分钟远程看到的：空闲时没有触点、一次触摸抬起后没有幽灵触点、Finder 和终端没有新的崩溃报告、`osascript` 能用、图标缓存被清掉并在重建。**还没验的**：用户实际操作触控的手感和多指/手掌动作、设置里的图标是不是都出来了（屏幕截不了，要用户看）。细节见"记录"里 15:48 那一条。它是 `cd19b` 的源码加三项改动：
   1. **触控基线**：只在没有触摸的帧里更新（`ShengNovatekTouch` `0b392ed`，`UniXNU-sheng` `c84b64b`），取代让触控失灵的 `d01f9f7`。
   2. **触控实时诊断**：`sysctl -n kern.unixnu_touch_diag`（`UniXNU-sheng` `5386ce7`），输出触控线程的一帧：计数、休眠计数、触点、每个节点相对基线的差值。
   3. **图标缓存自动失效**：GPU 插件的构建记录变了就在开机时清两处 `com.apple.iconservices.store`（`UniXNU` `e1fec27`）。
@@ -247,12 +247,11 @@
 
 1. *(已完成)* 重放 12 GiB 本机层与 `BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0`，构建 `cd18` 并在实机验证 12 GiB 窗口、Wi-Fi 与图标机制一修复通过。
 2. *(已完成)* `cd19` 的四项改动：上机后触控（`d01f9f7`）和卷组（`e77c6b9`/`bea0f51`）两项出了故障，见"现在的状态"；`AdrenoMetal` 行对齐（`0b9ed7d`）在平板上核对过已装上；`AppleCredentialManager`（`0d89526`）服务在，密码弹窗没验。
-3. **`cd20` 上机验收（需用户当次明确同意 `fastboot boot`）**。现在跑着的 `cd19` 有 10 个幽灵触点，屏幕点不了：按电源键加音量下键进 fastboot，先读槽位和重试次数，再 `python3 -I local-tools/boot-sheng.py out/flash/boot-v4-payload.bigwin-cd20-s2.img`（`UniXNU/local-tools/README.md` 第 6 节）。上机后按这个顺序看：
-   1. **先取上一轮的板级日志**：`tablet-ssh.py 'sysctl -b kern.unixnu_prev_log' > prev.bin`，`read-sheng-log.py --prev prev.bin`。里面有 `cd19` 那一轮的 `[touch hold]`、`[touch] strokes`，能看到幽灵触点出现前后基线帧数的变化。只有这一次机会，再重启就被覆盖。
-   2. **触控**：单指点按、拖动、双指缩放、手掌压上去再抬起、整只手握住屏幕边缘再松开（这是 `cd19` 出事的动作）。每一步之后 `tablet-ssh.py 'sysctl -n kern.unixnu_touch_diag' | head -8`：抬手后不应有 `slot` 行，`over300` 应为 0，`quiet` 回到 8，`reference-frames` 在涨。放 3 秒以上等它休眠，再点一下唤醒，看唤醒那几帧的 `touch delta` 和有没有多出来的 `slot`（休眠期间漂出来的热点）。`type2`/`type4` 两个计数也记下来：休眠时每 1.5 秒来的那一帧是不是 2 或 4 型，决定休眠期间基线跟不跟。
-   3. **设置图标**：第一次开机 `org.unixnu.icon-cache.generation` 会清缓存。核对 `ls /private/var/db/unixnu/icon-cache-build`、`/Library/Caches/com.apple.iconservices.store` 的条目数从 1302 掉下来再长回去；打开系统设置看侧边栏。Dock / Finder 里的旧图标要 `killall Dock Finder`。如果清过之后设置里仍有空白底板，那就不是缓存，是渲染还有问题：带 `log-gpu=1` 的 `s2` 镜像里看 `log show --predicate 'process == "iconservicesagent" OR process == "System Settings"'` 的 `native-metal:` 行。
-   4. **Finder / 终端 / `osascript`**：`ls ~/Library/Logs/DiagnosticReports/ | grep -E 'Finder|Terminal'` 没有新报告；`osascript -e 'return 1+1'` 能出结果。还崩的话是 `0f5117d` 不够，退路是把 `macos-owner-volume-group.patch` 从补丁序列里拿掉再编。
-   5. 原来 `cd19` 要验的其余几项：`df -h /` 报共享空间、终端装 Command Line Tools、`Privacy & Security` 密码弹窗、桌面没有黄色 `Data` 盘图标。
+3. **`cd20` 上机验收（进行中，15:48 起在跑）**。已经看过的写在"记录"里 15:48 那一条，剩下的：
+   1. **触控（要用户动手）**：单指点按、拖动、双指缩放、手掌压上去再抬起、整只手握住屏幕边缘再松开（`cd19` 出事前是两指按了 3.2 秒）。之后 `tablet-ssh.py 'sysctl -n kern.unixnu_touch_diag' | head -8`：抬手后不应有 `slot` 行，`over300` 应为 0，`quiet` 回到 8，`reference-frames` 在涨。放 3 秒以上等它休眠再点一下，看唤醒那几帧。`touch doze` 一行里 `wakes` 是上次请求休眠之后的帧数，`announced` 是最近一帧的类型（2 是休眠时的帧，4 是有触摸时的帧）。
+   2. **设置图标（要用户看）**：打开系统设置看侧边栏。Dock / Finder 是在缓存清掉之后才起来的，这次不用 `killall`。如果仍有空白底板，那就不是旧缓存，是渲染还有问题：`log show --predicate 'process == "iconservicesagent" OR process == "System Settings"'` 里看 `native-metal:` 行。
+   3. **长时间**：`cd19` 的 Finder 是登录后 3 分钟内崩的，幽灵触点是开机 13 分钟后出的；`cd20` 至少看过半小时再下结论。
+   4. 原来 `cd19` 要验的其余几项：终端装 Command Line Tools、`Privacy & Security` 密码弹窗、桌面没有黄色 `Data` 盘图标。
 4. **修复第 4 项新增实机问题（锁屏 4K HEVC 动态壁纸 `VtHost.cpp` `IOSurface` 失控泄漏致桌面壁纸黑屏）**：按用户确认推进 `UniXNU-sheng` `VtHost.cpp` 的 `s->known[48]` 上限、`s->holder` 误置位锁死及 `!s->replyHasSurface` 漏发 `Dfub` 修复。
 5. 归档时没做完的其余事项（细节在归档的 `HANDOFF.md` "cd17 构建成功"一条）：
    - 连着网时 5 GHz 那一批 9 个信道的扫描每次都被固件拒绝（`received scan start failure event`，`status 9`），连在 2.4 GHz 上时列表里的 5 GHz 网络一分钟后消失。
@@ -420,3 +419,17 @@
   - `adt-chosen.py` 读 `cd18` 以来的每一份载荷都报 "a property value is cut off"（包括上过机的 `cd18-rbcpu`、`cd19-s2`），这次没法用它核对窗口值；溯源记录里 `local_settings`、内核补丁、固件卷、根卷策略和 `cd19b` 完全相同，`make-payload-variant.py` 报 `adt: unchanged`。这个工具要修。
 - **主机测试**：`tests/build` 46 项、`tests/macos` 43 项、`local-tools/tests` 全部通过。`tests/build` 里 `test_build_log` 要伪终端，在 Claude Code 的沙箱里会报 `out of pty devices`，关沙箱跑。
 - **没做的**：壁纸黑屏的 `VtHost.cpp` 修复；"弱而静止的触点超时吸收"（见第 2 条更正）；`adt-chosen.py`；推送和 PR（都没推，等用户定）。
+
+### 2026-11-18 15:48–15:55 `cd20-s2` 上机：头 4 分钟远程核对
+
+用户进 fastboot 并当次同意后启动。启动前：`current-slot: a`、`slot-retry-count:a: 6`、`slot-unbootable:a: no`、4062 mV；`boot-sheng.py` 发送 205964 KB、引导程序 45 秒没再应答。约 1 分钟后平板自己连上 Wi-Fi，SSH 可用。证据在 `UniXNU/out/boot-logs/cd20-20261118-1550/`（git 忽略）。以下都是 On hardware，但只是远程读到的状态，不等于用户验收。
+
+- **上一轮（`cd19`）的板级日志**取到了（`prev-log.bin`，4.4 MB；`UniXNU-sheng/scripts/read-sheng-log.py --prev` 解到 `UniXNU-sheng/build/sheng-logs/untagged-31752570e/`，运行 5525 秒）。里面**没有** `[touch …]` 统计行（留下来的 509 个槽都是 GPU、充电、调度的行），消息缓冲的结尾直到关机前都是每 8 ms 两条 `IOHIDTransducerState overload`：幽灵触点一直持续到重启。此前写的"板级日志里能看到基线帧数"不成立，这条路取不到触控数据。
+- **触控诊断能用**：`sysctl -n kern.unixnu_touch_diag` 返回 `fresh=1` 和完整的 40 行矩阵。
+  - 空闲（开机 1–2 分钟）：`contacts=0`、`quiet=8`、全屏差值在 ±15 以内、`over100=0`；控制器在休眠，约 1.3 秒来一帧，都是 2 型，基线每帧都在跟（`reference-frames` 81/92）。原来担心的"休眠期间基线不动"没有发生。
+  - 用户摸了一次屏（约 4 秒，844 帧 4 型）之后：`ends weak=1`（正常抬起一次）、`contacts=0`、没有 `slot` 行、差值仍在 ±15 以内，之后 20 多秒一直如此。`cd19` 上同样的抬起之后 13 ms 就出了 8 个触点。
+  - 后台有一个每秒采样的记录（`touch-watch.txt`），用户做多指和手掌动作时的状态会留在里面。
+- **卷组（`0f5117d`）**：开机 4 分钟，Finder、Dock、NotificationCenter 都在跑，`~/Library/Logs/DiagnosticReports/` 里没有新的 Finder / Terminal 报告（`cd19` 是登录后 3 分钟内 Finder 5 次、终端 2 次）；`osascript -e 'return 1+1'` 返回 2。`mount` 里 `/System/Volumes/Data` 不再带 `nobrowse, root data`，`diskutil info` 仍报卷组 UUID，`df -h /` 报 210Gi / 可用 202Gi。
+  - 新出现的报告只有 `CacheDeleteExtension`（Safari 的扩展，`EXC_BREAKPOINT`）和 `spotlightknowledged.updater`，两者在 `cd18` 时期就有（前者此前已有 10 份），不是这次带来的。
+- **图标缓存任务跑了**：`/private/var/db/unixnu/icon-cache-build` 存在，内容和平板上 `gpu-build.json` 的 SHA-256 一致（`0f1ae60e…`）；`/Library/Caches/com.apple.iconservices.store` 是 23:48（平板时钟）新建的，链接数从 1302 变成 10，3 分钟后涨到 51。用户目录下的 `com.apple.iconservices.store` 已不在。设置里的图标是否都正常，还没人看过。
+- 屏幕截不了：`screencapture` 从 SSH 里仍报 "could not create image from display"。
