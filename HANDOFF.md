@@ -42,6 +42,7 @@
    - 2026-11-18 用户说"推到 unixnu 的 main"。核对后两条路都不能直接走：官方 `UniXNU/*` 仓库 `zus12873` 没有推送权限；fork 的 `main` 还是 11-13 的旧历史，和本地 `main` 分叉（`UniXNU` 落后 385 / 超前 624，`UniXNU-sheng` 落后 660 / 超前 799），要强推才能覆盖。问过用户，选的是**给官方开 PR**。这个选择只覆盖当次列出的几项（触控基线、触控诊断、图标缓存任务、文档），以后的推送和 PR 仍然先问。强推 fork 的 `main` 没有得到许可。
 3. *(已解决)* 重放计划、本地 `main` 推进、固件构建、无 `sudo` 构建 `cd18` 及 `cd18` 首次上机验证均已完成。
 4. **在平板上跑 `scripts/tablet-fix-library-apple.sh`**（要 `sudo`，改的是平板 Data 卷上的 `/Library/Apple`，重启后仍然在，可以撤销）。命令在 2026-11-18 18:50 之后的那一轮回复里给了用户，跑没跑、结果如何还没有回音。命令和撤销办法在"待解决的新增实机问题记录"第 1 条。
+5. **"原生的 Xcode 安装体验"怎么改镜像**（用户 2026-11-18 19:0x 问的）。调研结果和三个做法在"记录"里 19:00 那一条，19:12 之后的那一轮回复里给了用户，等用户选做法、确认 Xcode 本体走 `.xip` 还是 App Store。没定之前不改种子脚本和启动任务。
 
 ## 历史在哪
 
@@ -581,3 +582,13 @@
 - 这一次 `authd` 明确给了权限，于是回头找错误 100 的其他出处，定位到 `PKInstallSandboxManager` 建沙箱仓库失败。结论、代码路径、平板上的对照和修复命令写在"待解决的新增实机问题记录"第 1 条开头的"根因"。
 - 新增 `scripts/tablet-fix-library-apple.sh`（只属于这台平板现有的 Data 卷，不提 PR）。主机演练通过，没上过机。演练时抓到一处：脚本注释里原来抄了一行带单引号的用法，整份脚本是夹在单引号里传给 `sh -c` 的，那一行会把引号提前闭合、让平板上的 shell 去执行注释里的命令替换。已经去掉，脚本头部写明不能出现单引号。
 - 我这边对平板只读；往平板写的命令（下载、`sudo installer`）都是用户自己跑的。
+
+### 2026-11-18 19:00–19:12 调研：原生的 Xcode 安装体验要改镜像的哪些地方（方案待用户定，没写代码）
+
+- **Xcode 首次启动装的四个包**（这台 Mac 的 Xcode 27.2，`pkgutil --payload-files` 和收据）：`CoreTypes.pkg`、`MobileDevice.pkg`、`MobileDeviceDevelopment.pkg` 的内容都装进 `/Library/Apple`（`System/Library/CoreServices`、`PrivateFrameworks`、`Extensions`、`LaunchDaemons` 和 `usr`），其中 `MobileDevice.framework` 是替换模板里已有的；`XcodeSystemResources.pkg` 装进 `/Library/Developer`。收据都在 `/Library/Apple/System/Library/Receipts`。所以 `scripts/tablet-fix-library-apple.sh` 只够 Command Line Tools 用：它把上面这几个目录留成了指向只读模板的链接，Xcode 首次启动的三个包和 XProtect 一类更新仍然写不进去。
+- **真 Mac 的 Data 卷怎么来的**：`/System/Library/Templates/Data.symlink-patterns` 只有 9 条（照片打印产品、几类预装资源、用户头像、设备图标），其余都是从模板整份拷过去的真文件。种子因为要塞进每个载荷（上限 256 MiB）才改成链接。
+- **平板上的量（On hardware，只读）**：模板一共 827 MiB，其中 `Library/Apple` 53 MiB、`Library/Application Support/Apple` 94 MiB；Data 卷上指向模板的链接 `/Library` 下 1735 个（`Application Support` 777、`User Template` 415、`Ruby` 348、`Scripts` 87），`/Applications` 下 2 个；Data 还剩 201 GiB。
+- **拿 Xcode 本体**：平板没有登录 Apple ID（0 个账号），`IOPlatformExpertDevice` 上有 `IOPlatformUUID` 和 `model`，没有 `IOPlatformSerialNumber`。App Store 能不能登录没试过，按缺序列号、没有 SEP 看多半不行，这是另一件事。现实的路是在 Safari 里从 developer.apple.com 下 `.xip`。
+- **镜像里现成的开机任务机制**：`UniXNU/scripts/build-boot-runtime.py` 把自己的任务并进系统的 launchd 缓存，图标缓存任务（`e1fec27`）就是这么加的，带主机测试 `tests/build/test_icon_cache_job.py`。
+- **三个做法**：① 开机任务把 `/Library/Apple` 从链接换成模板的真拷贝（不加大载荷，已有的 Data 卷不用重刷）；② 改种子脚本让 `Library/Apple` 一开始就是真目录（只对新做的 Data 卷有效，每个载荷多几十 MiB）；③ 只用现有的手工脚本。我的建议是 ①，种子保持原样。没验证的：包装进去之后的各步、`launchd` 和 `kernelmanagerd` 对真拷贝的反应、Xcode 装好之后能不能正常用（界面、模拟器、连设备）。
+- 证据：`UniXNU/out/boot-logs/cd20-20261118-1550/xcode-recon.txt`（不入库）。
