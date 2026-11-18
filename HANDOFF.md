@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-18 10:31
+更新时间：2026-11-18 11:10
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -15,9 +15,10 @@
 - **图标机制二（设置侧边栏 `24pt@2x` 缺白色前景 SF Symbol）已完成代码修复并编出 `cd19` 基础载荷（`565f5e1f`），待打包 v4 镜像并上机验收**：
   - 实机排除 `RenderBox` 假说后定位真因：`CoreImage` 的 `CIMetalTextureCreateFromPaddedIOSurface` 要求 `IOSurface` 行距整除 `iosurfaceReadOnlyTextureAlignmentBytes` / `iosurfaceTextureAlignmentBytes`，此前 `AdrenoMetal` 返回 `64` 导致非 64 倍数行距（如 `288`、`160`）被静默返回 `nil` 跳过缩放。改为 `16` 后平板进程内探针实测侧边栏 `ISGraphicSymbolResource` 图标由 `5/22` 提升至 **`22/22` 全部正常**。
   - 新 `payload.img`（`565f5e1f`）已无需 `sudo` 构建完成；**`cd19` v4 启动镜像尚未打包、尚未上机（`Not run on hardware`）**。
-- **两项待解决的新增实机问题均已完成日志采集与 100% 根因定位，待实施修复（见"待解决的新增实机问题记录"）**：
+- **三项待解决的新增实机问题均已完成日志采集与 100% 根因定位，待实施修复（见"待解决的新增实机问题记录"）**：
   1. **设备 Terminal 安装 Command Line Tools 报错**：已完成实机日志采集与 100% 根因定位（`/` 与独立挂载的 `/System/Volumes/Data` 不在同一 APFS `VolGroupUUID`，被 `IASFilesystemUtils` 判为外部卷拦截 `/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress`），**代码/脚本修复尚未实施**。
   2. **触摸屏任意位置点击时有概率触发 `Apps`（应用启动器）弹出**：已完成全量实机日志与 `WindowServer` `EventLogBinary` 触点解码，**100% 定位为 `TouchProbe.cpp` 的 3 秒 doze 模式与 `NvtTouchCore.c` 全局 `if (!peak_active)` 基线漂移跟踪相互锁死，导致长时间运行温升后触控矩阵局部漂移节点 `(row=0, col=4)` 越过阈值，在任意点击唤醒控制器时生成精确落到 Dock 栏 `Apps` 图标坐标 `(115, 1015)` 的幽灵触点**；**代码修复尚未实施**。
+  3. **`System Settings` → `Privacy & Security`（如 `Device Control and Data Access`）密码弹窗拒绝正确密码（而 `sudo` 与锁屏解锁均正常）**：已完成实机日志采集与 100% 根因定位——**并非密码不一致，而是密码到达校验步骤前就因内核缺少 `AppleCredentialManager` IOKit 服务导致 `coreauthd` 的 `ACMContextCreateWithFlags` 返回 `-5`（`Code=-10 "ACMContextCreate failed: -5"`），且 `Privacy & Security` 的 TCC 授权代理不像 `loginwindow` 那样降级到 OpenDirectory 校验，直接以 `accepted: 0` 拒绝未验凭据**；**修复/替代方案尚未实施**。
 
 ## 接手时先做
 
@@ -178,21 +179,37 @@
 - **下一步修复方向（待用户确认进入修复阶段后实施）**：
   - 在 `NvtTouchCore.c` 将全局一刀切的 `if (!peak_active)` 基线更新改为**逐节点局部静默更新**（仅排除峰值及其邻域内的活跃触点区域，允许远离触点的安静/慢漂节点持续慢速跟随，并在长时间空闲唤醒后或发送 `0x19` idle baseline update / 重采样无触点基线时消除累积温漂），配合主机单测验证不吞真实长按手指且能收敛局部 >300 温漂。
 
+### 3. `System Settings` → `Privacy & Security`（`Device Control and Data Access` 等）密码弹窗拒绝正确密码（日志采集与 100% 根因定位已完成，修复待实施）
+
+- **用户报告现象（2026-11-18 11:00）**：在 `System Settings` → `Privacy & Security` → `Device Control and Data Access` 弹出的 `Modify Settings` 密码框中输入密码始终无法通过，表现为与 `sudo` 密码、锁屏解锁密码"不一致"（而 `sudo` 密码和锁屏密码相同且均可正常使用）。
+- **上游查重**：查过 `UniXNU/*`（含 `AppleKeyStoreState`）、`CrossDarwin/*`、`rponeawa/*` 全部仓库、提交、PR 与 issue，均无 `AppleCredentialManager` 实现或修复。
+- **账户状态与三条认证路径对比（平板日志 `18:21:45` 与 `18:31:57` PST 实证）**：
+  - **账户状态**：系统仅有唯一本地管理员用户（`uid = 501`，`opendirectoryd` 确认 `admin` 组 `Member: 1`），口令哈希存于 OpenDirectory `ShadowHashData`，`sysadminctl -secureTokenStatus` 为 `DISABLED`（SM8550 无 Apple SEP）。**系统中并不存在另一套不同的密码**——当前在该弹窗输入任何密码都会在进入口令比对前报错被拒（日志 `user 501 failedAttempts: 0`）。
+  - **为什么 `sudo` 可用**：走 PAM（`pam_opendirectory.so`）→ `opendirectoryd` 直接校验 `ShadowHashData`，完全不经过 `LocalAuthentication` / `coreauthd` / `AppleCredentialManager`。
+  - **为什么锁屏解锁（`loginwindow`）可用**：`18:31:57.718`–`18:31:57.750` 日志显示，`loginwindow`（PID `181`）先建 `LAContext` 连 `coreauthd`，同样收到 `Code=-10 "ACMContextCreate failed: -5"`，但它立即销毁 `LAContext` 并**自动回退（fallback）到 OpenDirectory 口令校验**，因此同一密码能正常解锁屏幕。
+  - **为什么 `Privacy & Security` 弹窗必败（`18:21:45.724`–`18:21:45.860` 完整调用链）**：
+    1. 用户在 `LocalAuthenticationRemoteService`（PID `6648`）输入密码并提交，先调 `MobileKeyBag` `MKBGetPolicyStatus()` 得到 `err=-8, policy=(null)`（`AppleKeyStoreState` 的 `NativeKeyStoreEvents.cpp` 仅实现状态与软件密钥包裹 selector，未实现口令/策略 selector）。
+    2. `LocalAuthenticationRemoteService` 连接 `coreauthd`（PID `461`）建 `LAContext` 并调 `setCredential:type:-5` 编码口令；`coreauthd` 的 `LocalAuthenticationCore` 调用 `ACMLib` 查找内核 `AppleCredentialManager` IOKit 服务，连续返回 `ACMLib: init: returning, err = -5`、`ACMLib: ioKitTransport: returning, err = -5`、`ACMContextCreateWithFlags: returning, err = -5`（苹果原生 `AppleCredentialManager.kext` 依赖硬件 SEP，未纳入 `profile.toml` 预链接集合，且 UniXNU 尚无自有 `AppleCredentialManager` 组件，`ioreg` 与 `kmutil showloaded` 均无此服务）。
+    3. `LocalAuthenticationRemoteService` 记录 `Not handling password verification.`，只能将未校验口令回传给 `SecurityPrivacyExtension`（PID `6617`）：`did submit unverified password` → `Asking delegate to process unverified credential from mechanism:1`。
+    4. 修改受保护 TCC 项（如 `Device Control and Data Access`）时，`SecurityPrivacyExtension` 需要向 `tccd` 提交有效的 `LAContext.externalizedContext` 凭据句柄，没有实现 OpenDirectory 回退分支；其代理调 `externalizedContext`（`cid:28`、`cid:29`）再次因 `ACMContextCreate failed: -5` 返回 `0`，遂判定 **`Delegate processing of unverified credential from mechanism:1 accepted: 0`**，重置表单并重新聚焦密码框，UI 上表现为密码错误。
+- **下一步方向（待与用户确认优先级）**：
+  - 长期系统层修复需像 `AppleKeyStoreState` 一样在内核提供最小自有 `AppleCredentialManager` IOKit 服务与 user client（满足 `ACMLib` 的 `ioKitTransport` / 上下文与凭据句柄契约，配合 OpenDirectory 校验）；临时绕过具体应用的 TCC 授权需求（如 Clash Verge / 终端辅助功能或全盘访问）则在用户授权后可在命令行按需维护 TCC 数据库。
+
 ## 接下来
 
 1. *(已完成)* 重放 12 GiB 本机层与 `BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0`，构建 `cd18` 并在实机验证 12 GiB 窗口、Wi-Fi 与图标机制一修复通过。
 2. *(已完成代码与载荷，待打包镜像)* 完成 `AdrenoMetal` 16 字节 `IOSurface` 行对齐修复与单测（`0b9ed7d` / `cd3e00f`），构建 `cd19` 基础 `payload.img`（`565f5e1f`）。
-3. **打包 `cd19` v4 内存启动镜像**：另存只读 `payload.cd19-base.img`，用 `local-tools/` 生成 `boot-v4-payload.bigwin-cd19-s2.img` 与 `sleep.img` 并记录溯源。
-4. **解决两项新增实机问题**：
-   - 完成 Command Line Tools 安装问题的 `installer -pkg` 实机验证与代码/脚本修复；
-   - 采集触摸屏点击概率弹出 `Apps` 的日志并定位修复。
-5. **用户当次同意后 `fastboot boot` 上机验收 `cd19`（或合入新修复后的下一版镜像）**：清旧图标缓存（`/Library/Caches/com.apple.iconservices.store` 与 `/var/folders/.../com.apple.iconservices.store`），实机确认设置侧边栏 28/28 图标前景符号全部正常显示。
-6. 归档时没做完的其余事项（细节在归档的 `HANDOFF.md` "cd17 构建成功"一条）：
+3. **按用户确认的优先级推进三项已定位实机问题的修复（可与 `cd19` 合并打包后再重启上机）**：
+   - **触控温漂误弹 `Apps`**：在 `NvtTouchCore.c` 修复局部静默基线漂移跟踪死锁并补齐主机单测；
+   - **Command Line Tools 安装报错**：实测 `sudo installer -pkg` 或实施卷组层修复，打通 CLT 与 Homebrew 安装；
+   - **`Privacy & Security` `LocalAuthentication` 弹窗**：评估内核最小 `AppleCredentialManager` 服务实现或按需提供命令行 TCC 授权方案。
+4. **打包下一版 v4 内存启动镜像并上机验收**：另存只读基础载荷，用 `local-tools/` 生成启动镜像并记录溯源；获用户当次明确同意后 `fastboot boot`，清理两处 `com.apple.iconservices.store` 旧缓存，验收设置侧边栏 28/28 图标与新增修复。
+5. 归档时没做完的其余事项（细节在归档的 `HANDOFF.md` "cd17 构建成功"一条）：
    - 连着网时 5 GHz 那一批 9 个信道的扫描每次都被固件拒绝（`received scan start failure event`，`status 9`），连在 2.4 GHz 上时列表里的 5 GHz 网络一分钟后消失。
    - 信道在扫描请求发出时就记成"扫过"，失败也照记，20 秒内不重试。先看上游收进去的版本里还有没有这个毛病。
    - Metal 0064 长时间稳定性继续观察；PR 没开。
    - 睡眠第 3 级（合盖 15 分钟以上）和第 5 级（拔电 1 小时）没做。
-7. 给上游的：#130 跟进；Metal 0064 的 PR；`BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0` 的 PR；`AdrenoMetal` 16 字节 `IOSurface` 行对齐上机验收后的 PR；把 cd17/cd18 的上机结果补给 #134 之后的验证记录；处理四个旧 PR。每一项开 PR 或留言前先问用户。
+6. 给上游的：#130 跟进；Metal 0064 的 PR；`BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0` 的 PR；`AdrenoMetal` 16 字节 `IOSurface` 行对齐上机验收后的 PR；把 cd17/cd18 的上机结果补给 #134 之后的验证记录；处理四个旧 PR。每一项开 PR 或留言前先问用户。
 
 ## 平板
 
@@ -285,3 +302,10 @@
   - 每次误弹均并非手势或热角，而是点击任意位置唤醒 NT36532E 控制器输出 `type = 4` 电容帧时，矩阵 `(row=0, col=4)` 热漂移热点越过 `NVT_DOWN_THRESHOLD`（`300`），在同一数字化仪报文中生成固定坐标 **`(115, 1015)`** 的幽灵触点，精确落中 `Dock`（`wid = 0x31`）左下方的 `Apps.app` 图标并在抬指时触发 `Sending .launchAppsBrowsing`。
   - 时间线验证：开机前 1 小时 45 分钟（`4,767` 帧）出现 `0` 次；插电静置温升后（`17:30`–`17:55`）在 `(row=0, col=1..4)` 与 `(row=32, col=20..24)` 累计出现逾 `4,000` 帧。
   - 代码机制：`TouchProbe.cpp`（`8581069`）3 秒无触控进 doze + 空闲帧非 `type = 2/4` 提前 `break`，叠加 `NvtTouchCore.c`（`8b4aa47`）全局 `if (!peak_active)` 条件，使温漂期间既无空闲帧更新 `reference`，触摸期间及单点越过 `220` 后又全局锁死 `reference` 更新。**代码修复尚未实施**。
+
+### 2026-11-18 11:00–11:10 `Privacy & Security` 密码弹窗拒绝正确密码实机日志采集与 100% 根因定位
+
+- **查重范围**：`UniXNU/*`（含 `AppleKeyStoreState`）、`CrossDarwin/*`、`rponeawa/*` 全部仓库、提交、PR 与 issue 均查过，没有 `AppleCredentialManager` 实现或同类修复。
+- **采集内容**：通过 SSH 只读采集平板账户状态（`dscl` / `sysadminctl -secureTokenStatus`）、IOKit 与已加载 kext（`ioreg` / `kmutil showloaded`）、以及 `SecurityPrivacyExtension`、`LocalAuthenticationRemoteService`、`coreauthd`、`loginwindow`、`opendirectoryd` 统一日志。
+- **定位结论**：
+  - 并非密码不一致（`user 501 failedAttempts: 0`）：`sudo` 直接走 PAM → `opendirectoryd`；`loginwindow` 锁屏解锁遇到 `ACMContextCreate failed: -5` 后自动降级回 OpenDirectory；而 `Privacy & Security`（`SecurityPrivacyExtension`）修改受保护 TCC 权限时强依赖 `LAContext.externalizedContext`（由 `coreauthd` → `ACMLib` 打开内核 `AppleCredentialManager` IOKit 服务生成），因内核无 `AppleCredentialManager` 服务报错 `-5`，在口令被校验前即以 `Delegate processing of unverified credential from mechanism:1 accepted: 0` 拒绝输入。**修复/替代方案尚未实施**。
