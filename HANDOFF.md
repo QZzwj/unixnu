@@ -1,12 +1,19 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-19 10:35
+更新时间：2026-11-19 21:10
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
 这是 2026-11-17 晚新开的工作区。之前（11-13 到 11-17）的全部现场记录在归档里，见"历史在哪"。
 
 ## 现在的状态
+
+- **2026-11-19 晚，用户下令"接手当前进度，然后按照 4carbon 的设计方案，逐一实现相关设计方案"**。4carbon 的两份方案：① 触控屏 `0x1d` 手写笔帧污染基线的统一修复（问题记录第 2 条），② 键盘壳 `devauth` 认证（设计文档 `docs/superpowers/specs/2026-11-19-keyboard-devauth-design.md`）。按这个顺序做。
+  - **① 触控修复已实现，`cd25` 已构建（21:00），Not run on hardware**。计划 `docs/superpowers/plans/2026-11-19-touch-stylus-frames-baseline.md`，逐任务实现、逐任务复查（SDD 账本 `UniXNU-sheng/.superpowers/sdd/2026-11-19-touch-stylus-frames-baseline/progress.md`）。提交：`ShengNovatekTouch` `1b25deb`（64 字节帧头窥视、`data_type`）、`fd955f0`（`nvt_touch_rebuild` 和连续 60 帧异常自愈）；`UniXNU-sheng` `15ae29e`（合盖喂帧状态机、诊断行）、`9d82fd4` + `12b3c36`（接进触控线程、子模块指针、移植记录）。子模块本地 `main` 先对齐了上游 `origin/main` `4d6133c`（上游已经收了我们的基线修复 `988239b`，代码与本地 `0b392ed` 相同；旧头留在分支 `local/pre-upstream-0b392ed`）。做了什么、没发 `0x04` 命令的原因见问题记录第 2 条"实现"。
+  - 主机测试：`scripts/run-touch-host-tests.sh`（工作区新脚本，`3a09563`：设备仓库的 `check-touch-host.py` 要构建树的目录布局，这个脚本用符号链接搭出来再跑）四套 PASS；`check-touch-lid-host.py` 177 checks、`check-touch-diag-export-host.py` 100 checks、`check-log-formats.py` 37 处 PASS；`porting-record.py check` 18 个区通过；`kernel-compile-check.py` 单独编 `TouchProbe.cpp` `rc 0`，警告 14 处和改动前一样。
+  - **`cd25` 镜像** `UniXNU/out/flash/boot-v4-payload.bigwin-cd25-s2.img`（`f380a126`，载荷 `5a13d87b`，只加 `enable-jobs=com.openssh.sshd`；固件段 `e8c690a1` 没变）。构建 `./unixnu build kernel payload --os macos-27 --data-ramdisk <output>/runtime/data.dbr`（20:55:57–21:00:38，无 `sudo`，OS 镜像先只读挂在 `/tmp/unixnu-os-26C5035r`，构建完卸下），退出码 0，日志 `UniXNU/out/build-logs/cd25-build.log` 里 warning 和 error 0 处。内核 `9f35920c`，基础载荷 `16121298`；`data.dbr`（`39f9ad3f`）、`boot-bigwin.img`（`a0a9f8aa`）没变。溯源 `UniXNU/out/provenance/cd25.json`、`cd25-images.json`：和 `cd24` 比只有设备仓库头（`68784b5` → `12b3c36`）和触控子模块（`0b392ed` → `fd955f0`）不同。两条新日志串 `sheng touch: reference rebuilt after the lid opened`、`sheng touch: reference rebuilt, %u frames` 都在 `com.apple.kernel:__TEXT,__cstring`。`cd25` 不含 `cd24-nap` 的 `keyboard-nap` 参数，键盘壳照旧约 7 分钟后失灵（认证在 ② 里做）。
+  - **`cd25` 上机怎么验**（要用户同意才 `fastboot boot`）：① 日常用触控屏，看还会不会满屏假触点；`sysctl -n kern.unixnu_touch_diag` 的 `touch rebuilds lid=… heal=… abnormal=… stylus=… lid-skipped=…` 一行：`stylus` 涨说明控制器确实在出手写笔帧（被丢掉了），`heal` 涨说明自愈触发过（日志 `sheng touch: reference rebuilt, 60 frames far off the panel`）。② 合盖再开盖：开盖后约 0.6 s 内触控恢复，日志 `reference rebuilt after the lid opened`，`lid` 加 1。注意：诊断快照只在处理过的帧上取，合盖期间或纯手写笔帧期间读会等 2 秒超时（`fresh=0`），开盖后再读。③ 合盖过夜一次（现象 B），开盖后看 `stylus` 和 `lid-skipped`。
+  - **② `devauth` 进行中**：实施计划 `docs/superpowers/plans/2026-11-19-keyboard-devauth.md`（9 个任务，`4ddd6bc`），协议事实对照了 Linux `qcomtee`/`qcom_scm`、Qualcomm `minkipc` 和 `map220v/sheng_devauth`（无许可证，只读事实），参考资料放在工作区 `out/reference/devauth/`（git 忽略）。SDD 账本 `UniXNU-sheng/.superpowers/sdd/2026-11-19-keyboard-devauth/progress.md`。
 
 - **`cd24-nap` 正在平板上跑**（用户 2026-11-19 约 09:00 说"启动cd24-nap"，09:02 `fastboot boot`，只从内存启动；启动前槽位 a、重试次数 6、a 和 b 都没被标为不可启动、4342 mV；开机约 1 分钟 SSH 就通了）。到 10:35 为止的上机结果（平板时间 = 本机时间 − 16 小时）：
   - **键盘壳又失灵了**：用户 09:4x 唤醒平板时，键盘和触控板都没响应；09:44:54 分离重吸后，认证从头开始。另一个会话（4carbon）09:52–10:05 接着取证，定位结果写在 `docs/issues/2026-11-19-unlocated-root-causes.md` 第 1 条：开机 53 分钟里 3 轮、每轮 7 次认证没人应答就锁死输入，`keyboard-nap` 睡眠试验无效。**用户 10:12 定了**：撤掉 `keyboard-nap` 试验代码，走 XNU 侧 WN8030 认证握手加 QTEE `devauth` 令牌的正路，先交付设计文档。我这边的认证时刻表见第 5 条"`cd24-nap` 上机"。
@@ -73,9 +80,9 @@
    - **当前 `cd24` 离散快捷键手势**：设计 `docs/superpowers/specs/2026-11-18-touchpad-gestures-design.md`，计划 `docs/superpowers/plans/2026-11-18-touchpad-gestures.md`。`UniXNU-sheng` 本地 `main` 新增：`733eef0`（识别器）、`f8f45aa`（拼快捷键报告）、`dab2ea8`（接进键盘壳设备）、`b3b0a22`、`8842442`（整体复查后的修复：只在三个槽位都是按着的手指时开始和计位移、触点数 0 的后续报告不结束滑动、按住的鼠标键在滑动开始时放开、拒发时日志写 not sent、诊断补记滑动结束时的报告）、`68784b5`（移植记录，校验通过）。主机测试：`PASS WN8030: 5588 checks`、`PASS keyboard HID (iPadOS): 5200 checks`（没变）、`(macOS): 5150 checks`、`PASS log formats: 35`、`PASS keyboard service: 181 checks`；`Wn8030.c` 单独编译 `rc 0`；`KeyboardCover.cpp` 只能靠完整构建编，`cd24` 的完整构建编过了（退出码 0，见"现在的状态"）。**Not run on hardware。** 上机要看的：① 四指左、右、上滑各 3 次，屏幕切换和日志 `sheng keyboard: four-finger swipe, …` 行；② 诊断行 `sheng keyboard: touchpad report (processed) with N contacts`：四指时触点数是否大于 3、有没有触点数 0 的后续报告、抬手时报告长什么样；量出来触点数从不超过 3 就按设计改三指；③ 四指放着不动时还有没有报告（关系到 60 ms 规则会不会在一次触摸里触发两次）；④ 手掌搭在板上、两指或三指滚动，不能误切屏；⑤ 系统认不认"立刻按下又松开"的 Control+方向键；⑥ 手指一根根抬起时不漏出滚动。
    - **原生苹果触控板跟手方案（方案 A，设计与计划均已获批，待用户下令开工）**：设计文档 [`docs/superpowers/specs/2026-11-19-apple-trackpad-emulation-design.md`](docs/superpowers/specs/2026-11-19-apple-trackpad-emulation-design.md) 与 4 任务实施计划 [`docs/superpowers/plans/2026-11-19-apple-trackpad-emulation.md`](docs/superpowers/plans/2026-11-19-apple-trackpad-emulation.md) 已获用户确认；用户指定本轮只提交这两份文档、暂不开始写代码构建，下次推进时直接从计划 Task 1 开工。
 10. ~~熄屏时要不要关背光~~：用户 23:0x 定了要做（"改成熄屏即关背光"），已实现，见"待解决的新增实机问题记录"第 6 条。
-11. **合盖过夜后开盖"睡死"的修法**（见"待解决的新增实机问题记录"第 7 条）：要不要先做"开盖时重建触控基线"，"卡住触点的兜底"用什么阈值；以及屏幕当时是黑的还是停在锁屏。10:3x 补：没合盖也出现过一次（第 7 条"第二次"）。4carbon 定位为手写笔扫描帧（`0x1d`）污染基线，统一修复方案（过滤 `0x1d` 帧、合盖停喂加开盖重置、异常基线自愈）写在问题记录第 2 条。**用户 10:12 定了暂时只落文档、不改触控代码**，等用户下令再做。
+11. **合盖过夜后开盖"睡死"的修法**（见"待解决的新增实机问题记录"第 7 条）：要不要先做"开盖时重建触控基线"，"卡住触点的兜底"用什么阈值；以及屏幕当时是黑的还是停在锁屏。10:3x 补：没合盖也出现过一次（第 7 条"第二次"）。4carbon 定位为手写笔扫描帧（`0x1d`）污染基线，统一修复方案（过滤 `0x1d` 帧、合盖停喂加开盖重置、异常基线自愈）写在问题记录第 2 条。**用户 10:12 定了暂时只落文档、不改触控代码**，等用户下令再做。 **2026-11-19 晚用户下令按 4carbon 的方案实现，已做完，在 `cd25` 里，等上机**（见"现在的状态"第一条）。
 12. *(已回答)* 用户 09:4x 说的"触控存在问题"是触控屏（用户 09:52 向 4carbon 报告了触控屏失灵，见问题记录第 2 条现象 A）。
-13. **键盘壳认证**：用户 10:12 选定全内核态自闭环驱动栈 + `/private/var/ngpu/` 按需读取 `devauth.mbn` 路线（撤掉已证伪的 `keyboard-nap` 试验代码）。设计文档草稿 [`docs/superpowers/specs/2026-11-19-keyboard-devauth-design.md`](docs/superpowers/specs/2026-11-19-keyboard-devauth-design.md) 已完成并通过独立实现者视角复查，**待用户审阅批准后编写实施计划**。
+13. **键盘壳认证**：用户 10:12 选定全内核态自闭环驱动栈 + `/private/var/ngpu/` 按需读取 `devauth.mbn` 路线（撤掉已证伪的 `keyboard-nap` 试验代码）。设计文档草稿 [`docs/superpowers/specs/2026-11-19-keyboard-devauth-design.md`](docs/superpowers/specs/2026-11-19-keyboard-devauth-design.md) 已完成并通过独立实现者视角复查，**待用户审阅批准后编写实施计划**。 **2026-11-19 晚用户下令按 4carbon 的方案逐一实现**：实施计划 `docs/superpowers/plans/2026-11-19-keyboard-devauth.md` 已写，正在逐任务实现（见"现在的状态"第一条）。
 
 ## 历史在哪
 
