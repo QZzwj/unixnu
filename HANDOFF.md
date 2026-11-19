@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-19 09:30
+更新时间：2026-11-19 09:55
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -64,7 +64,9 @@
 6. *(已解决)* 启动 `cd21-s2` 的同意：用户 2026-11-18 21:19 说"进fastboot了"，21:22 说"同意启动 cd21-s2"，随即启动。重启前的 `sudo dmesg` 没有取（用户直接进了 fastboot），`cd20` 那次开机里键盘壳的状态帧没留下来，见第 5 条"上机"。
 7. *(已同意，2026-11-19 09:02 启动了 `cd24-nap`)* **启动 `cd24` 的同意**（取代 `cd23` 和更早的 `cd22`，建议 `cd24-nap`；手势按第 9 项的上机清单，下面这段是为 `cd22` 写的，键盘壳部分照旧适用，熄屏和亮点按第 6 条"上机怎么验"）**原文：启动 `cd22` 的同意**（`fastboot boot`，只从内存启动；启动前照例读槽位和重试次数）。建议启动 `cd22-nap`。启动后请用户正常用键盘壳 15 分钟以上，失灵了说一声、先别重吸。原先请用户做的"重吸后每半分钟动一下触控板"到 22:17 采样结束都没有发生（吸合次数一直是 1），`cd22` 的日志能给出同样的信息，不用单独再做。在那之前想用键盘的话重吸一次即可，约 7 分钟后会再失灵。
 8. **键盘壳认证：用户 23:3x 问"键盘壳的修复在什么时候开始做"，23:3x 起开始调研认证这条正路；调研没有产出**。后台调研的子代理读了公开源码和文档（没碰平板、没下载固件），写报告时被安全检查拦下，报告没写出来（2026-11-19 00:0x），它没有重试被拦的内容，我也没有。这条路怎么往下走由用户定。睡眠试验（现在在 `cd24-nap` 里）照旧等用户同意启动。
-9. **触控板手势：用户定了"先做能切换就行"，代码已完成并通过复查，没上机**。设计 `docs/superpowers/specs/2026-11-18-touchpad-gestures-design.md`，计划 `docs/superpowers/plans/2026-11-18-touchpad-gestures.md`。`UniXNU-sheng` 本地 `main` 新增：`733eef0`（识别器）、`f8f45aa`（拼快捷键报告）、`dab2ea8`（接进键盘壳设备）、`b3b0a22`、`8842442`（整体复查后的修复：只在三个槽位都是按着的手指时开始和计位移、触点数 0 的后续报告不结束滑动、按住的鼠标键在滑动开始时放开、拒发时日志写 not sent、诊断补记滑动结束时的报告）、`68784b5`（移植记录，校验通过）。主机测试：`PASS WN8030: 5588 checks`、`PASS keyboard HID (iPadOS): 5200 checks`（没变）、`(macOS): 5150 checks`、`PASS log formats: 35`、`PASS keyboard service: 181 checks`；`Wn8030.c` 单独编译 `rc 0`；`KeyboardCover.cpp` 只能靠完整构建编，`cd24` 的完整构建编过了（退出码 0，见"现在的状态"）。**Not run on hardware。** 上机要看的：① 四指左、右、上滑各 3 次，屏幕切换和日志 `sheng keyboard: four-finger swipe, …` 行；② 诊断行 `sheng keyboard: touchpad report (processed) with N contacts`：四指时触点数是否大于 3、有没有触点数 0 的后续报告、抬手时报告长什么样；量出来触点数从不超过 3 就按设计改三指；③ 四指放着不动时还有没有报告（关系到 60 ms 规则会不会在一次触摸里触发两次）；④ 手掌搭在板上、两指或三指滚动，不能误切屏；⑤ 系统认不认"立刻按下又松开"的 Control+方向键；⑥ 手指一根根抬起时不漏出滚动。
+9. **触控板手势：用户定了"先做能切换就行"，代码已完成并通过复查，`cd24-nap` 已启动待验；同时"原生苹果多点触控板跟手方案（方案 A）"设计与实施计划已获批准（待用户下令开工）**。
+   - **当前 `cd24` 离散快捷键手势**：设计 `docs/superpowers/specs/2026-11-18-touchpad-gestures-design.md`，计划 `docs/superpowers/plans/2026-11-18-touchpad-gestures.md`。`UniXNU-sheng` 本地 `main` 新增：`733eef0`（识别器）、`f8f45aa`（拼快捷键报告）、`dab2ea8`（接进键盘壳设备）、`b3b0a22`、`8842442`（整体复查后的修复：只在三个槽位都是按着的手指时开始和计位移、触点数 0 的后续报告不结束滑动、按住的鼠标键在滑动开始时放开、拒发时日志写 not sent、诊断补记滑动结束时的报告）、`68784b5`（移植记录，校验通过）。主机测试：`PASS WN8030: 5588 checks`、`PASS keyboard HID (iPadOS): 5200 checks`（没变）、`(macOS): 5150 checks`、`PASS log formats: 35`、`PASS keyboard service: 181 checks`；`Wn8030.c` 单独编译 `rc 0`；`KeyboardCover.cpp` 只能靠完整构建编，`cd24` 的完整构建编过了（退出码 0，见"现在的状态"）。**Not run on hardware。** 上机要看的：① 四指左、右、上滑各 3 次，屏幕切换和日志 `sheng keyboard: four-finger swipe, …` 行；② 诊断行 `sheng keyboard: touchpad report (processed) with N contacts`：四指时触点数是否大于 3、有没有触点数 0 的后续报告、抬手时报告长什么样；量出来触点数从不超过 3 就按设计改三指；③ 四指放着不动时还有没有报告（关系到 60 ms 规则会不会在一次触摸里触发两次）；④ 手掌搭在板上、两指或三指滚动，不能误切屏；⑤ 系统认不认"立刻按下又松开"的 Control+方向键；⑥ 手指一根根抬起时不漏出滚动。
+   - **原生苹果触控板跟手方案（方案 A，设计与计划均已获批，待用户下令开工）**：设计文档 [`docs/superpowers/specs/2026-11-19-apple-trackpad-emulation-design.md`](docs/superpowers/specs/2026-11-19-apple-trackpad-emulation-design.md) 与 4 任务实施计划 [`docs/superpowers/plans/2026-11-19-apple-trackpad-emulation.md`](docs/superpowers/plans/2026-11-19-apple-trackpad-emulation.md) 已获用户确认；用户指定本轮只提交这两份文档、暂不开始写代码构建，下次推进时直接从计划 Task 1 开工。
 10. ~~熄屏时要不要关背光~~：用户 23:0x 定了要做（"改成熄屏即关背光"），已实现，见"待解决的新增实机问题记录"第 6 条。
 11. **合盖过夜后开盖"睡死"的修法**（见"待解决的新增实机问题记录"第 7 条）：要不要先做"开盖时重建触控基线"，"卡住触点的兜底"用什么阈值；以及屏幕当时是黑的还是停在锁屏。
 
@@ -830,3 +832,15 @@
   - 用户确认目标范围：对标苹果官方 macOS 虚拟机能力范围（系统 Apple ID 登录 + iCloud 云盘/备忘录/书签等同步 + Xcode 开发者账号登录），并尝试本地打通 iMessage/FaceTime 与 Mac App Store；
   - 用户选定**路线一**：保留设备树 `/defaults/vmm-present = 1`，在 XNU `hvg_sysctl.c` 按启动参数 `vmm-hide=...` 定向屏蔽 `kern.hv_vmm_present` + 预链接原装 `FairPlayIOKit` + `NativeAES.cpp` 基于 `unique-chip-id` 派生 `0x899` 本地包裹键并记录 `last_unsupported_selector` + 分两阶段推进子服务；
   - 完整设计文档已写入 [`docs/superpowers/specs/2026-11-18-apple-id-login-design.md`](docs/superpowers/specs/2026-11-18-apple-id-login-design.md)，经独立实现者视角核查无遗留阻塞问题，并已获用户审阅批准；随后完成 5 任务实施计划 [`docs/superpowers/plans/2026-11-18-apple-id-login.md`](docs/superpowers/plans/2026-11-18-apple-id-login.md)（补充发现 `SoftwareAES` 为独立子模块且 `build-gop-legacy-display-27.py` 的 `sources` 尚未纳入 `NativeAES.cpp`，已一并列入 Task 1 与 Task 3）。用户已确认计划并指定本轮只交付方案与计划文档、暂不开始写代码；四个源码仓库未做任何改动。
+
+### 2026-11-19 00:22–09:55 触控板跟手手势 A/B 路线深度逆向对比、选定方案 A 并完成设计与实施计划（只读，未改源码仓库）
+
+- **查重范围**：`UniXNU/*`、`UniXNU-sheng`、`UniXNU-sm8550-common` 全分支提交查 `AppleMultitouchTrackpadHIDEventDriver`、`HSTouchHIDService`、`DockSwipe`、`FluidTouchGesture` 均为 0 条（查过，没有）。
+- **方案 A vs 方案 B 二进制级核查结论（基于 `26C5035r` `kernelcache.decompressed`、`IOHIDFamily-2238.120.5` 及宿主 macOS 27 `HSTouchHIDService.plugin`、`MultitouchSupport`、`PreferencePanesSupport`、`SkyLight` 反汇编）**：
+  1. **方案 A（伪装成苹果内置多点触控板）工程量中等（约 250–350 行）且无黑盒死胡同**：
+     - `profile.toml` 已预链接 `AppleMultitouchDriver` 与 `AppleTopCaseHIDEventDriver`，仅需补入无代码匹配包 `com.apple.driver.AppleTopCaseDriverV2`（并在 `fileset_emit.py` 自动剔除指向 `AppleActuatorDriver` / `AppleUSBTopCaseDriver` 的闭包外悬空 personality，占 `0` 字节 `__PRELINK_TEXT`）；
+     - 保持键盘在原 `ShengKeyboardCover`（`Transport = "I2C"`），拆出由其先子后父托管的 `ShengTrackpadCover : IOHIDDevice`（`Transport = "FIFO"`, `VID = 0, PID = 0`, `Built-In = true`）匹配 `Mac MTP MT`（`BuildAMDAtStart = True`, `SupportReportInfo = False`, `UnleashUnsupported = True`, `HSTouchHIDService = True`）；
+     - `getReport` 仅需带 `setLength(1 + payload_len)` 返回 6 张静态 Feature Report（`0xD1` `Family ID = 110`、`0xD3`、`0xD9` 物理尺寸 `9350 × 5550` 单位 `0.01 mm`、`0xD0`、`0xA1`、`0x7F`）；
+     - 输入包采用 `0x31`（`MTCompactV7`：`4B` 帧头带 `1 ms` 步进 21-bit 时间戳 + `9B/指`，力值轻触 `20g` / 微动按下主指 `200g`，单包抬手同次调用追加 `4B` 空收敛帧，单帧上限 `144B` 容纳 15 槽位），一步到位解锁全套跟手手势、惯性滚动、双指缩放、轻点点按与系统设置触控板面板。
+  2. **方案 B（自有驱动直接派发 `DockSwipe` 事件）投入产出比显著低于方案 A**：`SkyLight` 要求构造 `Digitizer Collection → DockSwipe → Velocity` 三层事件树并维护相位与弦码，且 `IOHIDDevice` 无法直接发送私有 `IOHIDEvent`（需另起内核 `IOHIDEventService` 或 PAC 劫持 `dispatchEvent`），完成后仍无双指惯性滚动、捏合缩放、轻点点按与系统设置触控板面板。
+- **用户决策与文档落盘**：用户确认采用**方案 A**，并批准设计文档 [`docs/superpowers/specs/2026-11-19-apple-trackpad-emulation-design.md`](docs/superpowers/specs/2026-11-19-apple-trackpad-emulation-design.md) 与 4 任务实施计划 [`docs/superpowers/plans/2026-11-19-apple-trackpad-emulation.md`](docs/superpowers/plans/2026-11-19-apple-trackpad-emulation.md)，指定本轮只提交文档、暂不改代码构建；四个源码子仓库未做任何改动。
