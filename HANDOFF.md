@@ -1,12 +1,19 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-20 00:55
+更新时间：2026-11-20 05:25
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
 这是 2026-11-17 晚新开的工作区。之前（11-13 到 11-17）的全部现场记录在归档里，见"历史在哪"。
 
 ## 现在的状态
+
+- **`cd28-s2` 正在平板上跑**（用户 2026-11-20 约 04:39 说"为我刷入最新img"，按惯例只从内存 `fastboot boot`，没写闪存；启动前槽位 a、重试次数 6、`slot-unbootable:a: no`、已解锁、4387 mV；镜像哈希核对 `d23a9078`；04:39:52 发送，`boot-sheng.py` 报 45 秒内引导程序没再应答）。SSH 一开始找不到平板：这台 Mac 当时连的是手机热点（16 个地址的网段），平板搜不到那个热点；用户把两边换到同一个 Wi-Fi 后 05:09 连上，平板已开机 30 分钟。往平板发的只有这一次 `fastboot boot`，之后全是只读命令（`log show`、`sysctl`、`system_profiler`），命令经 `tablet-ssh.py 'sh -s'` 从标准输入送过去（直接嵌套引号会被远端 zsh 拆坏）。On hardware，远程读到的：
+  - **devauth 没走通**：`SMCINVOKE answered`、`shared memory ready (bridge 1; enable scm 0 result 0)`、`Data addon in place (waits 5)` 之后是 `sheng devauth: open failed (rc -5, step 3, result 1, scm 0, callbacks 1, waitq 0, rpmb inits 0 reads 0 writes 0 errors 0, ufs failures 0 last 0 in none)`。第 3 步是 `StepRegister`（`IRegisterListenerCBO_register(0x2000, cbo, memRegion)`）：第 1 步取 client env、第 2 步开服务 87 都成功了，注册时 QTEE 回调了 1 次，然后返回 1（`QCOMTEE_MSG_ERROR`，不具体的错）。所以没加载 `devauth.mbn`、没算令牌；壳照旧每 60 秒发一次 `0x24`（`asks for authentication`），没有 `cover authenticated`。RPMB 一条都没发（`inits 0`、`ufs failures 0`），磁盘没被碰过。
+  - **对照参考查过、没找到原因的**：消息格式（头、counts 四个半字节、8 字节对齐的缓冲区偏移）、本地对象号（`0x80000000` 原始对象、`0x80000001`/`0x80000002` 起）、回调错误码映射、`MAP_REGION` 的参数形状和返回（`{pa, len, perms 6}`、OO 返回内存对象本身）、三块缓冲区都建了 SHM bridge（Linux 每个 `tee_shm` 都建一个），和 Linux `qcomtee` 的 `core.c`/`primordial_obj.c`/`mem_obj.c`/`shm.c`/`async.c` 一致；minkipc `rpmb_service.c` 的注册调用也是同样三个参数。**日志里没有那次回调是哪个对象的哪个操作、我们回了什么**，静态看不出是我们拒了回调（返回 `UNAVAIL`）还是 QTEE 拿到映射后自己拒了。可疑但没证据的一处：监听内存报的是 24 KiB，Linux 的 `tee_shm` 是 `TZ_MAX_BUF_LEN` 20040 向上取整到 4 KiB，即 20 KiB。
+  - **触控正常**：`touch rebuilds lid=0 heal=0 abnormal-run=0 stylus=80 lid-skipped=0 lid-stylus=0`，`over100=0`，空闲差值 ±7。`stylus=80`：控制器确实出过 80 帧 `0x1d` 手写笔帧（用户没用笔），都被丢掉了，没进基线；这是问题记录第 2 条推断的第一条直接证据。
+  - **SHM bridge 开了之后**：内核日志里除了 watchdogd 那行以外没有 `sheng` 的失败行，`system_profiler SPAudioDataType` 有 `Speaker`；GPU、视频没单独查。
+  - **下一步建议**：给 `qtee_invoke` 记下每次回调的 `cxt`、`op`、`counts`、IO 对象号和我们的返回值（前几次即可，进 `native_devauth_stats` 和 `open failed` 那行），重新构建、征得同意后再启动一次，按看到的回调定修法。键盘壳在 `cd28` 上和以前一样约 7 分钟失灵（没验证，按机制推断），重吸可以临时恢复。
 
 - **2026-11-19 晚，用户下令"接手当前进度，然后按照 4carbon 的设计方案，逐一实现相关设计方案"**。4carbon 的两份方案：① 触控屏 `0x1d` 手写笔帧污染基线的统一修复（问题记录第 2 条），② 键盘壳 `devauth` 认证（设计文档 `docs/superpowers/specs/2026-11-19-keyboard-devauth-design.md`）。按这个顺序做。
   - **① 触控修复已实现，`cd25` 已构建（21:00），Not run on hardware**。计划 `docs/superpowers/plans/2026-11-19-touch-stylus-frames-baseline.md`，逐任务实现、逐任务复查（SDD 账本 `UniXNU-sheng/.superpowers/sdd/2026-11-19-touch-stylus-frames-baseline/progress.md`）。提交：`ShengNovatekTouch` `1b25deb`（64 字节帧头窥视、`data_type`）、`fd955f0`（`nvt_touch_rebuild` 和连续 60 帧异常自愈）；`UniXNU-sheng` `15ae29e`（合盖喂帧状态机、诊断行）、`9d82fd4` + `12b3c36`（接进触控线程、子模块指针、移植记录）、`4d406be`（整体复查后的修复：合盖期间的手写笔帧另记 `lid-stylus`、合盖期间每 3 秒重发 doze、自愈日志限频、`abnormal-run` 改名）、`a1de944`（`4d406be` 让 iPadOS 构建报 `-Werror,-Wunused-but-set-variable`，把那个计时变量收进 macOS 分支；两种编法 `rc 0` 都核对过）。
