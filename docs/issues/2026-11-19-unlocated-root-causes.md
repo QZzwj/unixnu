@@ -38,12 +38,14 @@
 
 | # | 问题 | 影响 | 状态 |
 |---|------|------|------|
-| 1 | 键盘壳吸合后约 7 分钟，键盘和触控板一起失灵 | 日常用不了键盘壳；锁屏输不了密码 | **根因已证实**（`cd24-nap` 实机 3×7=21 次未应答 `0x24` 认证锁死，`PinSleep` 小睡已证伪）；2026-11-20 按 4carbon 的 `devauth` 设计实现，在 `cd28` 里，Not run on hardware |
+| 1 | 键盘壳吸合后约 7 分钟，键盘和触控板一起失灵 | 日常用不了键盘壳；锁屏输不了密码 | **根因已证实**（`cd24-nap` 实机 3×7=21 次未应答 `0x24` 认证锁死，`PinSleep` 小睡已证伪）；2026-11-20 按 4carbon 的 `devauth` 设计实现；**`cd28` 上机没走通**：QTEE 在注册 RPMB 监听时回调 1 次后返回 1，没出令牌，失灵照旧；诊断镜像 `cd29` 待上机 |
 | 2 | 触控屏突发满屏假触点失灵（`0x1d` 手写笔帧污染基线已证实）及合盖过夜开盖假触点 | 触控彻底失灵 / 开盖像死机 | **日常突发失灵已在 `cd24-nap` 100% 证实为 `data_type == 0x1d` 手写笔帧污染前 1,948 节点基线**；合盖过夜还差合盖期基线采样一步；2026-11-19 按统一修复方案实现（过滤、合盖停喂加开盖重建、自愈），Not run on hardware |
 | 3 | 登录前 `audiomxd` 每秒约 1,900 次重复同一个失败 | 开机阶段白耗 CPU，挤掉更早的日志 | 没查 |
 | 4 | 每次开机时钟从 `2026-11-16 17:20:31` 起跑；`log show` 的时间窗查询取不全 | 早期日志时间错乱，取证容易漏 | 没查 |
 | 5 | Wi-Fi 连着时 5 GHz 扫描被固件拒绝 | 5 GHz 网络看不到或一分钟后消失 | 归档里的旧记录，可能已过时，要先复核 |
 | 6 | 日志里看到、还没分诊的两类异常 | 不明 | 没查 |
+| 7 | 系统设置侧边栏的文字标签显示成菜单栏的字（"View"、"Edit"、"File"） | 界面上的字错乱 | 没查（2026-11-20 `cd28` 用户拍到） |
+| 8 | 触控板多指手势没生效 | 不能用手势切空间、开调度中心 | 没查清：`cd28` 这次开机驱动一次都没收到 4 指以上的报告 |
 
 ---
 
@@ -70,6 +72,7 @@
 - **查重**：`UniXNU/*`、`CrossDarwin/*`、`rponeawa/*` 无 XNU 侧 `WN8030` 认证或 `devauth` 实现；社区实现仅有 Linux `hid-nanosic-wn8030.c` + Qualcomm BSD-3-Clause `quic-teec`/`minkipc`（含 `librpmbservice` `0x2000`）+ `sheng_devauth`。
 - **下一步（用户 2026-11-19 10:12 已选定）**：撤掉无效的 `keyboard-nap` 试验代码，走正路设计并实现 XNU 侧 `WN8030` 认证握手 + QTEE `devauth` 令牌计算（先交付设计文档）。
 - **实现（2026-11-20）**：按设计文档 `docs/superpowers/specs/2026-11-19-keyboard-devauth-design.md` 和计划 `docs/superpowers/plans/2026-11-19-keyboard-devauth.md` 做完，`keyboard-nap` 已撤除；镜像 `cd28`。做了什么、上机怎么验、风险见 `HANDOFF.md`"现在的状态"第一条。**Not run on hardware。**
+- **上机（2026-11-20 `cd28`，On hardware）**：认证会话停在第 3 步注册 RPMB 监听：`sheng devauth: open failed (rc -5, step 3, result 1, scm 0, callbacks 1, …)`。第 1、2 步（取 client env、开服务 87）成功，注册时 QTEE 回调 1 次后返回 1（不具体的错误）；没加载 `devauth.mbn`、没发令牌，RPMB 一条没发。壳照旧 7 次请求后失灵（吸合 17:22:23 起 7 次，到 17:27:29 停；用户 17:43:08 重吸后 4 秒登录，平板时间）。跟 Linux 逐项对照找到的唯一差别：`MAP_REGION` 回的映射对象 Linux 会给新号，我们回了内存对象自己的号。诊断镜像 `cd29`（设备仓库 `20a5e7e` 改成新号 `0x80000003`，`9b14971` 把每次回调的 cxt/op/counts/IO/OO/回答打进日志）待上机。
 
 ---
 
@@ -166,6 +169,22 @@
 - `IOUserHIDEventDriver … createEventForDigitizerCollection generates null event: dispatched input report not present in digitizer collection`：上一次开机从 06:15:57 起共 180 次，这次开机到 17:03:58 已有 20 次。服务是 `0x100000265`（"Offline HID input probe"，触控和按键共用的那个 HID 设备）。可能是报告的结构和描述符对不上。
 
 这两条只需要先判断有没有实际影响，再决定要不要细查。
+
+### 7. 系统设置侧边栏的文字标签显示成菜单栏的字
+
+**现象**（用户 2026-11-20 05:3x 用 `cd28` 时拍照）：系统设置左侧栏里，"Appearance" 那一行的字显示成 "View"，"Desktop & Dock" 那一行显示成一串竖线或 "Edit … Edit … Edit" 这样叠在一起的残字，账户那一行（头像右边）显示成 "File"。图标正常，其他行（Wi-Fi、Bluetooth、General、Displays 等）的字正常。四张照片里错的行和错成的字不完全一样：选中 "Desktop & Dock" 的那张里 "Appearance" 是对的、"Desktop & Dock" 是几道竖线；选中 "Sign in" 或 "Wi-Fi" 的几张里 "Appearance" 变成 "View"，账户行变成 "File"。错出来的字 "File"、"Edit"、"View" 正是菜单栏上的菜单名。
+
+**已知的相关记录**：`HANDOFF.md` 里 2026-11-18 用户拍到过 `Install Command Line Developer Tools` 警告窗的标题和正文是一片杂点（没查）；`cd19`/`cd20` 修过侧边栏 SF Symbol 空白（IOSurface 纹理对齐，`AdrenoMetal` `0b9ed7d`），那次是图标空白，这次是字串到别的层上。
+
+**推断（没有证据）**：文字层的内容来自另一块表面上早先画好的菜单栏文字，像是按 IOSurface 号或 GPU 地址缓存的纹理在表面释放、号被重新分配以后没有失效，新表面拿到了旧内容。要先确认：同一块侧边栏重开设置后还错不错、错的是不是总是菜单栏的字、只在设置里还是别的应用也有。
+
+### 8. 触控板多指手势没生效
+
+**现象**（用户 2026-11-20 报告，`cd28`）：触控板多指手势不起作用；用户没说具体做的是哪一种手势。
+
+**现在能做的手势**（`cd24` 起，设计 `docs/superpowers/specs/2026-11-18-touchpad-gestures-design.md`）：只有四指左滑、右滑（切换空间，发 Control+→/←）和上滑（调度中心，Control+↑）。两指滚动是普通滚动；捏合、三指拖移、四指下滑、画面跟手都没做。
+
+**`cd28` 这次开机的日志**：驱动会把开机后头几份"触点数大于 3"的触控板报告原样打进统一日志（`sheng keyboard: touchpad report (processed) with N contacts…`），每次识别出的滑动也有一行（`sheng keyboard: four-finger swipe, …`）。这次开机两种都是 0 行：驱动一次都没收到 4 指以上的报告。要分清是用户没用四指，还是这块板最多只报 3 个触点（设计里用户认可的兜底：量出来从不超过 3 就改成三指手势）。下次上机请用户四指在板上左右滑几次，再看这两行。
 
 ## 不在本文档范围（根因已定位，见 `HANDOFF.md`）
 
