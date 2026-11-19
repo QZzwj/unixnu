@@ -75,7 +75,7 @@
 10. ~~熄屏时要不要关背光~~：用户 23:0x 定了要做（"改成熄屏即关背光"），已实现，见"待解决的新增实机问题记录"第 6 条。
 11. **合盖过夜后开盖"睡死"的修法**（见"待解决的新增实机问题记录"第 7 条）：要不要先做"开盖时重建触控基线"，"卡住触点的兜底"用什么阈值；以及屏幕当时是黑的还是停在锁屏。10:3x 补：没合盖也出现过一次（第 7 条"第二次"）。4carbon 定位为手写笔扫描帧（`0x1d`）污染基线，统一修复方案（过滤 `0x1d` 帧、合盖停喂加开盖重置、异常基线自愈）写在问题记录第 2 条。**用户 10:12 定了暂时只落文档、不改触控代码**，等用户下令再做。
 12. *(已回答)* 用户 09:4x 说的"触控存在问题"是触控屏（用户 09:52 向 4carbon 报告了触控屏失灵，见问题记录第 2 条现象 A）。
-13. **键盘壳认证**：用户 10:12 定了走正路（撤掉 `keyboard-nap` 试验代码，设计并实现 XNU 侧 WN8030 认证握手加 QTEE `devauth` 令牌），先交付设计文档。设计文档还没写。动手前读问题记录第 1 条和第 5 条"认证是怎么回事"。`devauth.mbn` 是厂商固件，不能入库。
+13. **键盘壳认证**：用户 10:12 选定全内核态自闭环驱动栈 + `/private/var/ngpu/` 按需读取 `devauth.mbn` 路线（撤掉已证伪的 `keyboard-nap` 试验代码）。设计文档草稿 [`docs/superpowers/specs/2026-11-19-keyboard-devauth-design.md`](docs/superpowers/specs/2026-11-19-keyboard-devauth-design.md) 已完成并通过独立实现者视角复查，**待用户审阅批准后编写实施计划**。
 
 ## 历史在哪
 
@@ -903,4 +903,4 @@
 - **QTEE / `devauth` 前期摸底（只读公开参考资料，未改源码仓库）**：
   - 固件来源：`qcom/sm8550/sheng/devauth.mbn`（`143,448` B）已在 `UniXNU-sheng/proprietary-files.txt` 同源钉死的 `ianchb/sheng-firmware@2c1e2729a085...` 中，可沿用现有 `extract-files.py` 校验拉取至本机 `.cache/firmware/`（不入库）。
   - 链路依赖边界：对照 Linux `drivers/firmware/qcom/{qcom_scm.c,qcom_scm-smc.c,qcom_tzmem.c}`、`drivers/tee/qcomtee/` 及 Qualcomm BSD-3-Clause `qualcomm/minkipc`（`librpmbservice`、`CListenerCBO`）、`quic/quic-teec`，确认 SM8550 上计算键盘离线令牌需：① `QCOM_SCM_SVC_SMCINVOKE`（`0x06`：`INVOKE = 0x02` / `CB_RSP = 0x01`，配合 `SHM_BRIDGE` 与 `WAITQ`）；② 经 `IClientEnv_open(122)`（`IQSEEComCompatAppLoader`）加载 `devauth.mbn`；③ 注册 RPMB 回调监听器 `0x2000`（`CRegisterListenerCBO`），将 `0x101..0x103` 命令转发至 `ShengUfs` 的 RPMB WLUN `0xC4`（`SECURITY PROTOCOL IN/OUT 0xA2/0xB5`）；文件系统监听器无需实现（`0xaa00000d` 不影响返回 16 字节离线令牌）；④ 发送 128 字节 `0x2020` 请求换回 16 字节令牌并通过 `WN8030` `0x33` 帧回传键盘壳。
-  - 下一步：与用户确认 `devauth` 实施架构选型后编写设计文档 `docs/superpowers/specs/2026-11-19-keyboard-devauth-design.md`。
+  - 下一步：用户已选定“全内核态自闭环驱动栈 + `/private/var/ngpu/` VFS 按需读取 `devauth.mbn`”，设计文档已写入 [`docs/superpowers/specs/2026-11-19-keyboard-devauth-design.md`](docs/superpowers/specs/2026-11-19-keyboard-devauth-design.md) 并经独立实现者视角检查无阻塞遗留，待用户审阅确认后进入实施计划编写阶段。
