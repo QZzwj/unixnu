@@ -100,7 +100,7 @@
 - 规则：`0x24`：`++requests`；`!ready` → `++unanswered`，Nothing；否则 stage = SentInit，`++rounds`，SendInit（任何阶段都重开，含 Done：壳闲置醒来会重新要）。`0x31`：stage 不是 SentInit → Nothing；否则存 uid，stage = SentChallenge，SendS3t1。`0x32`：stage 不是 SentChallenge → Nothing；否则存 challenge，stage = WaitingToken，AskToken（调用方用 `a->gen`、`a->uid`、`a->challenge` 投递）。`wn8030_parse` 遇 `0x24`/`0x31`/`0x32` 帧把 `auth_param = frame[9]`、`uid = frame + 11`、`challenge = frame + 25` 填上（对应 kind 才填）。
 
 - [ ] **Step 1: 写失败的测试**（`wn8030_host.c` 新增，`main` 里调用）：
-  - `auth commands`：三条命令 67 字节，`out[0]==0x5c`，`out[1..8]` 等于定值头，`out[3]==0x4f`；`0x31` 的 `out[9..14]=="MIAUTH"` 且 `out[15]==0x26`；`0x32` 的 `out[9..12]=={0,0,0,2}`、`out[13..28]` 等于主机挑战、`out[29]==wn8030_sum8(out+3,26)`；`0x33` 的 `out[9..24]==token`、`out[25]==wn8030_sum8(out+3,22)`；其余字节为 0。
+  - `auth commands`：三条命令 67 字节，`out[0]==0x5c`，`out[1..8]` 等于定值头，`out[3]==0x4f`；`0x31` 的 `out[9..14]=="MIAUTH"` 且 `out[15]==0x37`（逐字节相加；设计文档原写 `0x26` 是算错了，2026-11-19 按 Linux `nanosic_wn8030_checksum8` 更正）；`0x32` 的 `out[9..12]=={0,0,0,2}`、`out[13..28]` 等于主机挑战、`out[29]==wn8030_sum8(out+3,26)`；`0x33` 的 `out[9..24]==token`、`out[25]==wn8030_sum8(out+3,22)`；其余字节为 0。
   - `auth frames parse`：构造 `0x24`（`frame[9]=0x64`）、`0x31`（`frame[11..26]=0..15`）、`0x32`（`frame[25..40]=0xa0..0xaf`）帧，断言 kind、`auth_param`、`uid`/`challenge` 指针内容。
   - `a full round`：ready=1，`0x24`→SendInit，`0x31`→SendS3t1，`0x32`→AskToken，`wn8030_auth_token(gen,0,tok)`→SendToken 且 `a.token==tok`，`sent_token` 后 stage Done、`done==1`。
   - `not ready: no answer, the next request completes`：ready=0 时 `0x24`→Nothing、`unanswered==1`；ready=1 的下一次 `0x24` 起整轮走完。
