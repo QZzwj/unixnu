@@ -1,7 +1,7 @@
 # 设计文档：小米平板 6S Pro（sheng）磁吸键盘壳 XNU 全内核态 `devauth` 认证方案
 
 - 日期：2026-11-19
-- 状态：Draft（待用户审阅确认）
+- 状态：已实现（2026-11-20，用户 2026-11-19 晚下令按 4carbon 的方案实现；计划 `docs/superpowers/plans/2026-11-19-keyboard-devauth.md`；Not run on hardware）
 - 目标环境：小米平板 6S Pro（`sheng`，SM8550，12 GiB 本机配置及 8 GiB 通用配置），UniXNU `macos-27.3-26C5035r`（核心代码兼容 `ipados-27.0.1-24A446`）
 - 涉及仓库与范围：
   - `UniXNU-sheng/drivers/ShengUfs`（子模块）：`RootCommands.h`、`NativeUfs.cpp` 及主机单测（新增仅内核内部调用的窄 UFS 描述符查询与 RPMB WLUN `0xC4` 帧收发接口）

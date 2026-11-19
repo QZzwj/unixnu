@@ -38,7 +38,7 @@
 
 | # | 问题 | 影响 | 状态 |
 |---|------|------|------|
-| 1 | 键盘壳吸合后约 7 分钟，键盘和触控板一起失灵 | 日常用不了键盘壳；锁屏输不了密码 | **根因已证实**（`cd24-nap` 实机 3×7=21 次未应答 `0x24` 认证锁死，`PinSleep` 小睡已证伪；用户定走 `devauth` 正路） |
+| 1 | 键盘壳吸合后约 7 分钟，键盘和触控板一起失灵 | 日常用不了键盘壳；锁屏输不了密码 | **根因已证实**（`cd24-nap` 实机 3×7=21 次未应答 `0x24` 认证锁死，`PinSleep` 小睡已证伪）；2026-11-20 按 4carbon 的 `devauth` 设计实现，在 `cd28` 里，Not run on hardware |
 | 2 | 触控屏突发满屏假触点失灵（`0x1d` 手写笔帧污染基线已证实）及合盖过夜开盖假触点 | 触控彻底失灵 / 开盖像死机 | **日常突发失灵已在 `cd24-nap` 100% 证实为 `data_type == 0x1d` 手写笔帧污染前 1,948 节点基线**；合盖过夜还差合盖期基线采样一步；2026-11-19 按统一修复方案实现（过滤、合盖停喂加开盖重建、自愈），Not run on hardware |
 | 3 | 登录前 `audiomxd` 每秒约 1,900 次重复同一个失败 | 开机阶段白耗 CPU，挤掉更早的日志 | 没查 |
 | 4 | 每次开机时钟从 `2026-11-16 17:20:31` 起跑；`log show` 的时间窗查询取不全 | 早期日志时间错乱，取证容易漏 | 没查 |
@@ -69,6 +69,7 @@
   - 认证帧 `38802401` 后跟参数首字节 `0x00`（`00 30`）对应 `hid-nanosic-wn8030.c:749` 注释的初始认证请求（`0x0/0x1 - init auth`），`0x64`（`64 94`）对应每分钟一次的重复请求（`0x64 - repeat request auth`）。
 - **查重**：`UniXNU/*`、`CrossDarwin/*`、`rponeawa/*` 无 XNU 侧 `WN8030` 认证或 `devauth` 实现；社区实现仅有 Linux `hid-nanosic-wn8030.c` + Qualcomm BSD-3-Clause `quic-teec`/`minkipc`（含 `librpmbservice` `0x2000`）+ `sheng_devauth`。
 - **下一步（用户 2026-11-19 10:12 已选定）**：撤掉无效的 `keyboard-nap` 试验代码，走正路设计并实现 XNU 侧 `WN8030` 认证握手 + QTEE `devauth` 令牌计算（先交付设计文档）。
+- **实现（2026-11-20）**：按设计文档 `docs/superpowers/specs/2026-11-19-keyboard-devauth-design.md` 和计划 `docs/superpowers/plans/2026-11-19-keyboard-devauth.md` 做完，`keyboard-nap` 已撤除；镜像 `cd28`。做了什么、上机怎么验、风险见 `HANDOFF.md`"现在的状态"第一条。**Not run on hardware。**
 
 ---
 
