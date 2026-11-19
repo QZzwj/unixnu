@@ -8,6 +8,12 @@
 
 ## 现在的状态
 
+- **`cd30-s2` 正在平板上跑，键盘壳认证第一次在实机上走通**（用户 2026-11-20 06:0x 说"进fastboot了"，06:03:51 `fastboot boot`，只从内存启动；启动前槽位 a、重试次数 6、`slot-unbootable:a: no`、4324 mV；镜像哈希核对 `3a838ee7`；开机 44 秒 SSH 通）。On hardware，统一日志（平板时钟开机时从 17:20 起跑，之后校正到真实时间 14:0x）：
+  - `listener memory at 8d500c000, 24576 bytes` → `callback 1: cxt 80000000 op 0 counts 1110 ob 20 io 80000002 oo 80000003 answer 0`（注册时 QTEE 的那一次回调就是 `MAP_REGION`，要 20 字节，我们答 0、回新号）→ `client env and RPMB listener open (callbacks 1)` → `firmware read (bytes 143448)` → `application loaded (ms 24)`。**`cd28` 的注册失败由映射对象改用新号修好**（OB 长度 QTEE 要的就是 20，那处改动这次没起作用；探测注册没触发）。
+  - 壳的第一次请求（`00300000`，17:21:17.587）早于服务就绪（17:21:17.763），没被应答；第二次（`64940000`，14:06:13.349）起完整握手：`0x31` UID 帧、`0x32` 挑战帧、`RPMB of 32768 sectors, 64 frames per command`、`callback 2: cxt 80000001 op 0 counts 4020 ob 16`（RPMB 读 1 次）、`token (gen 1, ms 10, callbacks 2, rpmb reads 1 writes 0 errors 0)`、`cover authenticated (gen 1, ms 33, auth 4)`。RPMB 只读 1 次、没写、没错，UFS 没出状况。
+  - 日志小毛病：`0x31`、`0x32` 帧也按 `cover asks for authentication` 打出来了（`auth 2`、`auth 3`），措辞不准，不影响功能。
+  - **还在验**：壳是否真的接受（之后不再有 `64940000` 请求、7 分钟后键盘和触控板还能用）。
+
 - **`cd30` 诊断镜像已构建（2026-11-20 05:53），待用户同意后启动（取代 `cd29`，`cd29` 不用）** `UniXNU/out/flash/boot-v4-payload.bigwin-cd30-s2.img`（`3a838ee7`，载荷 `69d86613`，只加 `enable-jobs=com.openssh.sshd`；基础载荷 `7da7a748`，内核 `64a70c22`）。构建 05:48:43–05:53:23，退出码 0，日志 `UniXNU/out/build-logs/cd30-build.log` 里 warning 和 error 0 处；溯源 `cd30.json`、`cd30-images.json`：和 `cd28` 比输入只有设备仓库头不同（`9232ad3` → `cb47f56`）。四行新字符串都在内核 `__TEXT,__cstring`。用户 05:2x 说"好，去做诊断镜像"。计划 `docs/superpowers/plans/2026-11-20-devauth-callback-diagnostics.md`。设备仓库提交：
   - `20a5e7e`、`16a818d`：`MAP_REGION` 照 Linux 回答：每次回一个新的映射对象号（从 `0x80000003` 往上，`0x80000100` 以下；`cd28` 回的是内存对象自己的号 `0x80000002`），OB 保留 QTEE 给的长度、只填前 20 字节（`cd28` 把长度改成 20，Linux 不改）。这是对照 Linux 找到的两处差别，都不是已证实的原因。
   - `9b14971`、`16a818d`：`qtee_invoke` 记会话前 8 次回调（cxt、op、counts 原样，QTEE 给的第一个 OB 长度，第一个 IO 号、回写的 OO 号、回答），探针每步之后打 `sheng devauth: callback N: cxt … op … counts … ob … io … oo … answer …`；开会话前打 `sheng devauth: listener memory at …, … bytes`。
