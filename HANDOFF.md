@@ -41,6 +41,8 @@
   - **桌面壁纸黑屏**：已完成实机日志、`JetsamEvent` 与窗口栈采集并 100% 定位两段式根因——**一段（内存暴涨被杀）：锁屏播放 4K 10-bit HEVC 动态壁纸超过约 15–30 秒后，`QcomIris` 的 `VtHost.cpp` 因 `s->known[48]` 固定 48 槽上限丢弃第 49 个 `IOSurfaceID` 缓存，二次复用触发 `SurfaceLookup` `-536870206`（`stage 41`）并误置位 `s->holder` 永久旁路正常查找，转走 macOS 27 下返回空结果的 selector `0x22`（`stage 40`），且 `takeSurface` / `emitFrame` 在 `!s->replyHasSurface` 时未发 `Dfub`（`forgetSurfaces`）归还缓冲，导致每帧失控泄漏多个 `23.91 MiB` 4K P010 `IOSurface` 直至 `WallpaperAerialsExtension` 涨到 `12.25 GiB`（`3,211,637` 页）被 XNU Jetsam（`vm-pageshortage`）强杀；二段（桌面残留纯黑）：进程被杀 2 秒后解锁回桌面，`WallpaperAgent` 判定壁纸配置未变（`Computed lifecycle action nothing`）未拉起扩展，向死连接发属性更新报 `NSCocoaErrorDomain (4099)` 后释放离屏过渡窗口 `420`，桌面底层仅剩空的 `WindowManager` `"Wallpaper"` 容器窗口（`wid = 37`）而呈纯黑**；**代码修复尚未实施**。
   - **磁吸键盘壳静默久后键盘与触控板同时失灵、分离重吸即恢复**：原先记的四层机制逐条核对过，成立的是"日志进不了统一日志"（`d8e8165` 把格式串挪出了 `__TEXT`）；"壳在位时链路断过不重发输入状态"是真的代码缺口，但没有证据说明这几次失灵就是它；"`0xe4` 供电不刷新"和"保活盲读、命令无间隔"两条不成立。四处改动已提交并编进 `cd21`，主机测试和内核单独编译通过；`cd21` 21:22 上机，日志和计数器两项看到了预期的现象，**但失灵在开机后 6–8 分钟复现了，和静默无关，四处改动没有治好**。现场指向键盘壳的认证没人应答（上游的记录里本来就写着认证未实现），还没证明。详见第 5 条。
 
+- **根因还没定位的问题集中写在 [`docs/issues/2026-11-19-unlocated-root-causes.md`](docs/issues/2026-11-19-unlocated-root-causes.md)**（2026-11-19 09:4x，用户要交给 4carbon 定位）：键盘壳约 7 分钟失灵（含 `cd24-nap` 头 20 分钟的新线索）、合盖过夜后开盖的触控假触点（还差一步没证实）、登录前 `audiomxd` 循环、开机时钟从 11-16 起跑和 `log show` 时间窗取不全、Wi-Fi 5 GHz 扫描被拒（旧记录）、两类没分诊的日志异常。定位有结果写回那份文档对应条目和这里。
+
 ## 接手时先做
 
 1. 读本文件和 `CLAUDE.md`。
@@ -480,7 +482,7 @@
 - **怎么验**（要用户动手，读诊断是只读的）：
   1. 合盖 30 分钟以上。合着的时候远程读 `sysctl -n kern.unixnu_touch_diag | head -4`：有 `slot` 行，说明触控核心在跟踪盖子；`reference-frames` 在涨，说明基线在被带偏。
   2. 开盖后马上读一次：有没有不抬起的 `slot` 行，`over300` 是不是很大。复现出来就能定是第 2 步的哪一种原因。修复上机后，同样的步骤应当看不到不抬起的触点。
-- **顺带发现的另一个问题（和睡死无关）**：每次开机、用户登录之前，`audiomxd` 每秒约 900 次重复"`audioaccessoryd died` → 去连 → `No user logged in` → 放弃"。上一次开机 05 点那一小时打了 156 万行，这次开机登录前 3 分钟打了 134 万行。登录后停止。它在开机阶段白耗 CPU，还会把统一日志里更早的记录挤掉。原因没查。
+- **顺带发现的另一个问题（和睡死无关）**：每次开机、用户登录之前，`audiomxd` 每秒约 1,900 次重复"`audioaccessoryd died` → 去连 → `No user logged in` → 放弃"。上一次开机 05 点那一小时打了 156 万行；这次开机取到的头 88 秒（登录前）打了 134 万行，约每秒 15,000 行。（09:4x 更正：先前写的"每秒约 900 次""登录前 3 分钟"是按 3 分钟估的，取到的实际是 88.3 秒。）登录后停止。它在开机阶段白耗 CPU，还会把统一日志里更早的记录挤掉。原因没查，已写进 `docs/issues/2026-11-19-unlocated-root-causes.md` 第 3 条。
 - **`cd24-nap` 的早期观察**（只是开机头几分钟，不是结论，见第 5 条）：17:04:19 起键盘壳每分钟一次认证请求（`cover asks for authentication`）。17:07:18 第一次睡眠试验（`nap, the controller asleep for 500 ms (frames 132, auth 4)`）后 17:07:19 出现 `cover attached again`，17:07:21 认证请求又开始。
 
 ## 接下来
