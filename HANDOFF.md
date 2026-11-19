@@ -896,3 +896,11 @@
 - **4carbon 的结果**：另一个会话 09:52–10:12 在 `cd24-20261119-0952/` 取证，改写了问题记录第 1、2 条（键盘壳 3×7 次认证锁死；触控屏是 `0x1d` 手写笔帧污染基线）。用户 10:12 定了：键盘壳走 `devauth` 正路、先出设计；触控暂时只落文档。截至 10:35，那份文档的改动还没提交；我没替它提交。
 - **同一时段另一个会话**提交了 `2eb266a`（苹果触控板跟手方案 A 的设计和计划，见"等用户定的"第 9 项）。
 - **没做的**：四指手势上机验收（第 9 项的清单）；手势计划（`docs/superpowers/plans/2026-11-18-touchpad-gestures.md`）第 4 个任务第 6 步（上机）还开着，SDD 账本在 `UniXNU-sheng/.superpowers/sdd/2026-11-18-touchpad-gestures/progress.md`；`keyboard-nap` 代码撤除和 `devauth` 设计都没开始。
+
+### 2026-11-19 09:52–10:3x `cd24-nap` 触控失灵与键盘壳失灵根因定位落盘及 `devauth` 方案摸底
+
+- **问题记录落盘提交**：将 `cd24-nap` 实机取证证实的两项根因（① 键盘壳内 MCU `0x38` 每轮 `1×0030 + 6×6494` 共 7 次未应答 `0x24` 认证后锁死，3 轮共 `auth = 21`，实机证伪 `PinSleep` `keyboard-nap`；② 触控屏 `frame[257 + 0x38] == 0x1d` 手写笔扫描帧未过滤进入 `nvt_touch_process`，将前 `1,948` 个节点 `row 0, col 0 .. row 32, col 27` 基线拉至 `0` 及帧尾负值，切回普通触控帧瞬间打满 12 槽令 `quiet = 0` 永久死锁）及统一修复方案写入 [`docs/issues/2026-11-19-unlocated-root-causes.md`](docs/issues/2026-11-19-unlocated-root-causes.md)。
+- **QTEE / `devauth` 前期摸底（只读公开参考资料，未改源码仓库）**：
+  - 固件来源：`qcom/sm8550/sheng/devauth.mbn`（`143,448` B）已在 `UniXNU-sheng/proprietary-files.txt` 同源钉死的 `ianchb/sheng-firmware@2c1e2729a085...` 中，可沿用现有 `extract-files.py` 校验拉取至本机 `.cache/firmware/`（不入库）。
+  - 链路依赖边界：对照 Linux `drivers/firmware/qcom/{qcom_scm.c,qcom_scm-smc.c,qcom_tzmem.c}`、`drivers/tee/qcomtee/` 及 Qualcomm BSD-3-Clause `qualcomm/minkipc`（`librpmbservice`、`CListenerCBO`）、`quic/quic-teec`，确认 SM8550 上计算键盘离线令牌需：① `QCOM_SCM_SVC_SMCINVOKE`（`0x06`：`INVOKE = 0x02` / `CB_RSP = 0x01`，配合 `SHM_BRIDGE` 与 `WAITQ`）；② 经 `IClientEnv_open(122)`（`IQSEEComCompatAppLoader`）加载 `devauth.mbn`；③ 注册 RPMB 回调监听器 `0x2000`（`CRegisterListenerCBO`），将 `0x101..0x103` 命令转发至 `ShengUfs` 的 RPMB WLUN `0xC4`（`SECURITY PROTOCOL IN/OUT 0xA2/0xB5`）；文件系统监听器无需实现（`0xaa00000d` 不影响返回 16 字节离线令牌）；④ 发送 128 字节 `0x2020` 请求换回 16 字节令牌并通过 `WN8030` `0x33` 帧回传键盘壳。
+  - 下一步：与用户确认 `devauth` 实施架构选型后编写设计文档 `docs/superpowers/specs/2026-11-19-keyboard-devauth-design.md`。
