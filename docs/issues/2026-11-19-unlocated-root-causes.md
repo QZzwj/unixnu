@@ -115,8 +115,8 @@
 - 第 1 项：帧头窥视扩到 64 字节，`data_type == 0x1d` 的帧在窥视后和整帧读完后各查一次，都不进 `nvt_touch_process`（`ShengNovatekTouch` `1b25deb`，`UniXNU-sheng` `9d82fd4`、`12b3c36`）。**没发 `nvt_set_custom_cmd(c, 0x04, 0)`**：查过 `xiaomi-sheng-thp` 和能找到的 NT36532E Linux 驱动，没有任何来源说明 `0x04` 命令的含义，往触控固件发未经证实的命令风险大于收益；过滤已足以挡住手写笔帧。手写笔帧不触发抬起（参考实现遇到它只衰减手掌状态）。
 - 第 2 项：合盖时（macOS，跟键盘探针的盖子状态）第一帧发一次"全部抬起"，之后的帧只窥视不读不喂；开盖第一帧调 `nvt_touch_rebuild()` 重采 72 帧中位数基线（保留诊断计数器，不用会清零计数器的 `nvt_touch_reset()`）。合盖期间照旧 3 秒后发 doze 命令。
 - 第 3 项：阈值取得比方案保守，防手掌误判：连续 60 帧满足"`<= -1000` 的节点 `>= 300` 个"或"`|delta| >= 1000` 的节点 `>= 960` 个（面板 40%）"或"12 个槽位全被占"之一，就重建；重建那一帧返回 0 个触点（系统收到抬起）（`ShengNovatekTouch` `fd955f0`）。主机测试覆盖了现象 A 的毒化基线、高于面板的基线、必须连续、手掌和十指 3 秒不误判、计数器保留。
-- 诊断：`kern.unixnu_touch_diag` 多一行 `touch rebuilds lid=… heal=… abnormal=… stylus=… lid-skipped=…`（只在处理过的帧上取快照，合盖期间或纯手写笔帧期间读会超时）；日志 `sheng touch: reference rebuilt after the lid opened …`、`sheng touch: reference rebuilt, 60 frames far off the panel …`。
-- 主机测试、单独编译通过；镜像见 `HANDOFF.md`。**Not run on hardware。** 现象 B 是不是同一原因，等上机看合盖期间 `stylus` 计数涨不涨。
+- 诊断：`kern.unixnu_touch_diag` 多一行 `touch rebuilds lid=… heal=… abnormal-run=… stylus=… lid-skipped=… lid-stylus=…`（只在处理过的帧上取快照，合盖期间或纯手写笔帧期间读会超时）；日志 `sheng touch: reference rebuilt after the lid opened …`、`sheng touch: reference rebuilt, 60 frames far off the panel …`。
+- 主机测试、单独编译通过；镜像见 `HANDOFF.md`。**Not run on hardware。** 现象 B 是不是同一原因，等上机看合盖期间 `lid-stylus` 计数涨不涨（合盖期间的帧只窥视不读，手写笔帧记在 `lid-stylus`，不进 `stylus`）。
 
 ---
 
