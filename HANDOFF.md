@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-19 08:52
+更新时间：2026-11-19 09:30
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -8,7 +8,8 @@
 
 ## 现在的状态
 
-- **`cd24` 已构建，两个镜像，都没上过机，等用户当次同意再启动**（2026-11-19 08:51 打好，取代 `cd23`）。它是 `cd23` 加四指手势（`UniXNU-sheng` `733eef0`…`68784b5`，见"等用户定的"第 9 项），构建记录里和 `cd23` 不同的只有设备仓库的提交（`d680bc8` → `68784b5`）；内核参数、组件、内核补丁、工具链、固件、根卷策略逐项相同。内核 `cc169aad`，基础载荷 `973a9a1d`；`data.dbr`（`39f9ad3f`）、`boot-bigwin.img`（`a0a9f8aa`）、固件段（`e8c690a1`）没变。构建日志 `UniXNU/out/build-logs/cd24-build.log`：退出码 0，warning 和 error 0 处；溯源 `UniXNU/out/provenance/cd24-build.json`、`cd24-images.json`。`four-finger swipe`、`touchpad report (processed) with`、`nap, the controller asleep` 和 `cd23` 的三条背光日志串都在 `com.apple.kernel:__TEXT,__cstring`。构建报告里 `KeyboardCover.cpp`、`Wn8030.c/.h`、`KeyboardProbe.cpp`、`KeyboardService.h`、`LegacyDisplayProbe.cpp`、`LidClamshell.h`、`NativeLegacyDisplay.cpp` 的源哈希和工作区逐个一致，`KeyboardCover.cpp` 在完整构建里编过了。
+- **`cd24-nap` 正在平板上跑**（用户 2026-11-19 约 09:00 说"启动cd24-nap"，09:02 `fastboot boot`，只从内存启动；启动前槽位 a、重试次数 6、a 和 b 都没被标为不可启动、4342 mV；开机约 1 分钟 SSH 就通了）。上一次开机（`cd21-s2`）合盖过夜后开盖"睡死"，日志已取、机制已定位，见"待解决的新增实机问题记录"第 7 条。手势、键盘壳、背光的上机检查还没做。
+- **`cd24` 已构建，两个镜像**（2026-11-19 08:51 打好，取代 `cd23`）。它是 `cd23` 加四指手势（`UniXNU-sheng` `733eef0`…`68784b5`，见"等用户定的"第 9 项），构建记录里和 `cd23` 不同的只有设备仓库的提交（`d680bc8` → `68784b5`）；内核参数、组件、内核补丁、工具链、固件、根卷策略逐项相同。内核 `cc169aad`，基础载荷 `973a9a1d`；`data.dbr`（`39f9ad3f`）、`boot-bigwin.img`（`a0a9f8aa`）、固件段（`e8c690a1`）没变。构建日志 `UniXNU/out/build-logs/cd24-build.log`：退出码 0，warning 和 error 0 处；溯源 `UniXNU/out/provenance/cd24-build.json`、`cd24-images.json`。`four-finger swipe`、`touchpad report (processed) with`、`nap, the controller asleep` 和 `cd23` 的三条背光日志串都在 `com.apple.kernel:__TEXT,__cstring`。构建报告里 `KeyboardCover.cpp`、`Wn8030.c/.h`、`KeyboardProbe.cpp`、`KeyboardService.h`、`LegacyDisplayProbe.cpp`、`LidClamshell.h`、`NativeLegacyDisplay.cpp` 的源哈希和工作区逐个一致，`KeyboardCover.cpp` 在完整构建里编过了。
   - `UniXNU/out/flash/boot-v4-payload.bigwin-cd24-s2.img`（`a5467426`，载荷 `99560c72`）：默认版。
   - `UniXNU/out/flash/boot-v4-payload.bigwin-cd24-nap.img`（`efff2c1f`，载荷 `62c0d104`）：多 `keyboard-nap=300`。**建议启动这个**，一次开机验四指手势、键盘壳的认证日志和睡眠试验、进度条、熄屏关背光。
   - 构建经过：2026-11-19 00:5x 第一次构建在最前面的运行时步骤（`build-boot-runtime.py`，内核之前）被 Claude Code 以"系统内存严重不足"为由停掉（可用内存 19%，开着 Xcode 的 `clangd` 后台索引和 Cursor），没有自动重启。之后外置盘 `12873` 断开过，构建映像还挂在系统里、卷已卸下。用户 08:4x 说重新构建、接回硬盘后：弹出断开的旧映像，重新挂载，`diskutil verifyVolume` 通过，`cd23` 两份溯源记录里的产物哈希全部一致（被停的那次没写到内核和载荷）；可用内存 43%，08:45 重新构建，约 4 分钟完成。
@@ -59,10 +60,11 @@
    - Xcode 安装体验（用户 2026-11-18 19:0x 问的）：调研结果和三个做法在"记录"里 19:00 那一条，等用户选做法、确认 Xcode 本体走 `.xip` 还是 App Store。没定之前不改种子脚本和启动任务。
    - **Apple ID 登录方案与实施计划（均已确认，待用户下令开工）**：设计文档 [`docs/superpowers/specs/2026-11-18-apple-id-login-design.md`](docs/superpowers/specs/2026-11-18-apple-id-login-design.md) 与 5 任务实施计划 [`docs/superpowers/plans/2026-11-18-apple-id-login.md`](docs/superpowers/plans/2026-11-18-apple-id-login.md) 均已获用户确认；用户指定本轮只交付方案与计划文档、暂不写代码，下次推进时直接从计划 Task 1 开工。
 6. *(已解决)* 启动 `cd21-s2` 的同意：用户 2026-11-18 21:19 说"进fastboot了"，21:22 说"同意启动 cd21-s2"，随即启动。重启前的 `sudo dmesg` 没有取（用户直接进了 fastboot），`cd20` 那次开机里键盘壳的状态帧没留下来，见第 5 条"上机"。
-7. **启动 `cd24` 的同意**（取代 `cd23` 和更早的 `cd22`，建议 `cd24-nap`；手势按第 9 项的上机清单，下面这段是为 `cd22` 写的，键盘壳部分照旧适用，熄屏和亮点按第 6 条"上机怎么验"）**原文：启动 `cd22` 的同意**（`fastboot boot`，只从内存启动；启动前照例读槽位和重试次数）。建议启动 `cd22-nap`。启动后请用户正常用键盘壳 15 分钟以上，失灵了说一声、先别重吸。原先请用户做的"重吸后每半分钟动一下触控板"到 22:17 采样结束都没有发生（吸合次数一直是 1），`cd22` 的日志能给出同样的信息，不用单独再做。在那之前想用键盘的话重吸一次即可，约 7 分钟后会再失灵。
+7. *(已同意，2026-11-19 09:02 启动了 `cd24-nap`)* **启动 `cd24` 的同意**（取代 `cd23` 和更早的 `cd22`，建议 `cd24-nap`；手势按第 9 项的上机清单，下面这段是为 `cd22` 写的，键盘壳部分照旧适用，熄屏和亮点按第 6 条"上机怎么验"）**原文：启动 `cd22` 的同意**（`fastboot boot`，只从内存启动；启动前照例读槽位和重试次数）。建议启动 `cd22-nap`。启动后请用户正常用键盘壳 15 分钟以上，失灵了说一声、先别重吸。原先请用户做的"重吸后每半分钟动一下触控板"到 22:17 采样结束都没有发生（吸合次数一直是 1），`cd22` 的日志能给出同样的信息，不用单独再做。在那之前想用键盘的话重吸一次即可，约 7 分钟后会再失灵。
 8. **键盘壳认证：用户 23:3x 问"键盘壳的修复在什么时候开始做"，23:3x 起开始调研认证这条正路；调研没有产出**。后台调研的子代理读了公开源码和文档（没碰平板、没下载固件），写报告时被安全检查拦下，报告没写出来（2026-11-19 00:0x），它没有重试被拦的内容，我也没有。这条路怎么往下走由用户定。睡眠试验（现在在 `cd24-nap` 里）照旧等用户同意启动。
 9. **触控板手势：用户定了"先做能切换就行"，代码已完成并通过复查，没上机**。设计 `docs/superpowers/specs/2026-11-18-touchpad-gestures-design.md`，计划 `docs/superpowers/plans/2026-11-18-touchpad-gestures.md`。`UniXNU-sheng` 本地 `main` 新增：`733eef0`（识别器）、`f8f45aa`（拼快捷键报告）、`dab2ea8`（接进键盘壳设备）、`b3b0a22`、`8842442`（整体复查后的修复：只在三个槽位都是按着的手指时开始和计位移、触点数 0 的后续报告不结束滑动、按住的鼠标键在滑动开始时放开、拒发时日志写 not sent、诊断补记滑动结束时的报告）、`68784b5`（移植记录，校验通过）。主机测试：`PASS WN8030: 5588 checks`、`PASS keyboard HID (iPadOS): 5200 checks`（没变）、`(macOS): 5150 checks`、`PASS log formats: 35`、`PASS keyboard service: 181 checks`；`Wn8030.c` 单独编译 `rc 0`；`KeyboardCover.cpp` 只能靠完整构建编，`cd24` 的完整构建编过了（退出码 0，见"现在的状态"）。**Not run on hardware。** 上机要看的：① 四指左、右、上滑各 3 次，屏幕切换和日志 `sheng keyboard: four-finger swipe, …` 行；② 诊断行 `sheng keyboard: touchpad report (processed) with N contacts`：四指时触点数是否大于 3、有没有触点数 0 的后续报告、抬手时报告长什么样；量出来触点数从不超过 3 就按设计改三指；③ 四指放着不动时还有没有报告（关系到 60 ms 规则会不会在一次触摸里触发两次）；④ 手掌搭在板上、两指或三指滚动，不能误切屏；⑤ 系统认不认"立刻按下又松开"的 Control+方向键；⑥ 手指一根根抬起时不漏出滚动。
 10. ~~熄屏时要不要关背光~~：用户 23:0x 定了要做（"改成熄屏即关背光"），已实现，见"待解决的新增实机问题记录"第 6 条。
+11. **合盖过夜后开盖"睡死"的修法**（见"待解决的新增实机问题记录"第 7 条）：要不要先做"开盖时重建触控基线"，"卡住触点的兜底"用什么阈值；以及屏幕当时是黑的还是停在锁屏。
 
 ## 历史在哪
 
@@ -442,6 +444,44 @@
   - 提交：`UniXNU-sheng` 本地 `main` `d680bc8` `feat(display): turn the backlight off while the display is off`（没推送）。
   - 验证：主机测试先看失败（`lid_backlight_dark` 多一个参数、`lid_display_from_swap` 不存在时编译失败），实现后 `python3 scripts/check-lid-clamshell-host.py`：`checks 71`、`PASS: lid clamshell host tests`；`check-log-formats.py` `PASS log formats: 33 IOLog calls pass a literal format`；`check-keyboard-service-host.py` `PASS keyboard service: 181 checks`；`check-touch-lid-host.py` 通过。单独编译 `AppleARMBacklight.cpp`、`LegacyDisplayProbe.cpp` 都是 `rc 0`，`LegacyDisplayProbe.o` 里 `_sheng_backlight_display` 是弱引用、按 C 名字链接。**Not run on hardware。**
   - 上机怎么验：熄屏（等 10 分钟或用户同意后 `pmset displaysleepnow`）后日志里有 `sheng backlight: display off, panel dark`，`ioreg -r -k backlight-control` 的亮度值不变（发布的是要求的亮度，不是写进面板的），暗处看屏幕不发灰；点一下屏幕或按键，有 `display on, panel waits for its frames` 和 `panel back to its level N ms after the wake or the display coming on, M frames shown`，N 应该在几十到几百毫秒，屏幕直接亮出桌面，没有先黑一下或彩条。再试一次合盖、开盖，和整机睡眠（如果打开了 `platform-sleep`）各一次。
+
+### 7. 合盖过夜后开盖，平板像"睡死"了（日志已取、机制已定位到触控基线；代码没改，方案待用户定）
+
+- **现象**（用户 2026-11-19 约 09:00，原话："平板睡眠睡了一晚上睡死了"）。平板跑的是 `cd21-s2`（2026-11-18 21:22 起）。用户随后让平板进了 fastboot，09:02 启动 `cd24-nap`。屏幕当时是黑的还是停在锁屏，用户没说，要问。
+- **取证**（09:03–09:25，只读：`pmset -g log`、`log show`、`/Library/Logs/DiagnosticReports`、`kern.unixnu_touch_diag`）。原始日志在 `UniXNU/out/boot-logs/cd24-20261119-0902/`（git 忽略，不进仓库）：`pmset-log.txt`、`prevboot-15-16.log`（上一次开机 15–16 点除 `audiomxd` 外的全部日志）、`prevboot-15-16-tail.log`（16:42:30 起）、`prevboot-kernel.log`（上一次开机全部内核日志，去掉 overload 行）。
+  - 取法的坑：`log show --start` 设在上一次开机末尾附近（如 `16:40`、`16:42:30`）时，几乎取不到那次开机的行（只返回这次开机的，或者只返回几行）；从 `05:00` 起取再在本机按时间筛才完整。原因没查。
+  - 平板时钟是太平洋时间（-0800），加 16 小时是这台 Mac 的时间。下面写的是平板时间。
+- **时间线**（上一次开机）：
+  - 08:22:54 亮屏，08:22:56 合盖（`sheng keyboard: lid closed`、`sheng backlight: lid closed, panel dark`、`PMRD: Clamshell closed`）。系统没睡（`sleep 0`，这次开机没有任何 Sleep/Wake 记录），08:33:05 熄屏。16:18:46 从外接电源换到电池（电量 100%）。
+  - 合盖期间（08:22:56–16:42:35）系统一个触点都没收到。这是合盖闸门（`package/TouchLid.h`）丢掉的结果，不说明面板没报。
+  - 16:42:36.006 开盖：`lid open`、`panel back to its level`，显示上电（`request_power_change … powerstate 1`）。16:42:36.111 WindowServer 广播 `Did Wake`，16:42:36.125 锁屏显示密码框（`showPasswordFieldMakingFirstResponder: 1`），锁屏的 4K 动态壁纸开始解码（`vt: session 7`，到 16:43:30 解了 1641 帧，正常结束后接着 `session 8`）。
+  - **16:42:36.008，开盖后 2 毫秒，触点编号 9、11、12 在同一毫秒按下**。之后 80 秒里 12 个编号反复按下、抬起，每个约 40 次。WindowServer 的 `[100000265] contact N presence` 行，16:42 那一分钟 260 次按下、16:43 那一分钟 142 次；内核同时报了 9102 次 `IOUserHIDEventDriver … IOHIDTransducerState overload`，WindowServer 报了 4792 次 `hid_event_callback: Invalid event type: 11`。对照：早上几次正常使用时每分钟 1–15 次按下，没有 overload。
+  - 16:42:58 按下、16:43:02 松开一个特殊键（`sessionInterrupt`，是电源键，按了约 4 秒）。键盘壳一个键也没送进来。`cd21` 的键盘壳开机后几分钟就失灵，见第 5 条。
+  - 16:43:55.132 是上一次开机的最后一行日志。之前每秒照常有几百行：WindowServer、壁纸、`launchd` 拉起服务，没有任何卡住的迹象。没有内核崩溃报告；没有内存紧张（没有 jetsam、内存压力或 `SurfaceLookup` 失败的行）。日志是突然断的，和用户强制重启进 fastboot 的时间对得上（Mac 时间 08:43:55，用户 09:00 前后说平板在 fastboot）。
+- **结论**：
+  - 系统没有死，也没睡。开盖后显示和锁屏在软件上都是好的。
+  - 问题是开盖瞬间触控屏进入了满屏假触点的状态，并且一直没恢复；同时键盘壳早已失灵，输不了密码。用户看到的就是一台叫不醒、点不动的平板。
+  - 屏幕当时物理上亮没亮，日志证明不了，要问用户。
+  - PR #111（用户 11-16 开的，就是现在的合盖闸门）记过：假触点涌进 WindowServer 时它占到 99.7% CPU 并停止响应，SSH 照常工作。这次开盖后 WindowServer 80 秒写了 11113 行，同一类现象。
+- **机制**（代码对照，`UniXNU-sheng` `68784b5`）：
+  1. 合盖时触控线程不停：每一帧照样读、照样进 `nvt_touch_process`（`package/TouchProbe.cpp` 第 971 行）。闸门只在 `publish()` 里把结果丢掉（`TouchProbe.cpp` 第 455–465 行）。`TouchLid.h` 开头写着：合盖时盖子贴在玻璃上，面板每秒约 120 次报出最多 10 个忽隐忽现的触点。
+  2. 基线（`reference`）只在连续 `NVT_REFERENCE_SETTLE`（8）帧没有任何手指和手掌之后才跟着面板走，每帧走差值的 1/32（`drivers/ShengNovatekTouch/NvtTouchCore.c` 第 365–380 行；这是 `cd20` 的 `0b392ed`，上游收成了 `988239b`）。合盖 8 小时里，盖子的触点忽隐忽现，每次空出 8 帧基线就朝"盖子压在玻璃上"的读数挪一点，几个小时积累下来，基线变成了"盖着盖子"的样子。
+  3. 开盖、盖子拿开，各节点相对这条错的基线出现大片正差值，到处都是"手指"（12 个触点槽 `NVT_SLOTS` 全占满，多于系统接受的 10 个，所以报 overload）。只要有触点，基线就一动不动，于是假触点永远消失不了。开盖本身不会重置触控核心：闸门只是重新放行。
+  4. 06:15 那次合盖只有 1.3 秒，基线来不及被带偏，开盖正常。
+  - 第 2 步"基线是被盖子一点点带偏的"是按代码推出来的。另一种可能是 8 小时的温漂（第 2 条记过：开机约 2 小时后会出固定位置的假触点），再加上换到电池时的接地变化。两种都会落到第 3 步，修法相同。下面的复现能分清是哪一种。
+- **查过，没有**（09:2x）：`UniXNU/ShengNovatekTouch` 全部分支（`git log --all -S` 查 `nvt_touch_reset`、`lid`、`stuck`、`recalib`、`re-reference`），`UniXNU/UniXNU-sheng` `upstream/main` 里 `TouchLid.h`、`TouchProbe.cpp` 的提交，`gh search prs --owner UniXNU` 查 `touch lid`、`reference touch recalibrate`（只有 #111 和已合并的 #127）。上游没有"开盖重建基线"，也没有"卡住的触点自动恢复"。
+- **解决方案**（没写代码，等用户定）：
+  1. **开盖时重建基线（推荐先做）**：闸门在"合着→打开"那一帧多给一个动作，`TouchProbe.cpp` 收到后调用 `nvt_touch_reset`，重新取 72 帧的中位数作基线（120 Hz 下约 0.6 秒，这段时间不报触点）。合盖期间不再把帧送进触控核心，并让控制器进入休眠（现在盖子的触点让它一整夜都按 120 Hz 扫描、每帧走一次 SPI 读）。
+     - 风险：开盖那 0.6 秒里手指正按在玻璃上，基线会把手指算进去。手指抬起后那里是负差值，不算触点；基线在没有触点的帧里每帧走差值的 1/32，约 1 秒后自己回正。负差值能自愈，正差值不能，所以这个方向是安全的。
+     - 能在主机上测：`tests/touch_lid_host.c` 加"打开那一帧"的动作，`Test/touch-core.c` 加"用一条带偏的基线喂空面板，`reset` 后无触点"。
+  2. **卡住触点的兜底（第二步，要和用户定阈值）**：同时有很多触点（比如 6 个以上）持续 2 秒以上、几乎不动，就当作基线错了，重建一次。它同时管第 2 条的长时间温漂假触点。代价是真有一只手平放在屏上不动时，会被当成假触点清掉。
+  3. **发给系统的触点数不超过 10**：避免 `IOHIDTransducerState overload`。这只是小改动，不治根。
+  4. 和键盘壳的关系：锁屏只能用键盘输密码。键盘壳失灵（第 5 条）时，触控正常也解不了锁。可以在系统设置里打开锁屏的"辅助功能键盘"，用触控输密码；这是用户自己的设置，没替用户改。
+- **怎么验**（要用户动手，读诊断是只读的）：
+  1. 合盖 30 分钟以上。合着的时候远程读 `sysctl -n kern.unixnu_touch_diag | head -4`：有 `slot` 行，说明触控核心在跟踪盖子；`reference-frames` 在涨，说明基线在被带偏。
+  2. 开盖后马上读一次：有没有不抬起的 `slot` 行，`over300` 是不是很大。复现出来就能定是第 2 步的哪一种原因。修复上机后，同样的步骤应当看不到不抬起的触点。
+- **顺带发现的另一个问题（和睡死无关）**：每次开机、用户登录之前，`audiomxd` 每秒约 900 次重复"`audioaccessoryd died` → 去连 → `No user logged in` → 放弃"。上一次开机 05 点那一小时打了 156 万行，这次开机登录前 3 分钟打了 134 万行。登录后停止。它在开机阶段白耗 CPU，还会把统一日志里更早的记录挤掉。原因没查。
+- **`cd24-nap` 的早期观察**（只是开机头几分钟，不是结论，见第 5 条）：17:04:19 起键盘壳每分钟一次认证请求（`cover asks for authentication`）。17:07:18 第一次睡眠试验（`nap, the controller asleep for 500 ms (frames 132, auth 4)`）后 17:07:19 出现 `cover attached again`，17:07:21 认证请求又开始。
 
 ## 接下来
 
