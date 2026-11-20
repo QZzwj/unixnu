@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-20 05:25
+更新时间：2026-11-21 06:20
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -8,7 +8,9 @@
 
 ## 现在的状态
 
-- **`cd31-s2` 正在平板上跑**（用户 06:2x 说"进fastboot了"，06:21:20 `fastboot boot`，只从内存启动；启动前槽位 a、重试次数 6、4297 mV；哈希核对 `10448e59`；开机 44 秒 SSH 通）。On hardware：开机约 1 分钟内日志有 22 次 `three-finger swipe`（`previous space`、`next space`、`Mission Control`，`wide reports 0`：三指就是触点数 3 的报告）；键盘壳认证照旧走通（`cover sends its uid for authentication`、`cover sends its authentication challenge` 新措辞生效，`token (gen 1, ms 9, … rpmb reads 1 writes 0 errors 0)`、`cover authenticated (gen 1, ms 30, auth 4)`）。屏幕上有没有真的切换空间、开调度中心，等用户确认。
+- **平板在 fastboot，还没启动下一次**（2026-11-21 06:18 读：槽位 a、重试次数 6、`slot-unbootable:a: no`、**电池 3464 mV**，`cd31` 启动前是 4297 mV）。电压低，先问用户是否接着充电器、要不要先充一会儿，再从内存启动 `cd31`。下次开机可以用 `log show --start` 读 `cd31` 那一次开机的记录（11-20 06:21 起约一天），看这期间壳有没有新一轮认证（重吸、合盖、壳闲置后唤醒）和成没成功。
+
+- **`cd31-s2` 三指手势在实机上修好**（2026-11-21 06:1x 用户说"进fastboot了，都正常"：三指左右滑切空间、三指上滑开调度中心、两指滚动、键盘打字都正常；设备仓库 `4ecc5a3` 记进 `porting.toml`）。`cd31` 从 11-20 06:21 一直跑到用户这次重启进 fastboot，这段时间的日志还没读。下面是开机时的记录：（用户 2026-11-20 06:2x 说"进fastboot了"，06:21:20 `fastboot boot`，只从内存启动；启动前槽位 a、重试次数 6、4297 mV；哈希核对 `10448e59`；开机 44 秒 SSH 通）。On hardware：开机约 1 分钟内日志有 22 次 `three-finger swipe`（`previous space`、`next space`、`Mission Control`，`wide reports 0`：三指就是触点数 3 的报告）；键盘壳认证照旧走通（`cover sends its uid for authentication`、`cover sends its authentication challenge` 新措辞生效，`token (gen 1, ms 9, … rpmb reads 1 writes 0 errors 0)`、`cover authenticated (gen 1, ms 30, auth 4)`）。屏幕上的效果用户 11-21 确认了，见上。
 - **`cd31` 已构建（2026-11-20 06:19）** `UniXNU/out/flash/boot-v4-payload.bigwin-cd31-s2.img`（`10448e59`，载荷 `85429cdb`，只加 `enable-jobs=com.openssh.sshd`；基础载荷 `141ac71f`，内核 `f9bb9b54`）。构建 06:14:53–06:19:34，退出码 0，日志 `UniXNU/out/build-logs/cd31-build.log` 里 warning 和 error 0 处；溯源 `cd31.json`、`cd31-images.json`：和 `cd30` 比输入只有设备仓库头不同（`cb47f56` → `df42a95`）。比 `cd30` 多：三指手势（`29674e0`：触点数 3 及以上、三个槽位都按着就算滑动，三指左右切空间、上滑调度中心，三指不再滚动、两指滚动不变；日志 `sheng keyboard: three-finger swipe, …`）、认证日志措辞（`2ea1159`：UID 帧和挑战帧打成 `sends its uid for authentication`、`sends its authentication challenge`）；`fdbe2d3`、`df42a95` 是 `porting.toml`。主机测试：WN8030 5788 checks、键盘 HID iPadOS 5200 / macOS 5155、键盘服务 123、日志格式 67 处 PASS；`KeyboardProbe.cpp` 单独编 `rc 0`、0 处警告；新字符串都在内核 `__cstring`；`porting-record.py check --base cb47f56` 18 个区通过。**Not run on hardware。** 上机看：三指左右滑和上滑各几次（日志 `three-finger swipe` 行、桌面切换），两指滚动照旧，键盘壳认证照 `cd30`。
 
 - **`cd30-s2` 正在平板上跑，键盘壳认证第一次在实机上走通**（用户 2026-11-20 06:0x 说"进fastboot了"，06:03:51 `fastboot boot`，只从内存启动；启动前槽位 a、重试次数 6、`slot-unbootable:a: no`、4324 mV；镜像哈希核对 `3a838ee7`；开机 44 秒 SSH 通）。On hardware，统一日志（平板时钟开机时从 17:20 起跑，之后校正到真实时间 14:0x）：
