@@ -46,6 +46,7 @@
 | 6 | 日志里看到、还没分诊的两类异常 | 不明 | 没查 |
 | 7 | 系统设置侧边栏的文字标签显示成菜单栏的字（"View"、"Edit"、"File"） | 界面上的字错乱 | 没查（2026-11-20 `cd28` 用户拍到） |
 | 8 | 触控板多指手势没生效 | 不能用手势切空间、开调度中心 | **`cd31` 上修好**：`cd30` 上四指滑动时壳从不报超过 3 个触点，改成三指手势（设备仓库 `29674e0`）；用户 2026-11-21 确认三指左右滑切空间、上滑开调度中心，两指滚动正常 |
+| 9 | 合盖后系统不睡，合盖那一秒电源从 AC 变成电池，`cd31` 靠电池跑了约 10 小时后日志断掉；接着充电器时只能慢充、`IsCharging` 报 No | 合盖放着会把电耗光；充电慢 | 没查（2026-11-21 读日志发现） |
 
 ---
 
@@ -74,7 +75,7 @@
 - **实现（2026-11-20）**：按设计文档 `docs/superpowers/specs/2026-11-19-keyboard-devauth-design.md` 和计划 `docs/superpowers/plans/2026-11-19-keyboard-devauth.md` 做完，`keyboard-nap` 已撤除；镜像 `cd28`。做了什么、上机怎么验、风险见 `HANDOFF.md`"现在的状态"第一条。**Not run on hardware。**
 - **上机（2026-11-20 `cd28`，On hardware）**：认证会话停在第 3 步注册 RPMB 监听：`sheng devauth: open failed (rc -5, step 3, result 1, scm 0, callbacks 1, …)`。第 1、2 步（取 client env、开服务 87）成功，注册时 QTEE 回调 1 次后返回 1（不具体的错误）；没加载 `devauth.mbn`、没发令牌，RPMB 一条没发。壳照旧 7 次请求后失灵（吸合 17:22:23 起 7 次，到 17:27:29 停；用户 17:43:08 重吸后 4 秒登录，平板时间）。跟 Linux 逐项对照找到的唯一差别：`MAP_REGION` 回的映射对象 Linux 会给新号，我们回了内存对象自己的号。诊断镜像 `cd29`（设备仓库 `20a5e7e` 改成新号 `0x80000003`，`9b14971` 把每次回调的 cxt/op/counts/IO/OO/回答打进日志）待上机。
 - **上机（2026-11-20 `cd30`，On hardware）**：注册时 QTEE 的那一次回调就是 `MAP_REGION`（`callback 1: cxt 80000000 op 0 counts 1110 ob 20 io 80000002 oo 80000003 answer 0`），映射对象改用新号（`0x80000003`，照 Linux）后注册成功，`devauth.mbn` 24 ms 加载完；壳第二次请求时完整握手，RPMB 读 1 次，令牌 10 ms，`cover authenticated (gen 1, ms 33, auth 4)`。之后 10 分钟没有新的认证请求，触控板过了 7 分钟仍有输入。**根因修好。** 还没看：连续 30 分钟以上、重吸和合盖后的新一轮认证。
-- **上机（2026-11-20 `cd31`，On hardware）**：认证照旧走通（`token (gen 1, ms 9, … rpmb reads 1 writes 0 errors 0)`、`cover authenticated (gen 1, ms 30, auth 4)`），`0x31`、`0x32` 帧按新措辞打出。`cd31` 从 11-20 06:21 跑到 11-21 早上用户重启进 fastboot，用户说键盘打字、触控板都正常。这一天里壳有没有重吸、合盖后的新一轮认证、成没成功，日志还没读，下次开机读上一次开机的记录。
+- **上机（2026-11-20 `cd31`，On hardware）**：认证照旧走通（`token (gen 1, ms 9, … rpmb reads 1 writes 0 errors 0)`、`cover authenticated (gen 1, ms 30, auth 4)`），`0x31`、`0x32` 帧按新措辞打出。用户说键盘打字、触控板都正常。认证（06:23）后到 06:27:37 合盖没再请求；合盖后系统醒着跑了约 10 小时（见第 9 条），这段时间壳一行日志都没有，没有新的认证请求。重吸和开盖后的新一轮认证这次没发生，仍没看过。
 
 ---
 
@@ -191,6 +192,16 @@
 **`cd30` 上的测量（2026-11-20 06:1x）**：按请求四指左右滑了几次，驱动仍然一次都没收到触点数大于 3 的报告，用户说"当前多指仍然无法切换"。结论：这块壳四指也只报 3 个触点。按设计里用户认可的兜底改成三指手势（设备仓库 `29674e0`：触点数 3 及以上、三个槽位都按着就算滑动；三指不再滚动，两指滚动不变），`cd31` 待上机。
 
 **`cd31` 上机（2026-11-20 06:21 开机，用户 2026-11-21 06:1x 确认）**：开机约 1 分钟内日志有 22 行 `three-finger swipe`（`previous space`、`next space`、`Mission Control`），`wide reports 0`，三指就是触点数 3 的报告。用户说三指左右滑切空间、三指上滑开调度中心、两指滚动都正常。**修好。**
+
+### 9. 合盖后系统不睡、电源变成电池，耗光电量；接着充电器只能慢充
+
+**现象**（2026-11-21 读 `cd31` 那次开机的统一日志，按 `bootUUID 835D63D8` 筛，On hardware）：
+- 11-20 06:27:37（本地时间；平板时间 14:27:37）合盖：`sheng keyboard: lid closed`、`PMRD: clamshell closed 1, disabled 0/0, desktopMode 0, ac 1`、`PMRD: System sleep prevented by kPMConfigPreventSystemSleep`。
+- 1 秒后 `pmset -g log`：`Using AC(Charge: 86)` 变成 `Using Batt(Charge: 86)`；同一秒 `IOgPTPPlugin` 打 `External Power Connected: false`。
+- 之后系统没睡：内核日志每小时约 6,300 行，一直写到 16:41:43（平板时间 00:41:43）突然停，没有关机记录。最可能是电池耗尽。11-21 早上平板在 fastboot 里读到 3464 mV。
+- 11-21 06:21 再开机，接着充电器：`pmset -g batt` 报 `1%; AC attached; not charging`；`ShengBattery`：`IsCharging = No`、`ExternalConnected = Yes`、适配器 4806 mV / 1500 mA（33 W 的头只按 5 V 1.5 A 在供）；`InstantAmperage` 约 +600 mA，电压 2 分钟升了约 26 mV，在慢慢充。
+
+**还不知道**：合盖那一秒电源变成电池，是用户正好拔了充电器，还是合盖触发了什么（之前的归档里也有一次"从外接电源换到电池（电量 100%）"）；合盖不睡是这个移植故意关掉了睡眠，还是哪里拦着；`IsCharging = No` 和正的电流对不上。
 
 ## 不在本文档范围（根因已定位，见 `HANDOFF.md`）
 
