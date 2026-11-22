@@ -47,6 +47,7 @@
 | 7 | 系统设置侧边栏的文字标签显示成菜单栏的字（"View"、"Edit"、"File"） | 界面上的字错乱 | 没查（2026-11-20 `cd28` 用户拍到） |
 | 8 | 触控板多指手势没生效 | 不能用手势切空间、开调度中心 | **`cd31` 上修好**：`cd30` 上四指滑动时壳从不报超过 3 个触点，改成三指手势（设备仓库 `29674e0`）；用户 2026-11-21 确认三指左右滑切空间、上滑开调度中心，两指滚动正常 |
 | 9 | 合盖后系统不睡，拔电放包里约 10 小时把电耗光；接着充电器时只能慢充、`IsCharging` 报 No | 合盖拔电放着会把电耗光、发热；充电慢 | 不睡**已知**：日常镜像没开 `platform-sleep=1`，`sleep 0 (sleep prevented by powerd)`；慢充没查 |
+| 10 | 系统设置里电池"建议维修"、最大容量"—"；接在电脑 USB 口上放电却显示在充电 | 电池健康看不了；充电状态误导 | **部分定位**：`powerd` 找不到电池组（2026-11-23，见第 10 条）；放电报在充电没查 |
 
 ---
 
@@ -204,6 +205,14 @@
 **已弄清**（用户 2026-11-21 06:4x："我离电放包里背着一天"）：合盖那一秒切到电池是用户拔了电。合盖不睡是日常镜像本来就不开系统睡眠：这次开机 `pmset -g` 是 `sleep 0 (sleep prevented by powerd)`，启动参数里没有 `platform-sleep=1`。睡眠走的是上游 UniXNU #299 加设备仓库 `patches/xnu-12377/sheng-platform-sleep.patch` 的平台睡眠钩子，只在归档里 `cd17`–`cd20` 的 `-sleep` 测试镜像里开过（`platform-sleep=1 platform-sleep-wake-after=60 darkwake=1`）；睡眠第 3 级（合盖 15 分钟以上）和第 5 级（拔电 1 小时）没做过。
 
 **还不知道**：充电为什么只按 5 V 1.5 A（33 W 的头），`IsCharging = No` 和正的电流为什么对不上。
+
+### 10. 电池"建议维修"、最大容量"—"；电脑 USB 口上放电却显示在充电
+
+**现象**（2026-11-23 `cd31`，On hardware，平板接在 Mac 的 USB 口上）：`system_profiler SPPowerDataType` 是 `Condition: Service Recommended`、`Maximum Capacity: —`；`ShengBattery` 的 `IsCharging = Yes`，`Amperage` 却是 −502 mA；适配器 4853 mV、500 mA（电脑 USB 口）。
+
+**已知的**：`powerd` 每次评估电池健康都失败：`Failed to find battery pack with ID 0`、`Failed to validate battery health data (packId=0 serial=(null) status=0x0)`、`Failed to create persistent storage (status=0xe00002d8, serviceFlags=4)`、`Failed to evaluate battery health data`。`powerd`（macOS 27.3）里和电池组有关的字符串：类名 `AppleSmartBattery`、`AppleSmartBatteryManager`，字段 `Serial`、`BatterySerialNumber`、`PackIndex`、`BatteryData`、`Qmax`、`WeightedRa`、`CellVoltage`、`ChemID`、`LifetimeData`、`DesignCycleCount70`、`DesignCycleCount9C`、`FccComp2`、`PermanentFailureStatus`、`BatteryCellDisconnectCount`；我们的电源对象是 `ShengBattery : IOPMPowerSource`，这些都没有。`Failed to get serial number from pack (packId=%u serviceFlags=0x%llx)` 这一行说明要序列号。
+
+**还不知道**：`powerd` 凭什么认电池组（类名、某个字段，还是两者都要），缺了哪几样会判"建议维修"；要反汇编 `powerd` 或对照真机的 `ioreg -r -c AppleSmartBattery`。放电报在充电：`IsCharging` 来自固件电池状态码等于 1，这个码只写在 `log=1` 的板级日志（`BootLog.c` 的充电器行）里，日常镜像读不到；11-21 在专用充电器上正好相反（在充、报不在充）。
 
 ## 不在本文档范围（根因已定位，见 `HANDOFF.md`）
 

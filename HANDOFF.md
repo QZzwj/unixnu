@@ -1,12 +1,19 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-21 06:35
+更新时间：2026-11-23 06:20
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
 这是 2026-11-17 晚新开的工作区。之前（11-13 到 11-17）的全部现场记录在归档里，见"历史在哪"。
 
 ## 现在的状态
+
+- **电池读数：用户 2026-11-23 说"当前的镜像，电池状态读取有问题"；正在构建 `cd32`**（用上游 UniXNU-sheng #147 的修复）。
+  - 平板：11-23 05:55:17 `fastboot boot` `cd31`（只从内存启动；4394 mV、槽位 a、重试次数 6）。Mac 先在手机热点上（/28），用户换到同一个 Wi-Fi 后 SSH 通。平板这次接在 Mac 的 USB 口上。
+  - On hardware 读到的（`cd31`）：`pmset -g batt` 97%、`charging`、`AC Power`；`ShengBattery`：`IsCharging = Yes` 但 `Amperage` 是 −502 mA（在放电）；`AdapterDetails` 33 W、4853 mV、500 mA、`FamilyCode 0xe0004000`（电脑 USB 口），33 W 不对（实际约 2.4 W）；`AppleRawCurrentCapacity = 9`、`AppleRawMaxCapacity = 9453`（97% 应约 9170，差 1000 倍；11-15 在 21% 时读到 1，同一个毛病）。`system_profiler SPPowerDataType`：`Condition: Service Recommended`、`Maximum Capacity: —`。`powerd` 日志：`Failed to find battery pack with ID 0`、`Failed to validate battery health data (packId=0 serial=(null))`、`Failed to create persistent storage (status=0xe00002d8, serviceFlags=4)`；`powerd` 里查电池组用的是 `AppleSmartBattery` 类名和 `Serial`、`BatterySerialNumber`、`PackIndex`、`BatteryData`（`Qmax`、`WeightedRa`、`CellVoltage`、`ChemID`、`LifetimeData`）等字段，我们的 `ShengBattery` 一个都没有。`pmset -g rawbatt` 报 `Couldn't read battery status`。
+  - 查重：上游 UniXNU-sheng #147（withered，11-21 开，未合并）"fix(battery): fix non-PD wattage, dual-gauge raw capacity, and macOS powerd capacity updates"：非 PD 口用 V×I 算瓦数、`AppleRawCurrentCapacity` 用两块电量计之和（mAh）、发布 `AppleRawExternalConnected`（作者反汇编 `powerd`：开机 60 秒后没有它，显示的百分比不许往上涨；11-21 充了几分钟一直 1% 可能就是这个）。**用它**：设备仓库 `6de3e03`、`3ef99ce`（`cherry-pick -x` 自 `d571d7f`、`e321195`，作者保留 withered），`9c93c1a` 是 `porting.toml`。主机测试：`PASS battery manager: 7220 checks`、`PASS log formats: 67`；`ShengBattery.cpp` 单独编 `rc 0`，1 处警告（第 349 行 UCSI 收包的符号转换，改动之前就有）；`porting-record.py check --base 4ecc5a3` 18 个区通过。
+  - #147 没管的两条，记在问题清单第 10 条："建议维修"/"最大容量 —"（`powerd` 找不到电池组，要哪些东西还没弄清）；电脑 USB 口上放电却报在充电（固件的电池状态码只在 `log=1` 的板级日志里）。
+  - 构建盘：映像挂着但卷没出来（`disk6`），照旧 `hdiutil detach disk6` 后重挂。
 
 - **`cd31-s2` 又启动了一次，正在平板上跑**（2026-11-21 06:2x 用户说"接着充电器呢，启动吧"；06:21:17 `fastboot boot`，只从内存启动；启动前槽位 a、重试次数 6、`slot-unbootable:a: no`、3465 mV；哈希核对 `10448e59`；开机约 1 分钟 SSH 通）。**电量 1%**：`AC attached; not charging`，`ShengBattery` 的 `IsCharging = No`、`ExternalConnected = Yes`，适配器报 4806 mV、1500 mA；06:25:49–06:27:22 每 30 秒读一次，`InstantAmperage` 573–686 mA，电压 3387 → 3413 mV，在慢慢充（06:27:53 一次 37 mA，可能用户在用）。见问题记录第 9 条。
 - **上一次 `cd31` 开机（11-20 06:21）后来怎么了**（读的是那次开机的统一日志，按 `bootUUID` 筛，On hardware）：06:23 认证后到 06:27:37 合盖，壳没再请求认证；06:27:37 合盖（`lid closed`、`PMRD: clamshell closed 1 … ac 1`、`System sleep prevented by kPMConfigPreventSystemSleep`），**06:27:38 电源从 `Using AC(Charge: 86)` 变成 `Using Batt(Charge: 86)`**；之后系统没睡，内核日志每小时约 6,300 行照常写，合盖期间没有任何键盘壳的行（没有新的认证请求）；**16:41:43 日志突然断了**，没有关机记录，最可能是电池耗尽。早上平板在 fastboot 里读到 3464 mV。之前写的"跑了约一天"不对。用户说"我离电放包里背着一天"：切到电池是拔了电，不是毛病。没睡是因为日常镜像不开系统睡眠：这次开机 `pmset -g` 是 `sleep 0 (sleep prevented by powerd)`，启动参数里没有 `platform-sleep=1`（只有归档里 `cd17`–`cd20` 的 `-sleep` 测试镜像开过；睡眠第 3 级合盖 15 分钟以上、第 5 级拔电 1 小时一直没做）。06:4x 再读：1%，`InstantAmperage` 868 mA，3477 mV，在充。
