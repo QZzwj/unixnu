@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-23 06:20
+更新时间：2026-11-23 06:50
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -8,6 +8,9 @@
 
 ## 现在的状态
 
+- **插拔电源算一次用户操作：正在构建 `cd33`**（用户 2026-11-23 06:3x："插电后会黑屏"，问"为什么拔充电线不算操作"，然后要"插拔电源也算一次操作（屏幕亮起来，关屏重新计时）"）。
+  - 黑屏的原因（`cd32`，On hardware，统一日志）：14:30:52（平板时间）拔掉 Mac 的线，`powerd` 换成电池的设置（`Display Sleep Timer` 2），`WindowServer` 的 `UserIsActive` 断言同一刻 `TimedOut`（`age:00:03:40`，来源 `IOHIDSystem`），立刻 `Will Dim`/`Did Dim`；14:31:01 插上充电器换回 AC（10 分钟）；14:31:03 `sheng backlight: display off, panel dark`；14:31:08 用户碰了一下又亮（`display on`）。macOS 的空闲只按输入事件算，插拔电源不是输入，不重新计时；`pmset` 的 `acwake` 管的是从睡眠唤醒，这台没有这一项。
+  - 改动（设备仓库 `f8da0b0`，`7f12410` 是 `porting.toml`）：`ShengBattmgr.c` 新增 `sheng_battmgr_power_change`（第一次读数之前、读数未知时不算）；`ShengBattery.cpp` 发布时 `ExternalConnected` 变了就在 `updateStatus()` 之前调 `IOPMrootDomain::requestUserActive(this, "sheng power connected"/"sheng power disconnected")`（和电源键 `ButtonProbe.cpp:195` 同一个入口），打一行 `sheng battery: power connected/disconnected, user activity requested`。这版 XNU 没有显示管理器，`requestUserActive` 是给 `powerd` 发 `kIOPMMessageRequestUserActive`；`powerd` 里有 `Request user active from kernel driver %s` 和 `com.apple.powermanagement.kernel.useractive %s`。查过：这台平板的日志里从没出现过这两行（电源键那条路径没在实机上走过），上游和社区没有插拔电源算用户活动的实现。主机测试 `PASS battery manager: 7228 checks`、日志格式 68 处；`ShengBattery.cpp` 单独编 `rc 0`（那 1 处旧警告）；`porting-record.py check --base 4b3333c` 18 个区通过。**Not run on hardware。** 上机看：熄屏后插拔电源屏幕亮、空闲 2 分钟以上拔电不暗，日志有上面那行和 `powerd` 的 `Request user active from kernel driver ShengBattery:…`。
 - **`cd32-s2` 正在平板上跑：电池三处读数修好两处在实机上看到了**（2026-11-23 06:25:01 `fastboot boot`，只从内存启动；启动前槽位 a、重试次数 6、`slot-unbootable:a: no`、4408 mV；哈希核对 `f66c764a`；开机 45 秒 SSH 通。平板直插 Mac 的 USB-C 口；之前插在扩展坞上时 Mac 认不到它）。
   - `cd32` 镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd32-s2.img`（`f66c764a`，载荷 `6b17c245`，只加 `enable-jobs=com.openssh.sshd`；基础载荷 `fcaded0f`，内核 `855b4baa`）。构建 06:11:28–06:16:15，退出码 0，日志 `UniXNU/out/build-logs/cd32-build.log` warning/error 0 处；溯源 `cd32.json`、`cd32-images.json`：和 `cd31` 比输入只有设备仓库头不同（`df42a95` → `9c93c1a`）。`AppleRawExternalConnected` 在内核 `com.apple.kernel:__TEXT,__cstring`。
   - On hardware（`cd32`，Mac 的 USB-C 口）：98%；`AppleRawCurrentCapacity` **9248**、`AppleRawMaxCapacity` 9453（`cd31` 是 9）；`pmset -g ac` 和 `AdapterDetails` **5 W**、4647 mV、1000 mA、`0xe0004004`（`cd31` 是 33 W）；`AppleRawExternalConnected = Yes`。没变的：`IsCharging = Yes` 而 `Amperage` −231 mA；系统设置仍是 `Service Recommended`、最大容量 `—`。**充电时百分比能不能往上涨还没验**（Mac 口给的不够，电池在放电），要接充电器充几分钟看。设备仓库 `4b3333c` 记进 `porting.toml`。
