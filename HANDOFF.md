@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-24 18:07
+更新时间：2026-11-24 18:22
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -8,8 +8,19 @@
 
 ## 现在的状态
 
-- **已回滚启动 `cd32-s2` 到平板上跑；`cd33-s2` 上机报无法连接 Wi-Fi（原因待取日志定位）**（用户 2026-11-24 18:03 报"当前版本的启动镜像无法连接到wifi，回滚之前的启动镜像"；18:05:38 `fastboot boot` 回滚启动 `UniXNU/out/flash/boot-v4-payload.bigwin-cd32-s2.img`，只从内存启动；启动前槽位 a、重试次数 6、`slot-unbootable:a: no`、已解锁、4345–4346 mV；哈希核对 `f66c764a`；`boot-sheng.py` 确认引导程序 45 秒未再应答，镜像已在跑。18:07 `tablet-ssh.py --find` 尚未在当前网段扫到平板 22 端口；待手动连上同网段 Wi-Fi 后，可只读拉取 `kern.unixnu_prev_log` 及 `cd33` 那轮 `bootUUID` 的统一日志，确认是单次开机偶发还是 `cd33` 引入的问题）。
-- **`cd33-s2` 曾于 11-24 17:59 从内存启动，实机无法连上 Wi-Fi**（用户 2026-11-24 17:54 说"帮我启动最新版本的镜像，平板已经连接电脑了"；17:59:38 `fastboot boot`，只从内存启动；启动前槽位 a、重试次数 6、`slot-unbootable:a: no`、已解锁、4360–4361 mV；哈希核对 `802866d1`；`boot-sheng.py` 确认引导程序 45 秒未再应答。用户随后报无法连接 Wi-Fi 并要求回滚）。
+- **`cd32-s2` 正在平板上跑，且已 100% 定位"无法连接新 Wi-Fi、老 Wi-Fi 可以连接"的根因（与 `cd33` 无关，是 WPA/WPA2 混合模式组播 TKIP 被三层拦截）**：
+  - 用户 2026-11-24 18:03 先报"`cd33-s2` 当前版本的启动镜像无法连接到 wifi，回滚之前的启动镜像"，18:05:38 `fastboot boot` 回滚启动 `cd32-s2`（只从内存启动；启动前槽位 a、重试次数 6、`slot-unbootable:a: no`、4345–4346 mV；哈希核对 `f66c764a`；引导程序 45 秒未再应答）。18:11 用户在 `cd32-s2` 上复现并反馈"无法连接新 wifi，老 wifi 可以连接"，同时平板连回老 Wi-Fi 后 SSH 恢复连通。
+  - **实机取证（On hardware，只读统一日志 + `kern.unixnu_wifi_log`，标识符不落库）**：
+    - 老 Wi-Fi（5 GHz ch 44）信标为 `security=wpa3-transition, rsn=[mcast=aes_ccm, ucast={ aes_ccm }, auths={ psk sae }]`（纯 AES-CCMP，正常关联通网）。
+    - 连不上的新 Wi-Fi（2.4 GHz ch 1）信标为 `security=wpa2-personal-mixed, rsn=[mcast=tkip, ucast={ aes_ccm tkip }, auths={ psk }], wpa=[mcast=tkip, ucast={ ccmp tkip }, auths={ psk }]`（路由器开了 WPA/WPA2 混合模式，组播加密 `mcast=tkip`）。
+    - 平板时间 `02:10:50`–`02:11:00` 点击连接并输完密码后，`airportd` 连续两次打出 `Apple80211Associate2: WPA IE present, use WPA2-Personal (8) only` → `Failed to associate to Wi-Fi network …, returned error code -3903`，内核 `WifiNet.cpp` 全程未收到 `type 20`（`kAssociate`）请求。
+  - **主机反汇编与代码核对（三层拦截点）**：
+    1. **用户态 `IO80211` `Apple80211Associate2`（`+6776..+7020`，直接触发 `-3903`）**：当 RSN `groupCipher == 2`（TKIP）时读取 `[ctx + 0x58]`（请求 `12` `kCardCaps` 位图第 0 字节）检查 **bit `1`（`APPLE80211_CAP_TKIP`）**；`UniXNU-sheng/package/WifiScan.h:24` `sheng_wifi_caps_fill` 仅置了 `{2, 3, 6, 9, 10, 14, 17, 19, 22, 46}`（bit `1` 为 `0`），在用户态直接返回 `-3903`（`kA11Err_Unsupported`），未进内核。
+    2. **守护进程编译开关（`Ath12kWifi` `userspace/supplicant.config:10`）**：`unixnu-wpa_supplicant` 显式带 `CONFIG_NO_TKIP=y`。
+    3. **驱动桥接装密钥（`Ath12kWifi` `userspace/driver_sheng.c:244–255`）**：`sheng_set_key` 仅映射 `WPA_ALG_CCMP` / `GCMP*` / `BIP*`，`WPA_ALG_TKIP` 落入 `default: return -1`（注意 Linux `nl80211`/`mac80211` 的 32 字节 TKIP 密钥在偏移 `16..23` 与 `24..31` 的两个 8 字节 Michael MIC 顺序还与 `wpa_supplicant` 相反）；内核侧 `mac80211:tkip.c`、`nw_net.c:504` `michael_mic` 与 `ath12k` TKIP 常量则已在。
+    - 查重：`Ath12kWifi` `git log --all -S 'CONFIG_NO_TKIP'`（自 `7a70ef0` 起一直禁用）、`gh search prs --owner UniXNU 'TKIP'` 为 0 条。查过，没有。
+  - **处理选项（待用户定，未改代码）**：① 若能改该路由器设置，将加密从 WPA/WPA2 混合（TKIP+AES）改为纯 WPA2-PSK（AES）或 WPA2/WPA3 即可直接连上（`cd32`、`cd33` 均如此，`cd33` 并未弄坏 Wi-Fi）；② 若需兼容外部不可控的 `mcast=tkip` 混合模式路由器，按 T2 在 `WifiScan.h`、`supplicant.config` 与 `driver_sheng.c` 补齐组播/单播 TKIP 支持并测通后打 `cd34`。
+- **`cd33-s2` 已于 11-24 17:58 打包（`802866d1`）并于 17:59 从内存启动过一次**（插拔电源算用户操作本身尚未在连网状态下验收；确认 Wi-Fi 问题与 `cd33` 无关后，随时可重新启动 `cd33-s2` 验收电源插拔亮屏）。
   - `cd33` 镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd33-s2.img`（`802866d1`，载荷 `273e81a4`，只加 `enable-jobs=com.openssh.sshd`；基础载荷 `d0329131`，内核 `735b6139`，固件段 `e8c690a1` 没变）。内核与基础载荷在 11-23 06:44–06:49 构建完成（日志 `UniXNU/out/build-logs/cd33-build.log` warning/error 0 处），11-24 17:56 `hdiutil detach /dev/disk6` 重挂 `/Volumes/UniXNUBuild` 后补做另存、变体打包与校验；溯源 `cd33.json`、`cd33-images.json`：和 `cd32` 比输入只有设备仓库头不同（`9c93c1a` → `7f12410`）。`sheng battery: power` 在内核 `com.apple.kernel:__TEXT,__cstring`（`0x30ac1c`）。
   - 前因与改动（用户 2026-11-23 06:3x："插电后会黑屏"，问"为什么拔充电线不算操作"，然后要"插拔电源也算一次操作（屏幕亮起来，关屏重新计时）"）：
   - 黑屏的原因（`cd32`，On hardware，统一日志）：14:30:52（平板时间）拔掉 Mac 的线，`powerd` 换成电池的设置（`Display Sleep Timer` 2），`WindowServer` 的 `UserIsActive` 断言同一刻 `TimedOut`（`age:00:03:40`，来源 `IOHIDSystem`），立刻 `Will Dim`/`Did Dim`；14:31:01 插上充电器换回 AC（10 分钟）；14:31:03 `sheng backlight: display off, panel dark`；14:31:08 用户碰了一下又亮（`display on`）。macOS 的空闲只按输入事件算，插拔电源不是输入，不重新计时；`pmset` 的 `acwake` 管的是从睡眠唤醒，这台没有这一项。
