@@ -45,20 +45,26 @@
 
 **Files:** 只读三套提交（见 `HANDOFF.md`"现在的状态"第一条）。
 
-- [ ] **Step 1:** 三个只读审查（Apple ID/FairPlay、原生触控板、Wi-Fi）并行跑，每条发现带文件行号、失败场景、把握程度。
-- [ ] **Step 2:** 逐条亲自核对：读代码或写最小复现，分"属实 / 不属实 / 待上机"。
-- [ ] **Step 3:** 结论写进 `docs/reviews/2026-11-25-gemini-cd34-review.md`（每条：结论、证据、处理）并提交。
+- [x] **Step 1:** 三个只读审查（Apple ID/FairPlay、原生触控板、Wi-Fi）并行跑，每条发现带文件行号、失败场景、把握程度。
+- [x] **Step 2:** 逐条亲自核对：读代码或写最小复现，分"属实 / 不属实 / 待上机"。
+- [x] **Step 3:** 结论写进 `docs/reviews/2026-11-25-gemini-cd34-review.md`（每条：结论、证据、处理）并提交。
 
 ### Task 2: 属实的问题逐条修
 
-- [ ] 每条一个提交，在所属仓库；先写会失败的主机测试，再改，再跑该仓库的主机检查脚本。具体条目在 Task 1 之后补进本节。
+- [x] 每条一个提交，在所属仓库；先写会失败的主机测试，再改，再跑该仓库的主机检查脚本。实际修的：
+  - `Ath12kWifi` `75a5108`：PMK 只走 PSK（用例 `wpa3-transition-pmk`）。
+  - `ad3f7ff`：口令不转义（用例 `wpa2-marks`、`wpa3-sae-marks`）。
+  - `72f8273`：Michael MIC 失败事件。
+  - `UniXNU-sheng` `0a65ba3`：抬起的槽隔离一帧、中性角度。
+  - `420adbb`：触控板起不来时键盘照常。
+  - `eac0a16`：移植记录和 `Ath12kWifi` 指针。
 
 ### Task 3: `Adreno740` 在 `2962e28` 上重放 12 GiB 页位图
 
 **Files:** `UniXNU/drivers/Adreno740/NativeAdrenoMemory.cpp`、`tests/test_owned_below_window.cpp`（cherry-pick 自 `fd7a0ca`）。
 
-- [ ] **Step 1:** `git -C UniXNU/drivers/Adreno740 checkout -b local/owned-map-on-2962e28 2962e28`，`cherry-pick fd7a0ca`，说明去掉 `Co-Authored-By` 行。
-- [ ] **Step 2:** 跑 `python3 -I -B -m unittest discover -s local-tools/tests -p test_adreno_owned_map.py`（在 `UniXNU/`），期望 2 项 OK，含 `PASS: owned-page map with the kernel's range above 4 GiB` 与 `PASS: system BOs`。
+- [x] **Step 1:** `git -C UniXNU/drivers/Adreno740 checkout -b local/owned-map-on-2962e28 2962e28`，`cherry-pick fd7a0ca`，说明去掉 `Co-Authored-By` 行。
+- [x] **Step 2:** 跑 `python3 -I -B -m unittest discover -s local-tools/tests -p test_adreno_owned_map.py`（在 `UniXNU/`），期望 2 项 OK，含 `PASS: owned-page map with the kernel's range above 4 GiB` 与 `PASS: system BOs`。
 
 ### Task 4: `AdrenoMetal` 在 `b25e48e` 上回答 16 字节 IOSurface 行对齐
 
@@ -68,24 +74,30 @@
 
 **Interfaces:** Produces `pub const IOSURFACE_ROW_ALIGNMENT: u64 = 16;` 与 `pub fn fixed_answer(selector: &str) -> Option<u64>`（不需要设备的固定回答；`answer()` 先查它）。
 
-- [ ] **Step 1: 写失败测试**（`NativeMetalCapabilities.rs` 的 `mod tests`）：`fixed_answer("iosurfaceTextureAlignmentBytes") == Some(16)`、`fixed_answer("iosurfaceReadOnlyTextureAlignmentBytes") == Some(16)`、`fixed_answer("linearTextureAlignmentBytes") == None`、`fixed_answer("deviceLinearTextureAlignmentBytes") == None`；原有 `every_registered_selector_has_a_match_arm_in_answer` 继续通过（两个选择器名仍出现在 `answer` 体里）。
-- [ ] **Step 2:** 跑桥的 `cargo test`（主机目标，用上游脚本生成的 `Cargo.toml`），期望新测试编译失败（`fixed_answer` 未定义）。
-- [ ] **Step 3:** 实现 `fixed_answer`，`answer()` 开头 `if let Some(v) = fixed_answer(selector) { return Ok(v); }`，从线性对齐分支里拿掉两个 IOSurface 选择器；ObjC 的 `iosurfaceReadOnlyTextureAlignmentBytes` 改为 `return 16;` 并补 `iosurfaceTextureAlignmentBytes` 返回 16（注释写明 Core Image `CIMetalTextureCreateFromPaddedIOSurface` 的来由）。
-- [ ] **Step 4:** 再跑 `cargo test`，期望全部通过；再跑 `python3 scripts/build-adreno-metal-bridge.py --target macos27 --check-only`（在 `UniXNU/`），期望 `PASS: Metal bridge type check for macos27`。
-- [ ] **Step 5:** 在子模块里建分支 `local/iosurface-align-on-b25e48e` 提交：`fix(frontend): answer 16-byte IOSurface row alignment on runtime v2`。
+- [x] **Step 1: 写失败测试**（`NativeMetalCapabilities.rs` 的 `mod tests`）：`fixed_answer("iosurfaceTextureAlignmentBytes") == Some(16)`、`fixed_answer("iosurfaceReadOnlyTextureAlignmentBytes") == Some(16)`、`fixed_answer("linearTextureAlignmentBytes") == None`、`fixed_answer("deviceLinearTextureAlignmentBytes") == None`；原有 `every_registered_selector_has_a_match_arm_in_answer` 继续通过（两个选择器名仍出现在 `answer` 体里）。
+- [x] **Step 2:** 跑桥的 `cargo test`（主机目标，用上游脚本生成的 `Cargo.toml`），期望新测试编译失败（`fixed_answer` 未定义）。
+- [x] **Step 3:** 实现 `fixed_answer`，`answer()` 开头 `if let Some(v) = fixed_answer(selector) { return Ok(v); }`，从线性对齐分支里拿掉两个 IOSurface 选择器；ObjC 的 `iosurfaceReadOnlyTextureAlignmentBytes` 改为 `return 16;` 并补 `iosurfaceTextureAlignmentBytes` 返回 16（注释写明 Core Image `CIMetalTextureCreateFromPaddedIOSurface` 的来由）。
+- [x] **Step 4:** 再跑 `cargo test`，期望全部通过；再跑 `python3 scripts/build-adreno-metal-bridge.py --target macos27 --check-only`（在 `UniXNU/`），期望 `PASS: Metal bridge type check for macos27`。
+- [x] **Step 5:** 在子模块里建分支 `local/iosurface-align-on-b25e48e` 提交：`fix(frontend): answer 16-byte IOSurface row alignment on runtime v2`。
 
 ### Task 5: `UniXNU` 本地 `main` 重放到 `upstream/main`（`b04f131`）
 
-- [ ] **Step 1:** `git -C UniXNU branch backup/main-pre-gpu-20261125 main`。
-- [ ] **Step 2:** `GIT_SEQUENCE_EDITOR` 脚本丢掉 `6c5e1d8`、`e1fec27` 后 `git rebase upstream/main`；`9d461f6` 冲突时 `Adreno740` 指向 Task 3 的提交、`components.toml` 同步；`cd3e00f` 冲突时 `AdrenoMetal` 指向 Task 4 的提交、`components.toml` 同步，说明改写为 runtime v2 版本。
-- [ ] **Step 3:** 验证 `git log --oneline upstream/main..main` 是 17 个本地提交（20 个里丢 3 个、跳过上游已收的 `5bfa8c2`，再加 Task 4 的指针提交）；`git submodule status` 无 `+`/`-`；`python3 scripts/check-unixnu.py`、`tests/build`、`tests/macos`、`local-tools/tests`、`scripts/unixnu/test_kernel.py`、`kits/XnuPrelink` 全部通过（沙箱外跑）。
+- [x] **Step 1:** `git -C UniXNU branch backup/main-pre-gpu-20261125 main`。
+- [x] **Step 2:**（实际：一并丢掉 `cd3e00f`，Task 4 之后另起指针提交 `96cb809`；`5bfa8c2` 上游已收，跳过）`GIT_SEQUENCE_EDITOR` 脚本丢掉 `6c5e1d8`、`e1fec27` 后 `git rebase upstream/main`；`9d461f6` 冲突时 `Adreno740` 指向 Task 3 的提交、`components.toml` 同步；`cd3e00f` 冲突时 `AdrenoMetal` 指向 Task 4 的提交、`components.toml` 同步，说明改写为 runtime v2 版本。
+- [x] **Step 3:** 验证 `git log --oneline upstream/main..main` 是 17 个本地提交（20 个里丢 3 个、跳过上游已收的 `5bfa8c2`，再加 Task 4 的指针提交）；`git submodule status` 无 `+`/`-`；`python3 scripts/check-unixnu.py`、`tests/build`、`tests/macos`、`local-tools/tests`、`scripts/unixnu/test_kernel.py`、`kits/XnuPrelink` 全部通过（沙箱外跑）。
 
 ### Task 6: 构建并打包 `cd35`
 
-- [ ] **Step 1:** 挂 `/Volumes/UniXNUBuild`；`./unixnu fetch --os macos-27`。
-- [ ] **Step 2:** `./unixnu build kernel payload --os macos-27 --data-ramdisk <output>/runtime/data.dbr`，退出码 0；`libadreno_metal_bridge.a.json` 的 `translator` 是 `87a869f…`；内核记录里有 `adreno_abi_sha256`。
-- [ ] **Step 3:** 用 `local-tools` 打包 `boot-v4-payload.bigwin-cd35-s2.img`（同 `cd34-s2` 的参数），`bootimg-contents.py --payload` 核对，写溯源 `cd35.json`、`cd35-images.json`。
+- [x] **Step 1:** 挂 `/Volumes/UniXNUBuild`；`./unixnu fetch --os macos-27`。
+- [x] **Step 2:** `./unixnu build kernel payload --os macos-27 --data-ramdisk <output>/runtime/data.dbr`，退出码 0；`libadreno_metal_bridge.a.json` 的 `translator` 是 `87a869f…`；内核记录里有 `adreno_abi_sha256`。
+- [x] **Step 3:** 用 `local-tools` 打包 `boot-v4-payload.bigwin-cd35-s2.img`（同 `cd34-s2` 的参数），`bootimg-contents.py --payload` 核对，写溯源 `cd35.json`、`cd35-images.json`。
 
 ### Task 7: 交接
 
-- [ ] 更新 `HANDOFF.md`（速览、现在的状态、检出表、本机这一层表、记录），提交工作区仓库。
+- [x] 更新 `HANDOFF.md`（速览、现在的状态、检出表、本机这一层表、记录），提交工作区仓库。
+
+## 执行结果（2026-11-25 22:50）
+
+- 全部任务完成，`cd35-s2` 打包为 `b6a2df53`。
+- **Not run on hardware**，上机清单在 `HANDOFF.md` 速览第 2 条。
+- Task 4 的 Step 2 实际是在 Task 5 重放之后跑的：桥的 `cargo test` 需要新的构建脚本和翻译器源码。修复前确认过测试失败（`E0425`）。
