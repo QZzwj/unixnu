@@ -1,10 +1,41 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-25 15:36
+更新时间：2026-11-25 21:52
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
 这是 2026-11-17 晚新开的工作区。之前（11-13 到 11-17）的全部现场记录在归档里，见"历史在哪"。
+
+## 新 Agent 接手速览（先读这段）
+
+1. **当前平板运行态 vs 本地待验最新镜像（`cd34`）**：
+   - **平板上次启动**：2026-11-24 18:05 从内存启动了 **`cd32-s2`**（`f66c764a`；槽位 `a`、重试次数 `6`；若期间断电重启则会退回闪存 `boot_a` 的旧日常镜像）。
+   - **本地待上机最新镜像（状态均为 `Not run on hardware`）**：Mac 内置盘 `UniXNU/out/flash/` 下已构建打包并校验好 **`cd34`** 三份 v4 内存启动镜像（溯源 `UniXNU/out/provenance/cd34.json`、`cd34-images.json`）：
+     - 主测试镜像：**`UniXNU/out/flash/boot-v4-payload.bigwin-cd34-s2.img`**（SHA-256 前缀 `7dd242e0`，载荷 `090cb8db`），累积包含 `cd33` 插拔电源算用户活动亮屏 + **Apple ID / 本地 FairPlay 打通** + **磁吸键盘壳原生苹果多点触控板（方案 A）** + **WPA1 / WPA2-Mixed (TKIP) 与 WPA3-SAE Wi-Fi（方案 A）**。
+     - 对照镜像：`boot-v4-payload.bigwin-cd34-akdvm.img`（`1afa05c8`，`akd` 保留 VM 分支对照）、`boot-v4-payload.bigwin-cd34-apps.img`（`267e5767`，扩展隐藏 App Store / iMessage 守护进程集）。
+   - **外置构建盘说明**：`UniXNU/out/flash/` 与 `UniXNU/out/ssh/` 均在 Mac 内置 SSD 上，**仅启动 `cd34` 上机与 SSH 验收无需挂载外置盘**；需要重新构建内核/载荷（`cd35`）或让 `scripts/check-env.sh` 检查输出目录时，先接上 `/Volumes/12873` 并关沙箱运行 `hdiutil attach /Volumes/12873/UniXNU-build.sparsebundle` 挂载 `/Volumes/UniXNUBuild`。
+
+2. **`cd34-s2` 上机启动与逐项验收手册（红线：未获用户当次明确同意，严禁执行任何 `fastboot` 命令）**：
+   - **启动前核查**（获用户当次同意后，关沙箱执行）：
+     - `fastboot getvar current-slot`、`fastboot getvar slot-retry-count:a`（`<= 4` 时执行 `fastboot set_active a` 补回，**绝不切槽位 `b`**）、`fastboot getvar battery-voltage`；
+     - `cd UniXNU && python3 -I local-tools/boot-sheng.py out/flash/boot-v4-payload.bigwin-cd34-s2.img`（只从内存启动，不写闪存；开机约 45 秒 SSH 连通）。
+   - **SSH 只读验收清单**（`UniXNU/out/ssh/` 密钥已在位且权限 `0600`；在 `UniXNU/` 下用 `python3 -I local-tools/tablet-ssh.py 'sh -s' <<'EOF' ... EOF` 送入只读命令；注意平板时钟为 PST = 本地 − 16h，`log` 必须写 `/usr/bin/log`，内核谓词用 `processID == 0`）：
+     1. **基础健康检查**：`sysctl kern.bootargs hw.memsize kern.progressmeterenable`（`memsize` 9 GiB 窗口正常、`progressmeterenable` 为 `0`）；
+     2. **`cd33` 插拔电源亮屏**：灭屏或闲置 >2 分钟后插拔充电线，确认屏幕点亮并重新计时，统一日志含 `sheng battery: power connected/disconnected, user activity requested` 与 `Request user active from kernel driver`；
+     3. **Wi-Fi 多协议（方案三）**：控制中心连接此前报 `-3903` 的 2.4 GHz `wpa2-personal-mixed`（`mcast=tkip`）新 Wi-Fi 验关联、DHCP 与外网连通；再切回 5 GHz `wpa3-transition` 路由器验 WPA3-SAE 握手与 `sysctl -n kern.unixnu_wifi_log`；
+     4. **原生苹果触控板（方案二）**：查 `ioreg -r -c ShengTrackpadCover -d 2`、`ioreg -r -c AppleMultitouchDevice -l` 与系统设置 `Trackpad` 面板，实测双指惯性滚动、双指缩放、轻点点按、三/四指跟手切空间与调度中心（同步确认日志 `cover authenticated` 正常）；
+     5. **Apple ID / FairPlay（方案一）**：查 `ioreg -r -c com_apple_driver_FairPlayIOKit -d 1`、`launchctl print system/com.apple.fairplayd | grep -E 'state =|runs =|last exit'`、`sysctl -n kern.unixnu_fairplay_diag`（`last_unsupported_selector=0`），用**独立测试小号**触发登录并查 `/usr/bin/log show --last 5m --predicate 'process IN {"akd","adid","fairplayd"}'` 确认无 `-43004` 且 `/private/var/db/adi` 已生成（必要时征得同意与 `cd34-akdvm` / `cd34-apps` 做 A/B 对照）；
+     6. **顺带补验早期已合入未验项**：触控屏 `sysctl -n kern.unixnu_touch_diag`（`stylus` 过滤与合盖开盖 `lid` 重建）、`System Settings -> Privacy & Security` 密码弹窗（`AppleCredentialManager`）。
+
+3. **除 `cd34` 上机验收外的剩余待办优先级**：
+   - **待写代码修复（根因已 100% 定位）**：本文件“待解决的新增实机问题记录”第 4 条 **锁屏 4K HEVC 动态壁纸 `IOSurface` 失控泄漏致桌面壁纸黑屏**（`UniXNU-sheng/drivers/QcomIris/kernel/VtHost.cpp` 的 `s->known[48]` 上限溢出、`s->holder` 误置位永久旁路 selector `4`、`takeSurface`/`emitFrame` 失败漏发 `Dfub`）。
+   - **待用户在平板终端跑 `sudo` 验证**：本文件“待解决的新增实机问题记录”第 1 条 **Command Line Tools / PackageKit 沙箱目录只读**（`scripts/tablet-fix-library-apple.sh` 已通过主机演练，待用户实机跑通后决定是否做成开机任务以衔接 Xcode 安装体验选项 ①）。
+   - **其余低优 / 未定位项**：见 [`docs/issues/2026-11-19-unlocated-root-causes.md`](docs/issues/2026-11-19-unlocated-root-causes.md)（其中 #1 键盘壳认证与 #8 三指手势已在 `cd30`/`cd31` 修好，#2 触控 `0x1d` 已实现待验；剩余为 #3 登录前 `audiomxd` 循环、#4 开机初始时钟 `11-16`、#5 5 GHz 扫描 `status 9` 待复核、#6 两类日志异常、#7 设置侧边栏偶发文字错串、#9 慢充、#10 电池健康 `Service Recommended` 与电脑 USB 口放电报 `IsCharging=Yes`）。
+
+4. **分支、未推送提交与红线速查**：
+   - 详见 `CLAUDE.md`：开始新开发前必查重；提交保持用户 git 身份、**严禁任何 AI 署名**、逐个列文件、不 `--amend`；**严禁提交或外泄芯片号、序列号、SSH 密钥/地址、局域网 IP/MAC/SSID、平板日志原文、苹果系统文件与厂商固件**。
+   - `UniXNU-sheng` 工作区常驻保留 **9 个未暂存的本机根卷策略文件**（`scripts/policies/macos-27.3-26C5035r/`），用于匹配平板现有系统盘密钥，**不要提交也不要还原**。
+   - 全部仓库本地提交均未推送（推送、开 PR、留言须先问用户）。若未来获准推送，**必须先推有本地提交的子模块再推父仓**：`UniXNU` 侧含 `GopFramebuffer`（`e9ed763`）、`SoftwareAES`（`b8cecef`）、`XnuPrelink`（`ba70bc2`）、`AdrenoMetal`（`0b9ed7d`）；`UniXNU-sheng` 侧含 `ShengNovatekTouch`（`fd955f0`）、`ShengUfs`（`bc003c5`）、`Ath12kWifi`（`7163fc8`）。
 
 ## 现在的状态
 
@@ -153,15 +184,15 @@
 
 ## 接手时先做
 
-1. 读本文件和 `CLAUDE.md`。
-2. 构建盘没挂就挂上：`hdiutil attach /Volumes/12873/UniXNU-build.sparsebundle`（要关沙箱）。`hdiutil info` 里还有这个映像、`/Volumes/UniXNUBuild` 却没挂（外置盘中途断开过）时，先 `hdiutil detach <那个 disk>` 再挂，挂上后跑一次 `diskutil verifyVolume <UniXNUBuild 的 disk>s1`。
-3. `scripts/check-env.sh`，应当全部是 `ok`，末行 `Environment is complete.`
+1. 读本文件（先看顶部"新 Agent 接手速览"）和 `CLAUDE.md`。
+2. **如需重新构建或检查完整构建环境**，构建盘没挂就先挂上：`hdiutil attach /Volumes/12873/UniXNU-build.sparsebundle`（要关沙箱；仅用现成 `UniXNU/out/flash/boot-v4-payload.bigwin-cd34-*.img` 上机启动和 SSH 验收不需要挂载外置盘）。若 `hdiutil info` 里残留旧映像而 `/Volumes/UniXNUBuild` 没挂（外置盘中途断开过），先 `hdiutil detach <那个 disk>` 再挂，挂上后跑一次 `diskutil verifyVolume <UniXNUBuild 的 disk>s1`。
+3. 挂好构建盘后跑 `scripts/check-env.sh`，应当全部是 `ok`，末行 `Environment is complete.`（未挂外置盘时仅最后一项 `/Volumes/UniXNUBuild/unixnu-out` 报 `MISSING`，其余主机工具与本地输入应全绿）。
 4. 固件的子模块：`git -C uefi-sheng submodule status --recursive | grep -c '^[-+]'` 应当是 0。不是 0 就重跑 `git -C uefi-sheng submodule update --init --recursive`（要关沙箱）。
-5. 往平板发任何东西（含 `fastboot boot`）前先得到用户当次明确同意；上机连 SSH 前将归档的 `ssh/` 拷回 `UniXNU/out/ssh/` 并 `chmod 600`。
+5. 往平板发任何东西（含 `fastboot boot`）前先得到用户当次明确同意；平板 SSH 密钥已在 `UniXNU/out/ssh/` 就绪（权限 `0700`/`0600`），无需再从归档拷。
 
 ## 等用户定的
 
-1. **后续上机验证许可（`fastboot boot`）**：打包好 `cd19`（或合入后续修复的新镜像）后，每次执行 `fastboot boot` 前均须取得用户当次明确同意。
+1. **后续上机验证许可（`fastboot boot`）**：打包好 `cd34-s2`（或合入后续修复的新镜像）后，每次执行 `fastboot boot` 前均须取得用户当次明确同意。
 2. **推送和开 PR 先问**（`CLAUDE.md` "提交"一节现在是这么写的）。旧规则里"验证过的主题分支直接推到 fork"的许可没有沿用，要不要恢复由用户说。
    - 2026-11-18 用户说"推到 unixnu 的 main"。核对后两条路都不能直接走：官方 `UniXNU/*` 仓库 `zus12873` 没有推送权限；fork 的 `main` 还是 11-13 的旧历史，和本地 `main` 分叉（`UniXNU` 落后 385 / 超前 624，`UniXNU-sheng` 落后 660 / 超前 799），要强推才能覆盖。问过用户，选的是**给官方开 PR**。这个选择只覆盖当次列出的几项（触控基线、触控诊断、图标缓存任务、文档），以后的推送和 PR 仍然先问。强推 fork 的 `main` 没有得到许可。
 3. *(已解决)* 重放计划、本地 `main` 推进、固件构建、无 `sudo` 构建 `cd18` 及 `cd18` 首次上机验证均已完成。
@@ -172,13 +203,13 @@
 6. *(已解决)* 启动 `cd21-s2` 的同意：用户 2026-11-18 21:19 说"进fastboot了"，21:22 说"同意启动 cd21-s2"，随即启动。重启前的 `sudo dmesg` 没有取（用户直接进了 fastboot），`cd20` 那次开机里键盘壳的状态帧没留下来，见第 5 条"上机"。
 7. *(已同意，2026-11-19 09:02 启动了 `cd24-nap`)* **启动 `cd24` 的同意**（取代 `cd23` 和更早的 `cd22`，建议 `cd24-nap`；手势按第 9 项的上机清单，下面这段是为 `cd22` 写的，键盘壳部分照旧适用，熄屏和亮点按第 6 条"上机怎么验"）**原文：启动 `cd22` 的同意**（`fastboot boot`，只从内存启动；启动前照例读槽位和重试次数）。建议启动 `cd22-nap`。启动后请用户正常用键盘壳 15 分钟以上，失灵了说一声、先别重吸。原先请用户做的"重吸后每半分钟动一下触控板"到 22:17 采样结束都没有发生（吸合次数一直是 1），`cd22` 的日志能给出同样的信息，不用单独再做。在那之前想用键盘的话重吸一次即可，约 7 分钟后会再失灵。
 8. **键盘壳认证：用户 23:3x 问"键盘壳的修复在什么时候开始做"，23:3x 起开始调研认证这条正路；调研没有产出**。后台调研的子代理读了公开源码和文档（没碰平板、没下载固件），写报告时被安全检查拦下，报告没写出来（2026-11-19 00:0x），它没有重试被拦的内容，我也没有。这条路怎么往下走由用户定。睡眠试验（现在在 `cd24-nap` 里）照旧等用户同意启动。
-9. **触控板手势：用户定了"先做能切换就行"，代码已完成并通过复查，`cd24-nap` 已启动待验；同时"原生苹果多点触控板跟手方案（方案 A）"设计与实施计划已获批准（待用户下令开工）**。
-   - **当前 `cd24` 离散快捷键手势**：设计 `docs/superpowers/specs/2026-11-18-touchpad-gestures-design.md`，计划 `docs/superpowers/plans/2026-11-18-touchpad-gestures.md`。`UniXNU-sheng` 本地 `main` 新增：`733eef0`（识别器）、`f8f45aa`（拼快捷键报告）、`dab2ea8`（接进键盘壳设备）、`b3b0a22`、`8842442`（整体复查后的修复：只在三个槽位都是按着的手指时开始和计位移、触点数 0 的后续报告不结束滑动、按住的鼠标键在滑动开始时放开、拒发时日志写 not sent、诊断补记滑动结束时的报告）、`68784b5`（移植记录，校验通过）。主机测试：`PASS WN8030: 5588 checks`、`PASS keyboard HID (iPadOS): 5200 checks`（没变）、`(macOS): 5150 checks`、`PASS log formats: 35`、`PASS keyboard service: 181 checks`；`Wn8030.c` 单独编译 `rc 0`；`KeyboardCover.cpp` 只能靠完整构建编，`cd24` 的完整构建编过了（退出码 0，见"现在的状态"）。**Not run on hardware。** 上机要看的：① 四指左、右、上滑各 3 次，屏幕切换和日志 `sheng keyboard: four-finger swipe, …` 行；② 诊断行 `sheng keyboard: touchpad report (processed) with N contacts`：四指时触点数是否大于 3、有没有触点数 0 的后续报告、抬手时报告长什么样；量出来触点数从不超过 3 就按设计改三指；③ 四指放着不动时还有没有报告（关系到 60 ms 规则会不会在一次触摸里触发两次）；④ 手掌搭在板上、两指或三指滚动，不能误切屏；⑤ 系统认不认"立刻按下又松开"的 Control+方向键；⑥ 手指一根根抬起时不漏出滚动。
+9. **触控板手势：早期离散快捷键过渡方案已在 `cd31` 验证通过，现已被"原生苹果多点触控板跟手方案（方案 A）"取代并编入 `cd34`（待用户同意后上机验收）**。
+   - **历史过渡方案（`cd24` 四指 → `cd31` 改三指，已被 `cd34` 方案 A 替换）**：设计 `docs/superpowers/specs/2026-11-18-touchpad-gestures-design.md`，计划 `docs/superpowers/plans/2026-11-18-touchpad-gestures.md`。`UniXNU-sheng` 本地 `main` 早期提交 `733eef0`、`f8f45aa`、`dab2ea8`、`b3b0a22`、`8842442`、`68784b5` 及 `cd31` 改三指 `29674e0`（已在 `cd31` 实机验证三指切空间与调度中心正常）；在 `cd34` 方案 A（`722acb4`、`7144515`）中已移除驱动内指针与快捷键识别中间层，交由 macOS 原生多点触控栈统一处理。
    - **原生苹果触控板跟手方案（方案 A，已完成代码落地与 `cd34` 构建打包，待用户当次同意后上机验收）**：设计文档 [`docs/superpowers/specs/2026-11-19-apple-trackpad-emulation-design.md`](docs/superpowers/specs/2026-11-19-apple-trackpad-emulation-design.md) 与实施计划 [`docs/superpowers/plans/2026-11-19-apple-trackpad-emulation.md`](docs/superpowers/plans/2026-11-19-apple-trackpad-emulation.md) 已于 2026-11-25 全部落地并编入 `cd34`，详见“现在的状态”第一条（`Not run on hardware`）。
 10. ~~熄屏时要不要关背光~~：用户 23:0x 定了要做（"改成熄屏即关背光"），已实现，见"待解决的新增实机问题记录"第 6 条。
 11. ~~合盖过夜后开盖"睡死"的修法~~（已实现，见"现在的状态"第一条）（见"待解决的新增实机问题记录"第 7 条）：要不要先做"开盖时重建触控基线"，"卡住触点的兜底"用什么阈值；以及屏幕当时是黑的还是停在锁屏。10:3x 补：没合盖也出现过一次（第 7 条"第二次"）。4carbon 定位为手写笔扫描帧（`0x1d`）污染基线，统一修复方案（过滤 `0x1d` 帧、合盖停喂加开盖重置、异常基线自愈）写在问题记录第 2 条。**用户 10:12 定了暂时只落文档、不改触控代码**，等用户下令再做。 **2026-11-19 晚用户下令按 4carbon 的方案实现，已做完，在 `cd25` 里，等上机**（见"现在的状态"第一条）。
 12. *(已回答)* 用户 09:4x 说的"触控存在问题"是触控屏（用户 09:52 向 4carbon 报告了触控屏失灵，见问题记录第 2 条现象 A）。
-13. ~~键盘壳认证~~（2026-11-20 已实现，在 `cd28` 里，等上机，见"现在的状态"第一条）：用户 10:12 选定全内核态自闭环驱动栈 + `/private/var/ngpu/` 按需读取 `devauth.mbn` 路线（撤掉已证伪的 `keyboard-nap` 试验代码）。设计文档草稿 [`docs/superpowers/specs/2026-11-19-keyboard-devauth-design.md`](docs/superpowers/specs/2026-11-19-keyboard-devauth-design.md) 已完成并通过独立实现者视角复查，**待用户审阅批准后编写实施计划**。 **2026-11-19 晚用户下令按 4carbon 的方案逐一实现**：实施计划 `docs/superpowers/plans/2026-11-19-keyboard-devauth.md` 已写，正在逐任务实现（见"现在的状态"第一条）。
+13. ~~键盘壳认证~~（2026-11-20 已实现并在 `cd30`/`cd31` 实机验证通过）：用户 10:12 选定全内核态自闭环驱动栈 + `/private/var/ngpu/` 按需读取 `devauth.mbn` 路线（撤掉已证伪的 `keyboard-nap` 试验代码）。设计文档 [`docs/superpowers/specs/2026-11-19-keyboard-devauth-design.md`](docs/superpowers/specs/2026-11-19-keyboard-devauth-design.md) 与实施计划 [`docs/superpowers/plans/2026-11-19-keyboard-devauth.md`](docs/superpowers/plans/2026-11-19-keyboard-devauth.md) 已完成并在 `cd30`/`cd31` 上实机走通。
 
 ## 历史在哪
 
@@ -193,12 +224,13 @@
 
 ## 环境（2026-11-17 21:2x 到 21:4x 搭建，逐项核对过）
 
-**检出（2026-11-18 13:55 核对）**
+**检出（2026-11-25 21:52 核对）**
 
 | 目录 | 分支 | 提交 | 相对上游 |
 | --- | --- | --- | --- |
-| `UniXNU/` | `main` | `bea0f51` | 比 `upstream/main`（`429d337`）超前 9 个提交；子模块 `Adreno740` 在 `fd7a0ca4`、`DarwinBoot` 在 `bdb6ff71`、`AdrenoMetal` 在 `local/copy-in-fix`（`0b9ed7d`，基于 `8c7f9502`） |
-| `UniXNU-sheng/` | `main` | `4dbc47b` | 比 `upstream/main`（`6c42e10`）超前 5 个提交；子模块 `ShengNovatekTouch` 在 `d01f9f7`；工作区里保留 9 个未暂存的本机根卷策略文件（不提交） |
+| `.`（工作区根） | `main` | 最新提交（见 `git log -n 1`） | 仅本机/fork 工作区文档与 `scripts/`，工作区干净 |
+| `UniXNU/` | `main` | `da13ac5` | 比基点 `429d337` 超前 20 个提交、落后当前 `upstream/main`（`563595a`）9 个提交，工作区干净；非上游默认子模块指针：`Adreno740` `fd7a0ca4`、`AdrenoMetal` `0b9ed7d`（`local/copy-in-fix`）、`ArmCpu` `5f370269`、`DarwinBoot` `bdb6ff71`、`GopFramebuffer` `e9ed7639`、`SoftwareAES` `b8cecefa`、`XnuPrelink` `ba70bc2d` |
+| `UniXNU-sheng/` | `main` | `1732a96` | 比基点 `6c42e10` 超前 75 个提交、落后当前 `upstream/main`（`c8f92b2`）3 个提交；非上游默认子模块指针：`Ath12kWifi` `7163fc8d`、`ShengNovatekTouch` `fd955f00`、`ShengUfs` `bc003c59`、`QcaBluetooth` `effe4ec5`、`QcomDwc3` `d4e96f32`；工作区仅保留 9 个未暂存的本机根卷策略文件（**绝不提交**） |
 | `UniXNU-sm8550-common/` | `main` | `2dc650c` | 一致（0/0），和设备仓库 `feeds.toml` 钉的是同一个提交 |
 | `uefi-sheng/` | `sheng` | `e8a70f33` | 比 `upstream/sheng`（`b303410c`）超前 2 个提交；53 个子模块对齐（0 个 `+/-`），工作区干净，`SILICIUM_UEFI.fd` 已编出（3,145,728 字节） |
 
@@ -212,62 +244,69 @@
 | --- | --- | --- |
 | `UniXNU/unixnu.local.toml` | `local-settings/unixnu.local.toml` | 被 `.gitignore` 忽略；`out` 指向 `/Volumes/UniXNUBuild/unixnu-out`，带芯片号 |
 | `UniXNU-sheng/firmware/wcn7850/` 三个 `.bin` | `tablet-restore/build-inputs/firmware-wcn7850/` | 大小和 sha256 都与同目录 `manifest.json` 一致 |
-| `UniXNU-sheng/.cache/firmware/` | `tablet-restore/build-inputs/sheng-cache-firmware/` | 2005 个文件，没逐个比 |
+| `UniXNU-sheng/.cache/firmware/` | `tablet-restore/build-inputs/sheng-cache-firmware/` | 2005+ 个文件（含 `devauth.mbn`） |
 | `UniXNU-sheng/scripts/policies/macos-27.3-26C5035r/` 9 个文件 | `root-policies/working-tree-macos-27.3-26C5035r/` | 见下一条 |
 | `uefi-sheng/Binaries/sheng/` | `tablet-restore/build-inputs/uefi-sheng-Binaries-sheng/` | 319 个文件，数目一致。`Binaries` 是子模块，这个目录在它里面是没跟踪的 |
+| `UniXNU/out/ssh/` | `ssh/` | 已拷回内置盘并设为 `0700`/`0600`（`known_hosts`、`tablet-account`、`tablet-address`、`tablet_ed25519`、`tablet_ed25519.pub`） |
 
-- **根卷策略**：上游现在把 macOS 27.3 的策略文件（上游自己的所有者密钥）提交进了设备仓库。平板上的系统盘是按本机生成的策略做的，所以把本机那 9 个文件盖回了工作区，`git status` 会一直显示它们被改过，**不要提交**。这样新内核才和平板上现有的系统盘对得上，不用重刷 `userdata`。上游新加的预检（`scripts/unixnu/root_policies.py`）会核对策略、镜像哈希、卷 UUID 和密钥是否一致。21:5x 用它的 `validate()` 在主机上验过本机这份：OS、SystemOS、App 三个窗口都通过，是同一把密钥。构建时的完整预检要到第一次构建内核才跑。
+- **根卷策略**：上游现在把 macOS 27.3 的策略文件（上游自己的所有者密钥）提交进了设备仓库。平板上的系统盘是按本机生成的策略做的，所以把本机那 9 个文件盖回了工作区，`git status` 会一直显示它们被改过，**不要提交**。这样新内核才和平板上现有的系统盘对得上，不用重刷 `userdata`。上游新加的预检（`scripts/unixnu/root_policies.py`）会核对策略、镜像哈希、卷 UUID 和密钥是否一致。21:5x 用它的 `validate()` 在主机上验过本机这份：OS、SystemOS、App 三个窗口都通过，是同一把密钥。
 - 已拷回 `<output>/runtime/data.dbr`（`39f9ad3f`，同时另存只读备份 `data.daily-39f9ad3f.dbr`）。
-- 还没拷回：
-  - 平板的 SSH 密钥（归档的 `ssh/`）：要连平板时再拷回 `UniXNU/out/ssh/`，拷完 `chmod 600`。
-  - Claude 的项目本地设置（归档的 `local-settings/claude-settings.local.json`）。这是权限设置，由用户决定要不要恢复。
+- 还没拷回：Claude 的项目本地设置（归档的 `local-settings/claude-settings.local.json`）。这是权限设置，由用户决定要不要恢复。
 
-**构建盘**：`/Volumes/12873/UniXNU-build.sparsebundle` 已挂载在 `/Volumes/UniXNUBuild`（已用 36 GB，可用 163 GB）。重启或拔盘后要重新 `hdiutil attach`。
+**构建盘与内置盘产物**：构建输出盘 `/Volumes/12873/UniXNU-build.sparsebundle` 挂载点为 `/Volumes/UniXNUBuild`；重启或拔下外置盘后，重新构建前需关沙箱执行 `hdiutil attach /Volumes/12873/UniXNU-build.sparsebundle`。已打包好的 v4 内存启动镜像（`UniXNU/out/flash/boot-v4-payload.bigwin-cd34-*.img` 等）、溯源记录（`UniXNU/out/provenance/`）与 `UniXNU/out/ssh/` 均位于内置 SSD 上，不接外置盘也可直接上机启动与 SSH 验收。
 
 **构建驱动**（都在 `UniXNU/` 下，带 `--os macos-27`）
 
 - `./unixnu defconfig sheng_macos_defconfig -D ../UniXNU-sheng`：写出 `.config`。
 - `./unixnu fetch`：退出码 0，`out/feeds/` 里 10 个源码（xnu、libplatform、libdispatch、libpthread、AvailabilityVersions、corecrypto-2023、IOStorageFamily、IOHIDFamily、mu_basecore、UniXNU-sm8550-common），`unixnu.lock` 没有变化。
-- `./unixnu status --json`：设备 sheng，profile `macos-27.3-26C5035r`，配置 `sheng_macos_defconfig`，155 个补丁，20 个组件，输出目录 `/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos`。
+- `./unixnu status --json --os macos-27`：设备 sheng，profile `macos-27.3-26C5035r`，配置 `sheng_macos_defconfig`，输出目录 `/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos`。
+- 无 `sudo` 完整构建命令（挂载好 `/Volumes/UniXNUBuild` 后在 `UniXNU/` 下执行）：`./unixnu build kernel payload --os macos-27 --data-ramdisk /Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/data.dbr`。
 - 输出放在仓库外时原来要补的符号链接 `/Volumes/UniXNUBuild/scripts` 不用再建：设备仓库脚本里写死的 `parents[4]` 路径上游已经去掉了。
 
 **文档站**：`UniXNU/docs` 下 `npm install`、`npm run build` 通过（41 秒，没有断链）。沙箱里 npm 写不了 `~/.npm`，装的时候加 `--cache "$TMPDIR/npm-cache"`。
 
-**主机测试（核心仓库 `main`，沙箱外）**：`tests/build` 43 个、`tests/macos` 41 个、`tests/terminal` 45 个（跳过 1 个）、`scripts/unixnu/test_boot_template.py`、`scripts/check-unixnu.py` 都通过。`tests/codesign` 9 个报错，是因为它要读构建过一次的内核源码树（`--source TREE/.cache/xnu-work/…`），现在还没有。沙箱里跑会多出几个失败（开不了伪终端、绑不了本地端口），不是代码的问题。
+**主机测试（核心仓库 `main`，沙箱外）**：`tests/build` 46 个、`tests/macos` 47 个、`local-tools/tests` 107 个、`kits/XnuPrelink` 67 个、`scripts/unixnu/test_boot_template.py`、`scripts/check-unixnu.py` 都通过。沙箱里跑会多出几个失败（开不了伪终端、绑不了本地端口），不是代码的问题。
 
 ## 上游已经收了什么
 
-- **睡眠和 Wi-Fi**：sheng #134（rponeawa，11-17 21:12 合并）收了 #128、#129、#131、#132、#133 的功能改动，并把这五个 PR 关掉，署了共同作者。Ath12kWifi #7、#8 同时关闭，设备仓库的 Wi-Fi 模块指针换成了上游的 `f087c7d`。
+- **睡眠和 Wi-Fi**：sheng #134（rponeawa，11-17 21:12 合并）收了 #128、#129、#131、#132、#133 的功能改动，并把这五个 PR 关掉，署了共同作者。Ath12kWifi #7、#8 同时关闭，设备仓库上游当时的 Wi-Fi 模块指针换成了 `f087c7d`（本机在 `cd34` 中进一步推进到 `7163fc8` 支持 WPA1/TKIP/SAE，见下表）。
   - #134 明确没收：Wi-Fi 日志导出（#130）和新加的扫描诊断。
   - #134 的说明写着：8 GiB 机器上"唤醒后自动连上"的完整验证还没做。我们 cd17 的上机结果（开机自己连上、时间戳正确、连着时扫描不断链）没有交给上游。
   - 按内容比，上游收进去的版本和我们的还有几处小差别（`ShengSleep.h`、`WifiNet.cpp`、`WifiScanResult.h`、`sheng-platform-sleep.patch`、`check-wifi-association.py`）。用上游的。
 - **核心的睡眠支持**：UniXNU #299（`9087339`）。
 - 上游另外新加的、构建时会碰到的：固件工具链预检（#300）、归档提供者和根卷策略预检（#303）、未完成的重建不许打包（#302）、Shader Cache 应用（#304）。
 
-## 本机这一层（已重放到本地 `main` / `sheng`，未进上游）
+## 本机这一层（已重放并持续演进在本地 `main` / `sheng`，未进上游）
 
-**核心 `UniXNU`**（基点 `upstream/main` `429d337`）
+**核心 `UniXNU`**（基点 `429d337`，当前 `da13ac5`，共 20 个本地提交）
 
 | 内容 | 当前提交 | 来源 | 去向 |
 | --- | --- | --- | --- |
 | 12 GiB：内核窗口最大 9 GiB 和下限、GPU 页表位图、`memory-outside-report`，子模块 `Adreno740` `fd7a0ca4`、`DarwinBoot` `bdb6ff71` | `9d461f6` | 归档 `29e63b4` | 本机，不提 PR |
 | `--auto-login` 的文档行 | `baccf3c` | 归档 `c0f8627` | 可提 PR |
-| 本机工具 `local-tools/`（测试镜像、刷机、检查，带单测） | `84b25de` | 归档 `29e63b4..2130c59` 中 `local-tools/` 变更合并 | 本机，不提 PR |
-| Metal 修复 0064（拷贝时不碰没映射的页） | `6c5e1d8`（子模块 `AdrenoMetal` `0c9cc79`） | 归档 `471172b` / `685f37cf` | 要提 PR（查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`、`steelbrain/metal2vulkan` 全部提交与 PR，没有等价修复） |
-| `AdrenoMetal` `IOSurface` 纹理行对齐返回 `16`（修设置侧边栏 SF Symbol 缺失，带单测 `tools/test-iosurface-alignment.mm`） | `cd3e00f`（子模块 `AdrenoMetal` `local/copy-in-fix` `0b9ed7d`） | 新增（查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`、`steelbrain/metal2vulkan`、`rponeawa/metal2vulkan`，没有） | `cd19` 整包上机验收通过后提独立 PR |
-| 双语触控文档同步局部基线漂移跟踪与双节点起手门限 | `5bfa8c2` | 新增 | 随触控 PR 一并提交 |
-| `macos-owner-volume-group.patch`（owner System+Data 卷组对等、Data 内置盘属性、`MNT_DONTBROWSE`、`MNTK_SYSTEMDATA`、共享容器可用空间与 `VOL_CAP_FMT_VOL_GROUPS`） | `e77c6b9`、`bea0f51` | 新增（查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`，没有） | `cd19` 上机验收通过后提独立 PR |
-| `macos-27.3-26C5035r/profile.toml` 预链接 `AppleCredentialManager`（排除 `!AppleSEPManager`）并设 `adt.defaults.u32.insecure_hpr = 1`（带单测 `test_macos27_system_integration.py`） | `0d89526` | 新增（查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`，没有） | `cd19` 上机验收通过后提独立 PR |
+| 本机工具 `local-tools/`（测试镜像、刷机、检查、`windowserver-touch-log.py`、`macho-string-section.py`，带 107 项单测） | `84b25de`、`d1b797a`、`6a3bfe8` | 归档重放 + 本仓新增 | 本机，不提 PR |
+| Metal 修复 0064（拷贝时不碰没映射的页） | `6c5e1d8`（子模块 `AdrenoMetal` `0c9cc79`） | 归档 `471172b` / `685f37cf` | 可提 PR（查过无等价修复） |
+| `AdrenoMetal` `IOSurface` 纹理行对齐返回 `16`（修设置侧边栏 SF Symbol 缺失）+ GPU 插件变更自动清图标缓存任务 `org.unixnu.icon-cache.generation` | `cd3e00f`（子模块 `AdrenoMetal` `0b9ed7d`）、`e1fec27` | 新增（`cd20` 实机验证通过） | `#307` 已提图标缓存任务；`AdrenoMetal` 待用户定是否提 PR |
+| 触控文档更新（无触控时慢速更新基线与 `kern.unixnu_touch_diag`） | `5bfa8c2`、`df208f8` | 新增 | `#308` 已提文档部分 |
+| `macos-owner-volume-group.patch`（owner System+Data 卷组对等、避免跨独立 APFS 容器合并 root-data inode） | `e77c6b9`、`bea0f51`、`0f5117d` | 新增（`cd20` 实机验证通过） | 待用户定是否提独立 PR |
+| 预链接 `AppleCredentialManager`（排除 `!AppleSEPManager`）并设 `adt.defaults.u32.insecure_hpr = 1` | `0d89526` | 新增（已编入 `cd19+`，密码弹窗待实机手测） | 实机验收后可提 PR |
+| `GopFramebuffer` 合成器接管面板时停掉内核开机进度条（修不合盖熄屏底部白块） | `0279086`（子模块 `GopFramebuffer` `e9ed763`） | 新增（`cd23+`） | `cd34` 上机验 `kern.progressmeterenable=0` 后可提 PR |
+| Apple ID / 本地 FairPlay 打通：`SoftwareAES` 选择器 `0x899`、预链接 `FairPlayIOKit`、`macos-vmm-present-proc-filter.patch`（`vmm-hide` 32B 进程名过滤）、`XnuPrelink` `reviewed_sites` 支持整数 `addend` 绑定两处 `+4` 内部指针 | `7e156a8`、`a1e3b1c`、`8c3fb41`、`da13ac5`（子模块 `SoftwareAES` `b8cecef`、`XnuPrelink` `ba70bc2`） | 新增（`cd34`，`Not run on hardware`） | `cd34` 上机验收通过后按模块拆 PR |
+| 原生苹果多点触控板核心支持：`XnuPrelink` 裁剪闭包外悬空 personality、预链接 `AppleTopCaseDriverV2` | `66baf51`（子模块 `XnuPrelink` `9fed6d0`） | 新增（`cd34`，`Not run on hardware`） | 随触控板方案 A 上机验收后提 PR |
 
-**设备 `UniXNU-sheng`**（基点 `upstream/main` `6c42e10`，Wi-Fi 模块保持上游 `f087c7d`）
+**设备 `UniXNU-sheng`**（基点 `6c42e10`，当前 `1732a96`，共 75 个本地提交）
 
-| 内容 | 当前提交 | 来源 | 去向 |
+| 内容 | 当前提交（代表） | 来源 | 去向 |
 | --- | --- | --- | --- |
-| 12 GiB 的 `board.toml`：9 GiB 窗口和下限、只收低端内存、压缩池固定 6 GiB、`ci-mps=0`、去掉 `autoreset`、载荷 200 MiB、不带初始化 Data 的启动项 | `45ac734` | 归档 `8ca560d` | 本机，不提 PR |
-| Wi-Fi 日志导出 `kern.unixnu_wifi_log` | `ad17448` | 归档 `a28b056` | 等上游 PR #130；本机联调先带着 |
-| 在 `PE_builtin_boot_args` 内建 `exec-env=iconservicesagent:CI_ENABLE_MPS=0` | `203deb2` | 新增（查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`，没有） | `cd18` 已上机验证通过，可提独立 PR |
-| `porting.toml` 记录同步（`configuration`、`usb`、`network`、`packaging`、`diagnostics`） | `214ab94` | 新增 | 随本机层保留 |
-| `ShengNovatekTouch` 局部温漂基线跟随 + 保护区余数共模步进 + 双节点起手门限（修点击概率误弹 Dock `Apps`） | `4dbc47b`（子模块 `ShengNovatekTouch` `d01f9f7`） | 新增（查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`，没有） | `cd19` 上机验收通过后分别在 `ShengNovatekTouch` 与 `UniXNU-sheng` 提 PR |
+| 12 GiB 的 `board.toml`：9 GiB 窗口和下限、压缩池固定 6 GiB、`ci-mps=0`、去掉 `autoreset`、载荷 200 MiB | `45ac734` | 归档 `8ca560d` | 本机，不提 PR |
+| Wi-Fi 日志导出 `kern.unixnu_wifi_log` 与内建 `exec-env=iconservicesagent:CI_ENABLE_MPS=0` | `ad17448`、`203deb2` | 归档 + 新增（`cd18` 已上机通过） | `#130` 等上游；`CI_ENABLE_MPS=0` 可提 PR |
+| 触控屏：无触控帧更新基线 + 过滤 `0x1d` 手写笔扫描帧 + 合盖停喂与开盖 `nvt_touch_rebuild` + 连续 60 帧异常自愈 + `kern.unixnu_touch_diag` | `c84b64b`、`5386ce7`、`15ae29e`、`9d82fd4`、`4d406be`、`a1de944`（子模块 `ShengNovatekTouch` `fd955f0`） | 新增（`cd26+` 已编入，待系统性复验） | `#5` 合并后推进设备仓 PR |
+| 不合盖熄屏即关背光（跟随空白交换帧变暗、唤醒出 2 帧后点亮） | `d680bc8` | 新增（`cd24-nap` 日志已证实 `22 ms` 亮屏） | 可提独立 PR |
+| 磁吸键盘壳全内核态 QTEE `devauth` 离线令牌认证 + `ShengUfs` RPMB WLUN 转发 + 全内核串行化安全世界 SCM 锁（解决 7 分钟失灵） | `ff24f6e`..`cb47f56`、`2ea1159`（子模块 `ShengUfs` `bc003c5`） | 新增（**`cd30`/`cd31` 实机验证通过**） | 待用户定是否拆 PR |
+| 电池修复：合入上游 `#147`（非 PD 瓦数、双电量计 mAh 容量、`AppleRawExternalConnected`）+ 插拔电源触发 `requestUserActive` 亮屏重新计时 | `6de3e03`、`3ef99ce`（`cd32` 实机通过）、`f8da0b0`（`cd33`/`cd34` 待验） | `#147` cherry-pick + 新增 | `f8da0b0` 上机验收后可提 PR |
+| Apple ID / FairPlay 板级集成：内建默认 `vmm-hide=adid,fairplayd,fairplaydeviceidentityd,akd`、`kern.unixnu_fairplay_diag`、`BootLog.c`/`BootWatchdogPolicy.c` 非 `IOLog` 常量迁入 `__DATA_CONST`（省出 `3,752 B` `__TEXT`） | `a23bbd9`、`70316e6`、`1732a96` | 新增（`cd34`，`Not run on hardware`） | `cd34` 上机验收后提 PR |
+| 磁吸键盘壳原生苹果内置多点触控板（方案 A）：多包拼帧、`1..15` 槽生命周期、`MTCompactV7`（`0x31`）编码、拆分 `ShengTrackpadCover`（`FIFO`, `Built-In=true`, 6 项静态 Feature Report） | `722acb4`、`7144515`、`ed69d42`、`1be71b0` | 新增（`cd34`，`Not run on hardware`） | `cd34` 上机验收后提 PR |
+| WPA1 / WPA2-Mixed (TKIP) 与 WPA3-SAE Wi-Fi（方案 A）：`WifiScan.h` 补能力位 `{1,13,48,49,75,76}` + `Ath12kWifi` 自闭环 NIST P-256/384/521 EC/SAE H&P+H2E 与 TKIP Michael MIC 交换 | `a101f6f`、`9c9d195`、`eefa189`（子模块 `Ath12kWifi` `7163fc8`） | 新增（`cd34`，`Not run on hardware`） | `cd34` 上机验收后分别在 `Ath12kWifi` 与 `UniXNU-sheng` 提 PR |
 
 **固件 `uefi-sheng`**（基点 `upstream/sheng` `b303410c`）
 
@@ -661,14 +700,14 @@
    - Metal 0064 长时间稳定性继续观察；PR 没开。
    - 睡眠第 3 级（合盖 15 分钟以上）和第 5 级（拔电 1 小时）没做。
 7. 给上游的：#130 跟进；Metal 0064 的 PR；`BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0` 的 PR；`AdrenoMetal` 16 字节 `IOSurface` 行对齐上机验收后的 PR；把 cd17/cd18 的上机结果补给 #134 之后的验证记录；处理四个旧 PR。每一项开 PR 或留言前先问用户。
-8. **Apple ID 登录与子服务打通（设计与实施计划均已确认，等用户下令开工）**：详见 [`docs/superpowers/specs/2026-11-18-apple-id-login-design.md`](docs/superpowers/specs/2026-11-18-apple-id-login-design.md) 与 [`docs/superpowers/plans/2026-11-18-apple-id-login.md`](docs/superpowers/plans/2026-11-18-apple-id-login.md)；本轮按用户要求未改动任何源码，下次直接按计划 Task 1–4 实施主机单测与镜像构建。
+8. **`cd34` 综合上机验收（Apple ID / FairPlay + 原生苹果多点触控板方案 A + WPA1/TKIP 与 WPA3-SAE Wi-Fi 方案 A + `cd33` 插拔电源亮屏）**：三份方案代码与 `cd34-s2` / `cd34-akdvm` / `cd34-apps` 镜像均已于 2026-11-25 构建打包完毕（`Not run on hardware`），获用户当次同意后按顶部“新 Agent 接手速览”第 2 条逐项验收。
 
 ## 平板
 
-当前状态（2026-11-18 14:2x 实机状态）：
+当前状态（2026-11-25 交接核对）：
 
-- 平板在 `14:18` 前后发生重启，已从内存运行的 `cd18-rbcpu` 退回到 `boot_a` 上的日常镜像（`11-14` 构建，内核 `33d294c8`）：未自动连 Wi-Fi、`sshd` 被启动策略重置为禁用，桌面出现开机软件自启风暴与 `Problem Reporter.app`（Beta `Feedback.framework`，右下角 `Cancel` / `Share with Apple`）白屏转圈卡死，且高温下触控温漂问题进一步加剧。
-- 本次从 `boot_a` 正常启动消耗了 1 次槽位计数；下次进 fastboot 启动 `cd19` 前须先核查 `fastboot getvar slot-retry-count:a`，若 `<= 4` 则执行 `fastboot set_active a` 补回 `7`（不动槽位 `b`）。
+- 平板最近一次内存启动为 **2026-11-24 18:05 启动的 `cd32-s2`**（`f66c764a`；启动前槽位 `a`、重试次数 `6`、`slot-unbootable:a: no`；若期间发生过重启或断电，则会退回闪存 `boot_a` 上的 `11-14` 旧日常镜像）。
+- 下次进 fastboot 启动 `cd34-s2`（`7dd242e0`）前，**必须先取得用户当次明确同意**，并先核查 `fastboot getvar current-slot` 与 `fastboot getvar slot-retry-count:a`（若 `<= 4` 则执行 `fastboot set_active a` 补回 `7`，绝不动槽位 `b`）。
 - 规矩见 `CLAUDE.md` 的"平板"一节。
 - 恢复用的镜像在归档的 `tablet-restore/`：日常镜像 `boot-v4-flash.prev.img`（`40234c20`）、cd17 测试镜像 `boot-v4-payload.bigwin-cd17-sleep.img`（`6aa21a9a`）、系统盘 `userdata-root.sparse.img`（`01e4bebb`）。
 
