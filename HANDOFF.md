@@ -926,7 +926,7 @@
   - **钥匙请求全部失败**：06:16–06:20 Music 建了 760 个钥匙请求，759 个以 `FAILED to create SPC … -42966` → `ICError -7101 "Failed to generate server playback context data"` 失败，没有一个成功；涉及 109 个资产，全是 `https://aod.itunes.apple.com/…/.m3u8`（加密 HLS），另有 1 个已下载的离线包（`file://…/.movpkg`）和动态封面视频（`mvod.itunes.apple.com`）。内核 `FairPlayIOKit` -42651 仍 3 次。06:20:07 之后所有进程都没有钥匙请求。`kern.unixnu_fairplay_diag`：`fairplay_0x89c_uses=2`，`unsupported_uses=0`。
   - **能放的歌为什么能放，没查清**。两种推测，都**没核实**：① 不加密的资产（买过的、上传/匹配的、已下载的）；② 加密 HLS 开头有一段不加密，放几秒后没钥匙就切，正好对应"秒切"。已请用户说明《Redo》是买的/上传/下载的，还是 Apple Music 曲库的；下次上机分别播一首能放、一首秒切的，对照日志。
   - **秒切**：每首都是拿不到钥匙 → `Item error resolution failed`（109 次，06:16–06:20）→ 跳下一首。根因仍是本机生成 SPC 失败（第 11 条上面几项）。
-  - **杂音**：06:20 前后 4 次音频处理来不及（overload 类）报错；那段时间 Music 每分钟重试 200 多次钥匙请求，CPU 87%。判断是 CPU 被重试占满导致音频断续（**推断**）。
+  - **杂音**：40 分钟里只有一次 `coreaudiod` `Audio IO Overload`（06:20:45，`scheduler_latency` 55833，单位推断为微秒，约 56 ms），这时钥匙重试已在 06:20:07 停了。所以杂音和"重试占 CPU"的关系不确定；更可能是音频线程偶尔被调度晚了（**推断**）。只有这一次记录，用户听到的杂音可能多于日志能对上的。下次杂音出现时记下时间再取 `coreaudiod` 日志。
   - **歌词页背景纯绿块**：这次没有 `&8f0` / `CVPixelBufferCreate -6680`，是另一个触发点，没定位。全零 YCbCr 转 RGB 正好是纯绿（见 4carbon 报告），推断仍是动态背景（封面视频）的画面缓冲为空。
 - **4carbon 分析**：[`docs/issues/2026-11-26-apple-music-agy-report.md`](docs/issues/2026-11-26-apple-music-agy-report.md)（原文 + Claude 核对）。核对出一个要修正的说法：`NativeAES::isKeySupported()` 对没开放的选择器静默返回假、不计数，所以"没有任何被拒的 AES 请求"只覆盖 `performAES` 选择器分支，FairPlayIOKit 若先问 `isKeySupported` 就放弃，计数器看不到。便宜的下一步：给拒绝分支加计数和"最后被问到的选择器"。
 - **另一个没排除的可能**：Music 进程看到 `kern.hv_vmm_present = 1`（`vmm-hide` 名单里没有 Music），真 macOS 虚拟机里 Apple Music 也放不了受保护的曲目。
