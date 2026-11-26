@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-26 13:50
+更新时间：2026-11-26 20:2x
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -75,9 +75,31 @@
      - **不提交、不外泄**芯片号、序列号、SSH 密钥和地址、局域网 IP/MAC/SSID、平板日志原文、苹果系统文件和厂商固件。
    - `UniXNU-sheng` 工作区常驻 **9 个未暂存的本机根卷策略文件**（`scripts/policies/macos-27.3-26C5035r/`），**不要提交，也不要还原**。
    - **`UniXNU` 本地 `main` 在 2026-11-25 22:1x 按上游 `b04f131` 重放过**。重放前的历史在分支 `backup/main-pre-gpu-20261125`（`da13ac5`），确认 `cd35` 上机没问题后可以删。
-   - 所有仓库的本地提交都没推送。推送、开 PR、留言都要先问用户。若以后得到许可，**先推子模块，再推父仓库**：
-     - `UniXNU` 侧有本地提交的子模块：`Adreno740` `3f45838`（`local/owned-map-on-2962e28`）、`AdrenoMetal` `9a002b7`（`local/iosurface-align-on-b25e48e`）、`GopFramebuffer` `e9ed763`、`SoftwareAES` `b8cecef`、`XnuPrelink` `ba70bc2`。
-     - `UniXNU-sheng` 侧：`ShengNovatekTouch` `fd955f0`、`ShengUfs` `bc003c5`、`Ath12kWifi` `72f8273`。
+   - **2026-11-26 晚给上游开了 8 个 PR**（用户当次要求"把最新的变更和改进提 PR"，选了 16 字节对齐、进度条、`gpu-owned-coherent`、Wi-Fi draft，追问后加上 Apple ID 四个仓库一起提）。都从当时最新的上游开分支、用户身份、无 AI 署名；说明里不写镜像名和本地分支名，主机测试和上机现象分开写。工作树在工作区根目录（已忽略）：
+     | PR | 分支（fork 上） | 工作树 | 内容 | 状态 |
+     | --- | --- | --- | --- | --- |
+     | `UniXNU/AdrenoMetal#74` | `fix/iosurface-row-alignment`（`e0d8c3c`，树与本地 `9a002b7` 相同） | `AdrenoMetal-pr-iosurface-align` | IOSurface 行对齐回答 16 | 可合 |
+     | `UniXNU/GopFramebuffer#11` | `fix/progress-meter-handoff`（`e9ed763`） | `GopFramebuffer-pr-progress-meter` | 交出屏幕时停内核进度条 | 可合；fork 是这次新建的 |
+     | `UniXNU/SoftwareAES#3` | `feat/fairplay-wrapping-selector`（`b8cecef`） | `SoftwareAES-pr-fairplay-0x899` | 选择器 `0x899` | 可合；fork 新建 |
+     | `UniXNU/XnuPrelink#8` | `feat/fileset-interior-addend`（`e1b222b`，只摘了 `ba70bc2`，不带触控板的 `9fed6d0`） | `XnuPrelink-pr-fairplay-addend` | 整数 `addend` | 可合；fork 新建 |
+     | `UniXNU/Ath12kWifi#13` | `feat/wpa1-tkip-sae`（`72f8273`，6 个提交） | `Ath12kWifi-pr-wpa-tkip-sae` | WPA1/TKIP/WPA3-SAE | **draft**：TKIP、SAE 没上机 |
+     | `UniXNU/UniXNU#324` | `feat/macos-fairplay-local-wrapping`（`99b7551`、`8e17466`、`cf924b2`） | `UniXNU-pr-fairplay` | 预链接 FairPlayIOKit、`vmm-hide` 补丁、两个子模块指针 | **draft**：指针指向 `#3`、`#8` 的分支提交 |
+     | `UniXNU/UniXNU-sheng#149` | `fix/macos-gpu-owned-coherent`（`b55b676`、`b448fd7`） | `UniXNU-sheng-pr-gpu-owned-coherent` | macOS 内建参数加 `gpu-owned-coherent=1` | 可合 |
+     | `UniXNU/UniXNU-sheng#150` | `feat/macos-fairplay-board`（`86d3c7d`、`8a8f998`） | `UniXNU-sheng-pr-fairplay` | 内建 `vmm-hide`、`kern.unixnu_fairplay_diag` | **draft**：依赖 `#324` |
+     - 和本地 `main` 不同的地方：
+       - `UniXNU#324` 没带 `AppleCredentialManager` 和卷组补丁；FairPlay 的测试另放在 `tests/macos/test_macos27_fairplay.py`，去掉了写死本机 `/Volumes/UniXNUBuild` 的那段检查；`0f8e63f` 并进了预链接那个提交。
+       - `UniXNU-sheng#149` 把开关放进 `BootWatchdogPolicy.c` 的内建参数，没放 `board.toml`：macOS 的 `kernel_args` 已 972 / 1000 字节，而且只有内核用 `PE_parse_boot_argn` 读它，命令行上的值优先。
+       - `UniXNU-sheng#150` 没带 `1732a96`（`__TEXT` 腾空间只因本地多了很多板级代码，上游没量过；上游构建若溢出再补）。
+       - 这几个分支本身都没编进内核，也没上过机；上机现象来自带着这些改动加本地其他改动的 `cd35-oc`，说明里都写明了。
+     - **后续**（每一步动 PR 前先问用户）：
+       1. `#3`、`#8` 合并后，`UniXNU#324` 的两个子模块指针改指向合并后的提交（上游常会压缩，哈希会变），再转成 ready；`#324` 合并后 `UniXNU-sheng#150` 转 ready。
+       2. `AdrenoMetal#74`、`GopFramebuffer#11` 合并后，给 `UniXNU` 开挪指针的 PR（本地 `96cb809`、`b65bbda` 只作参考，用合并后的提交）。
+       3. `#149` 合并后，`UniXNU` 的 `docs/drivers/adreno-metal.md:167` 和中文版 `:143`（"device rendering remains to be qualified"）要更新。`#149` 和 `#150` 都在 `BootWatchdogPolicy.c` 的 `gpu-pool=0` 后面加了一行，后合并的那个要变基。
+       4. `Ath12kWifi#13` 等 2.4 GHz TKIP 和纯 SAE 网络上机后转 ready；合并后设备仓库再挪指针，能力位 48/49/75/76 没依据，单独处理。
+       5. 上游收了以后，本地 `main` 变基时丢掉被收的提交，用上游版本。
+   - 还没推送的本地提交（推送、开 PR、留言都要先问用户；**先推子模块，再推父仓库**）：
+     - `UniXNU` 侧子模块：`Adreno740` `3f45838`（`local/owned-map-on-2962e28`，12 GiB，本机）、`XnuPrelink` `9fed6d0`（触控板，等手势上机）。`AdrenoMetal`、`GopFramebuffer`、`SoftwareAES`、`XnuPrelink` `ba70bc2` 已在上面的 PR 里。
+     - `UniXNU-sheng` 侧：`ShengNovatekTouch` `fd955f0`、`ShengUfs` `bc003c5`。`Ath12kWifi` 已在 `#13`。
 
 ## 现在的状态
 
@@ -336,6 +358,7 @@
 
 1. **启动 `cd35-s2` 的同意（`fastboot boot`）**：`cd35-s2` 已打包好，取代 `cd34-s2`。每次 `fastboot boot` 前都要用户当次明确同意。
 2. **推送和开 PR 先问**（`CLAUDE.md` "提交"一节现在是这么写的）。旧规则里"验证过的主题分支直接推到 fork"的许可没有沿用，要不要恢复由用户说。
+   - 2026-11-26 晚用户要求把最新改动提 PR，当次选定的 8 项已开（见速览第 4 条）。这个许可只覆盖那 8 个 PR 的开立；之后改 PR、挪指针、转 ready、留言仍然先问。
    - 2026-11-18 用户说"推到 unixnu 的 main"。核对后两条路都不能直接走：官方 `UniXNU/*` 仓库 `zus12873` 没有推送权限；fork 的 `main` 还是 11-13 的旧历史，和本地 `main` 分叉（`UniXNU` 落后 385 / 超前 624，`UniXNU-sheng` 落后 660 / 超前 799），要强推才能覆盖。问过用户，选的是**给官方开 PR**。这个选择只覆盖当次列出的几项（触控基线、触控诊断、图标缓存任务、文档），以后的推送和 PR 仍然先问。强推 fork 的 `main` 没有得到许可。
 3. *(已解决)* 重放计划、本地 `main` 推进、固件构建、无 `sudo` 构建 `cd18` 及 `cd18` 首次上机验证均已完成。
 4. **在平板上跑 `scripts/tablet-fix-library-apple.sh`**（要 `sudo`，改的是平板 Data 卷上的 `/Library/Apple`，重启后仍然在，可以撤销）。命令在 2026-11-18 18:50 之后的那一轮回复里给了用户，跑没跑、结果如何还没有回音。命令和撤销办法在"待解决的新增实机问题记录"第 1 条。
@@ -436,12 +459,12 @@
 | 12 GiB：内核窗口最大 9 GiB 和下限、GPU 页表位图、`memory-outside-report`，子模块 `Adreno740` `3f45838`（`2962e28` 上重放 `fd7a0ca`）、`DarwinBoot` `bdb6ff71` | `c528ee6` | `9d461f6` | 归档 `29e63b4` | 本机，不提 PR |
 | `--auto-login` 的文档行 | `9ae3a3b` | `baccf3c` | 归档 `c0f8627` | 可提 PR |
 | 本机工具 `local-tools/`（测试镜像、刷机、检查、`windowserver-touch-log.py`、`macho-string-section.py`，带 107 项单测） | `15834a3`、`25e1305`、`2ac4999` | `84b25de`、`d1b797a`、`6a3bfe8` | 归档重放 + 本仓新增 | 本机，不提 PR |
-| `AdrenoMetal` IOSurface 行对齐回答 16（修设置侧边栏 SF Symbol 缺失），在 runtime v2 上重写 | `96cb809`（子模块 `AdrenoMetal` `9a002b7`） | `cd3e00f`（`0b9ed7d`） | 新增（旧版 `cd20` 实机验证通过；新版 Not run on hardware） | 上游 runtime v2 仍回答 64，可提 PR |
+| `AdrenoMetal` IOSurface 行对齐回答 16（修设置侧边栏 SF Symbol 缺失），在 runtime v2 上重写 | `96cb809`（子模块 `AdrenoMetal` `9a002b7`） | `cd3e00f`（`0b9ed7d`） | 新增（旧版 `cd20` 实机验证通过；新版 `cd35-oc` 上机侧边栏符号全在） | 已提 `UniXNU/AdrenoMetal#74`，合并后再提挪指针 |
 | `kern.unixnu_touch_diag` 的文档段落（基线那段上游 `897ea4f` 已收） | `5d90e64` | `df208f8`（`5bfa8c2` 已跳过） | 新增 | 等设备仓库的触控诊断进上游 |
 | `macos-owner-volume-group.patch`（owner System+Data 卷组对等，避免跨独立 APFS 容器合并 root-data inode） | `6042223`、`7da5e28`、`e6d5259` | `e77c6b9`、`bea0f51`、`0f5117d` | 新增（`cd20` 实机验证通过） | 待用户定是否提独立 PR |
 | 预链接 `AppleCredentialManager`（排除 `!AppleSEPManager`），并设 `adt.defaults.u32.insecure_hpr = 1` | `ff12ea7` | `0d89526` | 新增（已编入 `cd19+`，密码弹窗待实机手测） | 实机验收后可提 PR |
-| `GopFramebuffer` 在合成器接管面板时停掉内核开机进度条（修不合盖熄屏时底部的白块） | `b65bbda`（子模块 `GopFramebuffer` `e9ed763`） | `0279086` | 新增（`cd23+`） | 上机验 `kern.progressmeterenable=0` 后可提 PR |
-| Apple ID / 本地 FairPlay：`SoftwareAES` 选择器 `0x899`、预链接 `FairPlayIOKit`、`macos-vmm-present-proc-filter.patch`、`XnuPrelink` 整数 `addend` | `140a7d5`、`513716f`、`0f8e63f`、`7c54031`（子模块 `SoftwareAES` `b8cecef`、`XnuPrelink` `ba70bc2`） | `7e156a8`、`a1e3b1c`、`8c3fb41`、`da13ac5` | 新增（`cd34`/`cd35`，Not run on hardware） | 上机验收后按模块拆 PR |
+| `GopFramebuffer` 在合成器接管面板时停掉内核开机进度条（修不合盖熄屏时底部的白块） | `b65bbda`（子模块 `GopFramebuffer` `e9ed763`） | `0279086` | 新增（`cd23+`；`cd35-oc` 上机读到 0） | 已提 `UniXNU/GopFramebuffer#11`，合并后再提挪指针 |
+| Apple ID / 本地 FairPlay：`SoftwareAES` 选择器 `0x899`、预链接 `FairPlayIOKit`、`macos-vmm-present-proc-filter.patch`、`XnuPrelink` 整数 `addend` | `140a7d5`、`513716f`、`0f8e63f`、`7c54031`（子模块 `SoftwareAES` `b8cecef`、`XnuPrelink` `ba70bc2`） | `7e156a8`、`a1e3b1c`、`8c3fb41`、`da13ac5` | 新增（`cd35-oc` 上机 Anisette 打通、Apple ID 登录成功） | 已提 `SoftwareAES#3`、`XnuPrelink#8`、`UniXNU#324`（draft） |
 | 原生苹果多点触控板的核心支持：`XnuPrelink` 裁剪闭包外的悬空 personality，预链接 `AppleTopCaseDriverV2` | `9c0d0a3`（子模块 `XnuPrelink` `9fed6d0`） | `66baf51` | 新增（`cd34`/`cd35`，Not run on hardware） | 随触控板上机验收后提 PR |
 
 已不在本地层的：
@@ -460,9 +483,9 @@
 | 不合盖熄屏即关背光（跟随空白交换帧变暗、唤醒出 2 帧后点亮） | `d680bc8` | 新增（`cd24-nap` 日志已证实 `22 ms` 亮屏） | 可提独立 PR |
 | 磁吸键盘壳全内核态 QTEE `devauth` 离线令牌认证 + `ShengUfs` RPMB WLUN 转发 + 全内核串行化安全世界 SCM 锁（解决 7 分钟失灵） | `ff24f6e`..`cb47f56`、`2ea1159`（子模块 `ShengUfs` `bc003c5`） | 新增（**`cd30`/`cd31` 实机验证通过**） | 待用户定是否拆 PR |
 | 电池修复：合入上游 `#147`（非 PD 瓦数、双电量计 mAh 容量、`AppleRawExternalConnected`）+ 插拔电源触发 `requestUserActive` 亮屏重新计时 | `6de3e03`、`3ef99ce`（`cd32` 实机通过）、`f8da0b0`（`cd33`/`cd34` 待验） | `#147` cherry-pick + 新增 | `f8da0b0` 上机验收后可提 PR |
-| Apple ID / FairPlay 板级集成：内建默认 `vmm-hide=adid,fairplayd,fairplaydeviceidentityd,akd`、`kern.unixnu_fairplay_diag`、`BootLog.c`/`BootWatchdogPolicy.c` 非 `IOLog` 常量迁入 `__DATA_CONST`（省出 `3,752 B` `__TEXT`） | `a23bbd9`、`70316e6`、`1732a96` | 新增（`cd34`，`Not run on hardware`） | `cd34` 上机验收后提 PR |
+| Apple ID / FairPlay 板级集成：内建默认 `vmm-hide=adid,fairplayd,fairplaydeviceidentityd,akd`、`kern.unixnu_fairplay_diag`、`BootLog.c`/`BootWatchdogPolicy.c` 非 `IOLog` 常量迁入 `__DATA_CONST`（省出 `3,752 B` `__TEXT`） | `a23bbd9`、`70316e6`、`1732a96` | 新增（`cd35-oc` 上机通过，`1732a96` 没进 PR） | 已提 `UniXNU-sheng#150`（draft） |
 | 磁吸键盘壳原生苹果内置多点触控板（方案 A）：多包拼帧、`1..15` 槽生命周期、`MTCompactV7`（`0x31`）编码、拆分 `ShengTrackpadCover`（`FIFO`, `Built-In=true`, 6 项静态 Feature Report）；审查后补：抬起的槽隔离一帧、中性角度、触控板起不来时键盘照常 | `722acb4`、`7144515`、`ed69d42`、`1be71b0`、`0a65ba3`、`420adbb`、`eac0a16` | 新增（`cd34`，`Not run on hardware`） | `cd34` 上机验收后提 PR |
-| WPA1 / WPA2-Mixed (TKIP) 与 WPA3-SAE Wi-Fi（方案 A）：`WifiScan.h` 补能力位 `{1,13,48,49,75,76}`（只有 1 有代码依据）+ `Ath12kWifi` 自闭环 NIST P-256/384/521 EC/SAE H&P+H2E、TKIP；审查后补：PMK 只走 PSK、口令不转义、MIC 失败事件 | `a101f6f`、`9c9d195`、`eefa189`、`eac0a16`（子模块 `Ath12kWifi` `72f8273`） | 新增（`cd34`，`Not run on hardware`） | `cd34` 上机验收后分别在 `Ath12kWifi` 与 `UniXNU-sheng` 提 PR |
+| WPA1 / WPA2-Mixed (TKIP) 与 WPA3-SAE Wi-Fi（方案 A）：`WifiScan.h` 补能力位 `{1,13,48,49,75,76}`（只有 1 有代码依据）+ `Ath12kWifi` 自闭环 NIST P-256/384/521 EC/SAE H&P+H2E、TKIP；审查后补：PMK 只走 PSK、口令不转义、MIC 失败事件 | `a101f6f`、`9c9d195`、`eefa189`、`eac0a16`（子模块 `Ath12kWifi` `72f8273`） | 新增（`cd35-oc` 只验了 PSK） | `Ath12kWifi` 部分已提 `UniXNU/Ath12kWifi#13`（draft）；设备仓库那半（能力位）没提 |
 
 **固件 `uefi-sheng`**（基点 `upstream/sheng` `b303410c`）
 
