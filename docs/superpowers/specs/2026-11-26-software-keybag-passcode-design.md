@@ -1,6 +1,6 @@
 # 设计草案：软件钥匙包支持"本机密码 = 登录密码"
 
-日期：2026-11-26。状态：**草案，待用户定方向；没改任何代码，没上机。**
+日期：2026-11-26。状态：**草案第 2 版（4carbon 审查后修订，见第 10 节），待用户定方向；没改任何代码，没上机。**
 
 关联：`HANDOFF.md` "现在的状态"里 Apple ID 的"iCloud 根因"一段、"待解决的新增实机问题记录"第 3 条（Privacy & Security 密码框）和第 14 条（Resume Data Sync）。证据日志在 `UniXNU/out/boot-logs/cd37-oc-20261126-2130/localsecret.txt`（不入库，含账户标识）。
 
@@ -55,7 +55,7 @@
 - 解析：`KeyStoreProbe.cpp:36-44`，`PE_parse_boot_argn("aks-sls")`，缺省或大于 7 时为 0，结果缓存。
 - 用途：只进选择器 17/35 回的 DER 状态表里的 `sls` 一项（`NativeKeyStoreEvents.cpp:255-262`、`:213`）。选择器 7（`aks_get_lock_state`）不看它，固定回 4"开机后已解锁"（`:250-254`、`:34`）。
 - 取值：驱动注释写 0 = 已解锁，3 = "no passcode"（`:15`）。LocalAuthenticationCore 里的状态名有 `Disabled`、`Locked`、`Locking`、`NotFound`、`Unknown`、`Unlocked`（主机缓存字符串）。3 ↔ `Disabled` 有 PR 说明为据（见 2.7）；1、2 的对应是**推断**。
-- 上游 `0523cb4`（bluseliu50，2026-11-06，"fix(board): report no passcode on iPadOS 27"）：只改 `board.toml` 顶层 `kernel_args`，加 `sheng-aks-sls=3`。说明原文："The key store has no passcode support, yet it reported state 0, which means a passcode is set. lockdownd then asked for that passcode after Trust and pairing failed." 本地 `main` 里同一改动是 `6216a55`（`git patch-id` 相同，上游改写过历史）。
+- 上游 `0523cb4`（bluseliu50，2026-11-06，"fix(board): report no passcode on iPadOS 27"）：只改 `board.toml` 顶层 `kernel_args`，加 `sheng-aks-sls=3`（当时的名字，后来改名为 `aks-sls`，现行代码只认 `aks-sls`，`KeyStoreProbe.cpp:40`）。说明原文："The key store has no passcode support, yet it reported state 0, which means a passcode is set. lockdownd then asked for that passcode after Trust and pairing failed." 本地 `main` 里同一改动是 `6216a55`（`git patch-id` 相同，上游改写过历史）。
 - 这个参数怎么到了 macOS：rponeawa 的 `81296d0`（2026-11-10，"feat(board): the macOS 27.3 prelink roots and payload"）给 macOS 写了一整行自己的 `kernel_args`，把 `aks=1`、`aks-sls=3` 一起带了过去。
 - 现在的分布（`board.toml`，tomllib 解析）：顶层第 61 行（iPadOS 27 用）有 `aks=1`、`aks-sls=3`；`ipados-17` 覆盖第 185 行只有 `aks=1`；`ipados-26` 没有；macOS 覆盖第 267 行（`["os_overrides"."macos-27.3-26C5035r"."payload"]`，第 226 行起）有 `aks=1`、`aks-sls=3`，整行 905 字节。
 - iPadOS 依赖它的原因：`porting.toml:946` "lockdownd completes Trust directly only in lock state 3. Any other state asks for a passcode."；`porting.toml:944` "aks-sls=3 reports no passcode."
@@ -86,7 +86,8 @@
 | 87 | `aks_invalidate_bag` | 拒 |
 | 93 | `aks_get_internal_info_for_key`（`aks_get_seconds_since_passcode_change` 用它） | 拒 |
 | 105 | `aks_change_secret_epilogue` | 拒 |
-| 0, 4, 26, 27, 101, 102, 160 | 驱动注释说是握手和记账（`:11`、`:20`），本次没逐个对名字 | 桩，直接成功 |
+| 0, 4, 26, 27, 101, 102 | 驱动注释说是握手和记账（`:11`），本次没逐个对名字 | 桩，直接成功 |
+| 160 | `aks_enable_cache_flow`（驱动注释 `:20`、常量 `kSelCacheFlow`） | 桩，直接成功 |
 
 要点：
 
@@ -200,8 +201,8 @@ HANDOFF 第 3 条的"查过，没有"是 2026-11-18 查的，比这组 PR 早三
 | `UniXNU/drivers/AppleKeyStoreState` | `NativeKeyStoreEvents.cpp`、`README.md`、`test_closed_boundary.py` | 取 `a6f1434`。可选：加一个只在 macOS 打开的门（编译期 `XNU_TARGET_OS_OSX` 或板级回调，看驱动能不能拿到这个宏，**待核实**） | AppleKeyStoreState#2 |
 | `UniXNU-sheng` | `board.toml` 第 267 行 | macOS 覆盖去掉 `"aks-sls=3"`，并更新上方注释；顶层第 61 行不动 | #144 的一半 |
 | `UniXNU-sheng` | `porting.toml` | macOS 那一区记"不再报没有密码；用户句柄 `NotFound`"，iPadOS 的第 944/946 行不动 | 新写 |
-| `UniXNU` | 子模块指针、`components.toml:261` | 指向含 #2 的提交；`os_abi` 加 macOS | #318 的一部分 |
-| `UniXNU` | `docs/drivers/apple-key-store-state.md`、`docs/zh/…`、`docs/xnu/boot-arguments.md` | 写清 iPadOS 报 3、macOS 用户句柄 `NotFound` | #318 |
+| `UniXNU` | 子模块指针、`components.toml:258`（`revision`）、`:261`（`os_abi`） | 指向含改动的提交；`revision` 现在钉的是 `8c70daf`，而子模块检出是 `6ff4f11`，两处要一起改；`os_abi` 加 macOS | #318 的一部分 |
+| `UniXNU` | `docs/drivers/apple-key-store-state.md`、`docs/zh/…`（#318 改过）；`docs/xnu/boot-arguments.md`（#318 没改，新写） | 写清 iPadOS 报 3、macOS 用户句柄 `NotFound` | #318 / 新写 |
 | `UniXNU-sheng`（本机诊断，建议加） | `package/BootDiagExport.c`、`package/KeyStoreProbe.cpp` | 新增 `kern.unixnu_aks_diag`，导出 opens、calls 和"选择器:次数:最后返回值"，计数范围扩到 256。用来上机看 macOS 登录、锁屏、改密、CDP 时到底调了哪些选择器 | 照 `unixnu_fairplay_diag` 的写法 |
 | 工作区 | `HANDOFF.md` | 第 3、14 条和"iCloud 根因"补上查重结果，更正"改 `aks-sls` 会坏配对"的说法 | — |
 
@@ -284,7 +285,7 @@ iPadOS 回归（另一个镜像，用户决定做不做）：和 Mac 配对、�
 | B：改密后几秒内新旧密码不一致 | 短时间内旧密码可能还能过 MKB 路 | 验证失败时让任务立即重读；或者内核按 plist 修改时间作废验证器（待设计） |
 | 上游 PR 合并前被改动 | 本地和上游不一致 | 按 `CLAUDE.md` 重放时用上游版本，丢掉本地那份 |
 
-回退：两个方案都不写 Data 卷，钥匙包也不落盘，包裹格式不变（测试钉住了格式），所以回退就是启动上一个镜像（如 `cd38`），已有钥匙串项照常可用。
+回退：驱动不写 Data 卷，钥匙包也不落盘，包裹格式不变（测试钉住了格式），回退就是启动上一个镜像（如 `cd38`）。但设备句柄报 `sls=0` 期间系统可能已经在 Data 卷的钥匙串库里写了"仅在设置了密码时"类条目，回退到 `sls=3` 后它们的去留不确定（上表倒数第四行），所以回退**不是完全无状态的**。第 10 节的修订版先不改设备句柄，避开这一点。
 
 ## 8. 要用户定的问题
 
@@ -308,3 +309,59 @@ iPadOS 回归（另一个镜像，用户决定做不做）：和 Mac 配对、�
 8. `sls` 的 1、2 对应哪个状态。
 9. 驱动编译时拿不拿得到 `XNU_TARGET_OS_OSX`（决定 macOS 门放在驱动里还是板级）。
 10. 回退到 `sls=3` 时 securityd 对"仅在设置了密码时"类钥匙串项的处理。
+
+## 10. 4carbon 审查后的修订（2026-11-26，Claude 核对过）
+
+审查原文：[`2026-11-26-software-keybag-passcode-agy-review.md`](2026-11-26-software-keybag-passcode-agy-review.md)。
+
+### 10.1 核对结果
+
+- **采纳（Claude 对源码或 PR 核对属实）**：
+  - #2 的判断在读 `aks-sls` 之前就对 `< -3` 的句柄返回 NotFound，所以"用户句柄 NotFound"和"macOS 去掉 `aks-sls=3`"是两件可以分开验证的事（PR #2 diff）。原方案 A 把两者捆在一起，多带了设备句柄从 3 变 0 的副作用。
+  - 方案 A 下，设备句柄报 `sls=0` 后，选择器 5/9/12/13 对任何句柄仍无条件成功（`NativeKeyStoreEvents.cpp` 的桩分支）。第 4 节第 5 条说"A 不受影响"不对：只要有组件对设备句柄走 `MKBKeyBagUnlock`，错误密码也会"通过"。
+  - 跨选择器不一致：#2 只改 17/35，对 -501 调 7 仍回"已解锁"、23 仍回设备 UUID、40 回 0。
+  - #2 在 `scalarInputCount == 1 && scalarInput == nullptr` 时不拒，照旧回设备状态。小问题，取用时补上。
+  - 主机测试的拒绝列表没有 42、87、93、105（`test_closed_boundary.py:193`）。
+  - `components.toml:258` 钉 `8c70daf`，子模块检出 `6ff4f11`。
+  - 内建参数（`BootWatchdogPolicy.c` 的 `PE_builtin_boot_args`）不出现在 `kern.bootargs`，第 6 节"看 `kern.bootargs` 确认 `aks`/`acm_fastsim`"不够。
+  - 选择器计数只写到开机进度页一行、46 个字符就截断（`KeyStoreProbe.cpp:50-57`），上机看不到需要的选择器；诊断导出应是首轮上机的前提。
+  - 测试顺序：先测对的密码会命中授权缓存或 `sudo` 票据，掩盖校验路径。改为"清缓存（`sudo -k`）→ 空密码必拒 → 错密码必拒 → 对的密码通过"，并补上 G5（改密码）的上机用例。
+  - 方案 B 的问题：
+    - 内核里软件算 128 字节输出的 PBKDF2，每次约 10 万次 HMAC-SHA512，任何进程都能打开这个用户客户端，构成拒绝服务面；
+    - 按 uid 退避会被低权限进程用来锁死管理员；
+    - 驱动没有锁；
+    - 改密码后旧密码在窗口期内仍能过；
+    - 42 的入参很可能是 DER 字典，在内核里手写解析器是新的攻击面。
+  - 方案 B 也解决不了 ACM `PasscodeValidated` 或 policy 1027（无 SecureToken）那一类硬门槛。
+- **不采纳**：
+  - 审查说 `sheng-aks-sls=3` 是笔误：不对。上游 `0523cb4`、本地 `6216a55` 当时加的就是这个名字，后来改名为 `aks-sls`。正文 2.2 已注明改名。
+- **记下、待核实**：
+  - 审查推断 Octagon 机器 ID 不在名单可能是 IDMS 401 的下游结果，不一定只因 BAA。两者谁先卡住，没有证据。
+  - 结论不变：修好本机密码打不通 Octagon。
+
+### 10.2 修订后的推荐
+
+1. **A1（先做）：只改用户句柄，设备句柄保留 `aks-sls=3`。**
+   - 取 #2 对 17/35 的用户句柄 NotFound，补上空指针检查。
+   - 用板级回调做"只在 macOS 生效"的开关（`KeyStoreProbe.cpp` 里 `#if XNU_TARGET_OS_OSX`，加一个能关掉它的启动参数，便于对照）。不依赖驱动静态库能否拿到 `XNU_TARGET_OS_OSX`。
+   - 这和上游 #2 有差异，作为本地修复，不提 PR。要不要在 PR 下反馈，另问用户。
+   - ACM 保留 `insecure_hpr=1`，不加 `acm_fastsim`。上机前先只读核对 26C5035r 里两者的分支差异（第 9 节第 2 条）。
+2. **同时加 `kern.unixnu_aks_diag`（首轮上机的前提）**：
+   - 导出选择器 0–255 的调用次数和最后返回值（含句柄符号），写法照 `kern.unixnu_fairplay_diag`；
+   - 用来看系统设置、锁屏、改密码、CDP 实际调了 7/12/15/23/42/105 中的哪些。
+3. **A2（只在日志证明需要时）**：
+   - 前提：日志证明有组件因为设备句柄报 3 而拒绝。这时再去掉 macOS 的 `aks-sls=3`。
+   - 做 A2 之前，先把 5/9/12 对设备句柄的无条件成功改成拒绝或真校验，否则错误密码会被放行。
+4. **方案 B 冻结。**如果以后证明确实只差 42/12 的校验（不要 ACM 凭据），改用"专用管理客户端 + 用户态守护进程实时调 OpenDirectory/PAM 校验、内核只转发和限流"。不在内核里存验证器、算 PBKDF2。
+5. **测试**：
+   - 主机：
+     - 17/35 的句柄边界：-4、-3、-2、-1、0、1、`INT32_MIN`，以及 64 位符号扩展和 32 位零扩展的 -501；
+     - 空指针；
+     - -501 下 7/23/40/12 的期望值钉死；
+     - 拒绝列表加 42/87/93/105；
+     - macOS 开关关掉时行为和现在一样。
+   - 上机：
+     - 按 10.1 的顺序，每项先空密码、再错密码、最后对的密码；
+     - 每项前后读 `kern.unixnu_aks_diag` 的差值；
+     - 补改密码（系统设置、`dscl . -passwd`）后新旧密码的正反测试；
+     - 平板上写一个只读的小探针，直接对 `AppleKeyStore` 调 17/35（-3、-501），读返回值。
