@@ -59,6 +59,7 @@
 3. **除上机外的待办**：
    - **调不了屏幕亮度（根因已定位，修法待用户定）**："待解决的新增实机问题记录"第 8 条：`corebrightnessd` 看到 `IsVirtualDevice` 为真，选了丢弃亮度请求的 `VMBLControl`。先试 `vmm-hide` 加 `corebrightnessd`。
    - **待写代码（根因已定位）**："待解决的新增实机问题记录"第 4 条，锁屏 4K HEVC 动态壁纸的 `IOSurface` 泄漏导致桌面壁纸黑屏，在 `UniXNU-sheng/drivers/QcomIris/kernel/VtHost.cpp`。
+   - **"完整系统盘"调研草稿（待用户定方向）**：[`docs/superpowers/specs/2026-11-26-complete-system-disk-design-draft.md`](docs/superpowers/specs/2026-11-26-complete-system-disk-design-draft.md)（含 4carbon 报告原文附录）。结论：不做系统卷和 Data 同容器；这台平板可做 A+（维护开机把剩余约 1951+ 个模板链接换成真文件），新装和上游走 D2（小种子 + 首次开机在设备上展开模板）。
    - **Command Line Tools（已解决，2026-11-26 On hardware）**：方案 A 完成，CLT 经软件更新装上、`clang`/`git` 可用，见第 1 条和问题记录"结果"。B 在分支上，没推送。以下是旧描述：第 1 条。11-18 的修复脚本在平板上被 SIP 拒绝（11-25 20:55），不要再照旧跑。问题记录 `docs/issues/2026-11-26-command-line-tools-install.md`，方案 `docs/superpowers/specs/2026-11-26-command-line-tools-install-design.md`（推荐 A 维护开机根治，C 可应急）。
    - **审查里没修、等上机数据的**：见审查记录各表"没改"的行，主要是：
      - 触控板四触点后半包（看 `mt.wide` 是否为 0）；
