@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-26 13:15
+更新时间：2026-11-26 13:50
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -152,6 +152,19 @@
       - 用户用自己的账号登录后，"Apple 账号"出现在侧边栏，但 `secd` 一直报 `User is not signed into iCloud`，界面要求再次登录，并提示"Some iCloud Data Isn't Syncing"。
       - 输入本机密码被拒：`akd` 经 `opendirectoryd` 用 ShadowHash 比对，结果是 `ODErrorCredentialsInvalid`。17:55:40 开机自动登录那次比对是成功的。之后 `akd` 每 30 秒自己发起一次 "checking passcode"，每次都失败。
       - 账户没有被锁（`failedLoginCount` 为空，`pwpolicy` 允许认证）。这条和问题记录第 3 条（`LocalAuthentication`/`AppleCredentialManager`）不是同一条路。
+      - **iCloud 根因（2026-11-26 13:xx 核实，On hardware，只读）**：
+        - **iCloud 其实已经登录成功了**：账户库里有 `com.apple.account.AppleAccount`，还有 CloudKit、DeviceLocator、IdentityServices 等子账户；18:02:50 的日志是 `LoginAndUpdateAccount Authenticated=1`、`SignInPreflightSave DidSave=1`。`User is not signed into iCloud`（114 次）和 `Could not create primary backing account`（70 次）全部发生在 18:02:50 之前，之后为 0。
+        - **卡在 iCloud 钥匙串圈（Octagon/CDP）**：`cdpd` 报 `The device is NOT in circle`、`CDPStateError -5304`；`cloudd` 报 `Manatee not available due to circle failure (CDPStateError -5403)`。界面上的 "Some iCloud Data Isn't Syncing" 就来自这里。
+        - **入圈要先验本机密码，这一步必然失败**：
+          - 软件钥匙包 `AppleKeyStoreState` 按 `aks-sls=3` 报告"没有设置密码"。这是上游 `0523cb4`（2026-11-06，bluseliu50）为 iPadOS 配对特意设的：报 0 时 `lockdownd` 会要一个不存在的密码。
+          - 驱动本身也不实现任何密码或策略相关的调用（`NativeKeyStoreEvents.cpp` 头注释）。
+          - 所以 `coreauthd` 对密码要求（`ACMRequirement type:3`）一律回 `Code=-5 "Empty user password."`（即 `LAErrorPasscodeNotSet`）。登录后仍有 17 次。
+          - `akd` 每 30 秒一次的 OpenDirectory 比对，判断是它用空密码做的探测；输入的密码大概率根本没送到 OpenDirectory。这一点待在点击"继续"时同步抓日志确认。
+        - **序列号缺失是真实的缺口，但不挡 iCloud 登录**：`AMSDeviceOfferRegistrationTask: Missing serial number`，MobileGestalt `invalid product id '(null)'`；设备树里没有 `serial-number`、`mlb-serial-number`、`model-number`、`region-info`、`product-id`。可能影响 App Store、iMessage 等，待查。
+        - 分析过程：用 `agy`（`gemini-4-carbon-high`）对脱敏的证据摘要和项目源码做了一轮分析。它对"本机密码"的判断成立；但它对"iCloud 主账户没写进去"的判断，是因为我的证据摘要只截到登录前，看账户库和完整时间线后被推翻了。它提的修法（改回 `aks-sls=0`）会重新引入上游 `0523cb4` 修掉的配对问题，而且仍然验证不了密码，不采用。
+        - **真正的修法要设计**（待用户定方向）：
+          - 让软件钥匙包在 macOS 上真正支持"有一个等于登录密码的密码"：实现密码校验、解锁相关的调用，并让 `AppleCredentialManager` 的内核引擎接受密码凭据。
+          - 这一项涉及安全取舍和 iPadOS 配对的兼容。
     - **其他**：
       - `org.unixnu.icon-cache.generation` 退出码 1，两次开机都是这样：标记还是旧插件的哈希，缓存目录还在。这是重放时换成的上游版本（`49310a8`/`471976d`），原因待查。
       - `corespotlightd`（`dispatch_sync` 用在已持有的队列上）和 `spotlightknowledged`（Swift 断言）各崩了一次，与 GPU 无关。
@@ -1259,4 +1272,15 @@
 - 补查的事实：SIP 位掩码来自载荷设备树 `/chosen/asmb` `lp-sip0`（XNU `csr_bootstrap()`）；模板 `Library/Apple` 53 MB；种子打包 21.5 MB（上限 256 MiB）；`/Library/Developer` 不受 SIP 保护；`~/clt` 的 5 个包都装进 `Library/Developer/CommandLineTools/`，只有 `CLTools_Executables` 带安装后脚本（`makewhatis`、`spctl developer-mode enable-terminal`）。为看脚本内容，把一个包的 `Scripts` 和各包的 `PackageInfo` 临时解到平板 `/tmp`，看完删除；其余都是只读命令。
 - 查重（11-26）：`gh search issues --include-prs` 在 `UniXNU`、`CrossDarwin`、`rponeawa` 下查 `InstallerSandboxes`、`Authorization is required to install`、`Command Line Tools`、`PKInstallErrorDomain` 都是 0 条，`Library/Apple` 的 5 条无关；`upstream/main`（当场拉取）的种子脚本没变。
 - 产出：`docs/issues/2026-11-26-command-line-tools-install.md`、`docs/superpowers/specs/2026-11-26-command-line-tools-install-design.md`。没改代码，没出镜像。
+
+### 2026-11-26 12:58–13:50 安装 `agy-coding` 技能；用 agy 分析 iCloud；核实根因
+
+- 用户安装并登录了 Antigravity CLI（`agy` 1.5.17）。Claude 写了用户级技能 `~/.claude/skills/agy-coding`：包装脚本 47 项测试通过，用真实 agy 跑过冒烟测试，我自己复核通过。
+  - agy 必须在 Claude Code 沙箱外运行。
+  - 这个账户没有 auto 模式，会退回默认模式。
+- iCloud 分析：
+  - 先从平板只读取了证据，日志留在本机。
+  - 证据摘要脱敏后（去掉账户名、Apple ID 哈希、altDSID、dsid、UUID），连同项目已提交的相关源码交给 `gemini-4-carbon-high`。没有给平板日志原文、芯片号、SSH 密钥和地址、根卷策略文件。
+  - 它在 30 分钟时限内写出了分析，然后超时。
+  - 结论经账户库和完整时间线核对后修正，见"现在的状态"第一条的 Apple ID 部分。
 
