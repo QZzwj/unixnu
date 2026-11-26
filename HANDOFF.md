@@ -920,6 +920,8 @@
 - **下一步**：`cd38` 另出一个 `vmm-hide` 加 `Music` 的变体，验证"Music 看到虚拟机标志、FairPlay 拒绝生成 SPC"这个假设。
 - **重新登录后（`cd37-oc`，平板时钟 05:3x–05:41，On hardware）**：播放时系统要求重新登录 Apple 账户，用户登录后仍没声音：8 分钟内 `SPC fail` 242 次，内核没再出 -42651（同一次开机只在第一次播放时出）；coremedia -12783/-12780/-12753 是后果。另有 23 次 Music 连本机回环端口被拒（系统代理指向的本地代理没在跑），已请用户确认代理。原文 `UniXNU/out/boot-logs/cd37-oc-20261126-2130/music-green.txt`、`music-metal.txt`，不入库。
 - **全屏播放页整片纯绿（同上）**：Music 13 次 `CVPixelBufferCreate returned err -6680 … pixel format &8f0`（无损压缩的 8 位 4:2:0 全范围 YCbCr，要 Apple GPU 的硬件压缩），照片里也见过同样报错。全零 YCbCr 转 RGB 正好是纯绿（算术成立）。谁请求 `&8f0`、绿色画在哪一层还没定案。候选诱因：机型身份是 Apple Silicon、MobileGestalt 压缩能力字典、插件对 Apple1–3 GPU 家族回答 YES。
+- **`cd38-music` 上机（2026-11-26 22:01 启动，On hardware）**：照片 HDR 修好（用户："照片好了"）。Music 仍没声音、不停切歌：06:11:26 第一次播放时内核 `FairPlayIOKit` 仍 3 次 -42651，然后 `-42966`（这次开机 358 次 `SPC fail`）。**"Music 看到虚拟机标志"排除**。代理被拒清零，`&8f0` 这次没出现。失败位置：Music 把 FPS 应用证书交给 FairPlay（`com.apple.han` 一行带证书 DER）后，内核立刻 -42651；这期间 `0x89c` 只用 2 次、没有被拒。另有 `ICUserIdentityStore` `ICError -7401` 343 次。Music 重试占 CPU 87%。原文 `UniXNU/out/boot-logs/cd38-music-20261126-2202/`，不入库。
+- **`cd39`（构建中，2026-11-26）**：`SoftwareAES` `646cfcd` 给 `isKeySupported()` 加计数（全部、被拒、最后被拒的选择器）和"选择器之前就拒的畸形请求"计数，开机自检留下的清零（`UniXNU` `d21cd50`）；`UniXNU-sheng` `6f88e75` 导出成 `kern.unixnu_fairplay_diag` 的 `key_queries`/`refused_queries`/`last_refused_query`/`bad_requests`（原字段顺序不变，格式化函数改为接结构体，缓冲 768 字节）。主机测试：`test_software_aes_selectors.py`（ASan+UBSan）、`tests/macos` 47 项、`check-fairplay-diag-export-host.py`、看门狗、日志格式都通过。Not run on hardware。
 - **4carbon 分析**：[`docs/issues/2026-11-26-apple-music-agy-report.md`](docs/issues/2026-11-26-apple-music-agy-report.md)（原文 + Claude 核对）。核对出一个要修正的说法：`NativeAES::isKeySupported()` 对没开放的选择器静默返回假、不计数，所以"没有任何被拒的 AES 请求"只覆盖 `performAES` 选择器分支，FairPlayIOKit 若先问 `isKeySupported` 就放弃，计数器看不到。便宜的下一步：给拒绝分支加计数和"最后被问到的选择器"。
 - **另一个没排除的可能**：Music 进程看到 `kern.hv_vmm_present = 1`（`vmm-hide` 名单里没有 Music），真 macOS 虚拟机里 Apple Music 也放不了受保护的曲目。
 - **修法（待用户定）**：
@@ -968,6 +970,12 @@
 - **卡住的地方**：同一时刻 `coreauthd` `Empty password detected for uid: 501`，`ACMRequirement of type:3 … Code=-5 "Empty user password."`。CDP 拿本机密码去钥匙包/LocalAuthentication 验证，软件钥匙包 `AppleKeyStoreState` 按 `aks-sls=3` 报"没有设置密码"（上游 `0523cb4` 为 iPadOS 配对特意这样设），驱动也不实现密码校验调用，所以必然失败。和"现在的状态"里 iCloud 根因一致。
 - **根治方向（待设计、待用户定）**：让软件钥匙包在 macOS 上支持"本机密码 = 登录密码"——实现密码校验和解锁相关调用、`AppleCredentialManager` 内核引擎接受密码凭据，且不破坏 iPadOS 配对（`aks-sls`）。涉及安全取舍。即使这一关过了，进 iCloud 钥匙串圈还有"机器 ID 不在名单（BAA/安全芯片）"一关，可能是硬件边界。
 - 顺带：平板上 CLT 的 Python 起子进程报 `OSError: [Errno 9] Bad file descriptor`（`subprocess` 关管道时），没查。
+- **设计草案（2026-11-26，用户选 A："先写设计、4carbon 审、批准后再动代码"）**：[`docs/superpowers/specs/2026-11-26-software-keybag-passcode-design.md`](docs/superpowers/specs/2026-11-26-software-keybag-passcode-design.md)。子代理只读调研写成，Claude 核对了它引用的上游 PR（`gh`）。要点：
+  - 根因：LocalAuthentication 问 uid 501 时句柄是 -501，驱动不分句柄，一律回 `aks-sls=3`（Disabled）→ `Empty password`，密码根本没送去校验。
+  - **上游已有人做**：witheredAd 11-21 开的 `UniXNU/AppleKeyStoreState#2`（`a6f1434`，用户句柄 `< -3` 回 `kIOReturnNotFound`，LocalAuthentication 改走 PAM/ShadowHash）、`UniXNU/UniXNU-sheng#144`（`83d5dbf`，macOS 去掉 `aks-sls=3`、内建参数加 `acm_fastsim=1`）、`UniXNU/UniXNU#318`（`ac1e68e`，预链接 ACM、文档），都开着、没人审。第 3 条的"查过，没有"是 11-18 写的，已过时。
+  - 更正：macOS 的 `kernel_args` 是 `board.toml` 里单独一整行，只改 macOS 那一行不影响 iPadOS 配对。
+  - 推荐先做 A（取 #2 + #144 去掉 macOS `aks-sls=3` 的那一半，ACM 保留 `insecure_hpr`），B（内核持有 ShadowHash 验证器）只有 A 之后证明 CDP 要钥匙包/ACM 凭据时才做。Octagon 机器 ID 那一关大概率仍挡着。
+  - 状态：4carbon 审查中；审完、Claude 核对后交用户定（草案第 8 节 7 个问题）。没改代码，Not run on hardware。
 
 ## 接下来
 
