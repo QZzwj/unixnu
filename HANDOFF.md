@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-26 10:20
+更新时间：2026-11-26 11:25
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -56,6 +56,7 @@
         - `Privacy & Security` 的密码弹窗。
 
 3. **除上机外的待办**：
+   - **调不了屏幕亮度（根因已定位，修法待用户定）**："待解决的新增实机问题记录"第 8 条：`corebrightnessd` 看到 `IsVirtualDevice` 为真，选了丢弃亮度请求的 `VMBLControl`。先试 `vmm-hide` 加 `corebrightnessd`。
    - **待写代码（根因已定位）**："待解决的新增实机问题记录"第 4 条，锁屏 4K HEVC 动态壁纸的 `IOSurface` 泄漏导致桌面壁纸黑屏，在 `UniXNU-sheng/drivers/QcomIris/kernel/VtHost.cpp`。
    - **待用户在平板终端跑 `sudo`**：第 1 条，Command Line Tools / PackageKit 沙箱目录只读，脚本是 `scripts/tablet-fix-library-apple.sh`。
    - **审查里没修、等上机数据的**：见审查记录各表"没改"的行，主要是：
@@ -801,6 +802,27 @@
   - 这次开机日志里没有 `lid closed`，也就是没合过盖。中间有 17:27:34–17:44:04 的熄屏，熄屏后触控控制器会进入休眠。
   - 所以第 7 条"机制"第 2 步的两种解释（盖子带偏、温漂）不全。我 10:3x 提过第三种推断：休眠帧（第 2 类）和触摸帧（第 4 类）读数水平不同，导致基线错位。**这条已被 4carbon 的结论取代**：它按 40×60 差值矩阵在第 1948 个节点处一分为二的位置，对照 `ianchb/xiaomi-sheng-thp` 的帧布局，定位为控制器输出的手写笔扫描帧（`frame[257 + 0x38] == 0x1d`）没被过滤、被当成互电容矩阵喂进了基线。本机 `NVT_THP_PEEK_LEN` 只有 32 字节，读不到这个字段。详见问题记录第 2 条现象 A。过夜那一次是不是同一个原因，还差合盖期间的基线采样（现象 B）。
 
+### 8. 调不了屏幕亮度（根因已定位：`corebrightnessd` 认定自己在虚拟机里，选了丢弃一切亮度请求的 `VMBLControl`；没改代码）
+
+- **现象**（用户 2026-11-26，原话："当前最新镜像包无法调整屏幕亮度"）。平板跑的是 `cd35-oc`（09:54:55 起）。
+- **取证**（2026-11-26 10:5x–11:2x，On hardware，只读 SSH；为调一次 MobileGestalt 在平板 `/tmp` 写了一个 JXA 小脚本，跑完删掉）：
+  - 背光驱动是好的、而且一直没收到请求：`ioreg -r -k backlight-control` 里服务以 `AppleARMBacklight` 身份发布，`backlight-control = Yes`，`IODisplayParameters` 的 `brightness` 是 `value=1390, max=2047`。这个值是开机时从 KTZ8866 读回的级别，`setProperties` 每收到一次请求就会重新发布（`UniXNU-sheng/package/AppleARMBacklight.cpp:514`）。开机 1 小时、用户调过亮度之后它还是 1390，说明一次请求都没进驱动。11-19 `cd2x` 上读到的也是 1390（第 6 条），所以按记录看 macOS 上从来没有调成过，不是 `cd35` 带来的。
+  - `corebrightnessd`（pid 171）一直在跑，日志分类全是 `com.apple.CoreBrightness.VMDisplayModule` 和 `com.apple.CoreBrightness.VMBLControl`（只收到 WindowServer 的 EDR headroom 请求，`Caching headroom request:1.2 … builtIn:1`），没有真机用的 `BLControl`。
+  - `sysctl kern.hv_vmm_present` 为 `1`；平板上用 `osascript -l JavaScript` 调 `MGGetBoolAnswer("IsVirtualDevice")` 得到 `true`。
+  - 没有任何针对背光服务的沙箱拒绝。
+- **根因链**（反汇编在这台 Mac 27.2 的 `CoreBrightness` 上读，`dyld_info -disassemble`；平板是 27.3，类名和分类与平板日志一致）：
+  1. 板子在 ADT 里给 AMFI 设了 `vmm-present`，`kern.hv_vmm_present = 1`；`libMobileGestalt` 里有 `kern.hv_vmm_present` 和 `IsVirtualDevice`，平板上 `IsVirtualDevice` 答 `true`。
+  2. `-[BrightnessSystemInternal init]` 调 `_CBU_IsVirtualMachine`，它就是 `MGGetBoolAnswer(CFSTR("IsVirtualDevice"))`（CFString 长度 15，调的是 `libMobileGestalt` 的 `MGGetBoolAnswer`）。为真时模式取 3，否则取 1（`csinc x21, #3, xzr, ne`），再交给 `initBLControl:`。
+  3. 模式 3 建的是 `VMBLControl`：它把亮度经 XPC 转给虚拟机宿主（`connectToHost`、`com.apple.virtualization.corebrightness`），不打开任何背光服务。找 `AppleARMBacklight` / `backlight-control` 的是模式 1 的 `BLControl`。于是滑块和按键的亮度全部进了 `VMBLControl`，到不了 `ShengBacklight`。
+  4. `cd34` 起的 `vmm-hide`（内建默认 `adid,fairplayd,fairplaydeviceidentityd,akd`，`UniXNU-sheng/package/BootWatchdogPolicy.c:68`）只对这几个进程把 `kern.hv_vmm_present` 报成 0，`corebrightnessd` 不在里面。
+- **上游早就在 iPadOS 上碰到过同一件事**：`UniXNU/docs/drivers/sheng-backlight.md` 的 "Brightness control on iPadOS 27" 一节写的就是这条链，解法是 `UniXNU/scripts/appsync/BacklightMode.m`：经 AppSync 注入 `backboardd`，把 `initBLControl:` 的模式 3 改成 1。macOS 上做这件事的进程是 `corebrightnessd`，没有 AppSync，这个补丁用不上。查过（`git log --all -S 'corebrightnessd'` / `-S 'VMBLControl'`，`UniXNU`、`UniXNU-sheng` 两个检出）：只有这份 iPadOS 的解法和设备记录，没有 macOS 的。
+- **修法（没写代码，等用户定）**：
+  1. **只改启动参数（推荐先试）**：`vmm-hide` 加上 `corebrightnessd`，即 `vmm-hide=adid,fairplayd,fairplaydeviceidentityd,akd,corebrightnessd`，用 `make-payload-variant.py` 出一个变体镜像，不用重新构建。`kern.hv_vmm_present` 只在这个进程里变 0，别的框架照旧。
+     - 要先确认的：`IsVirtualDevice` 是 MobileGestalt 每次现读 sysctl，还是读缓存文件（读缓存的话按进程过滤不生效）。上机后看 `corebrightnessd` 的日志分类是否变成 `BLControl`。
+     - 换到 `BLControl` 以后的风险：它在 macOS 上怎么把 `AppleARMBacklight` 认成内建屏幕没验证过；iPadOS 上出过 int-236（`backlight-control` 发布了但 libEDR 服务没起来，合成器卡住），macOS 上会不会有同类问题不知道。`corebrightnessd` 在这台 Mac 上没有沙箱配置（`/System/Library/Sandbox/Profiles` 里没有，签名权限里也没有沙箱），所以驱动的 `NativeSandboxGrantProcess = backboardd` 那一关应该碰不到。
+  2. 要是按进程过滤不起作用（MobileGestalt 从缓存读这一项），再找 `corebrightnessd` 拿到这个答案的那一处单独处理，具体做法等第 1 步的结果再定。
+- **怎么验**：启动变体镜像（要用户同意）后，`log show --predicate 'process == "corebrightnessd"'` 里出现 `BLControl` 而不是 `VMBLControl`；拖控制中心的亮度滑块，`ioreg -r -k backlight-control` 的 `brightness value` 跟着变，屏幕真的变亮变暗；熄屏、合盖、开盖各一次，确认第 6 条的背光行为没被打乱。
+
 ## 接下来
 
 1. *(已完成)* 重放 12 GiB 本机层与 `BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0`，构建 `cd18` 并在实机验证 12 GiB 窗口、Wi-Fi 与图标机制一修复通过。
@@ -1215,3 +1237,9 @@
     - 内核侧的 GPU 提交、栅栏等待、缓存一致性维护，以及合成后送屏，都记在 `kernel_task` 上。
     - 内存紧张时的压缩，以及开机头几分钟的 Spotlight 等后台任务（开机 1 分钟时负载 70）。
 
+
+### 2026-11-26 10:5x–11:2x 定位"调不了屏幕亮度"
+
+- 用户："记录问题当前最新镜像包无法调整屏幕亮度，定位并分析问题原因"。平板跑 `cd35-oc`。
+- 结论和证据写在"待解决的新增实机问题记录"第 8 条：`kern.hv_vmm_present = 1` → MobileGestalt `IsVirtualDevice = true` → CoreBrightness 选 `VMBLControl`，亮度请求不进背光驱动。上游在 iPadOS 上用 `BacklightMode.m` 绕过了同一件事，macOS 上没有对应的做法。
+- 对平板只读（SSH 读 `ioreg`、`sysctl`、`log show`，一次 JXA 查询；JXA 脚本临时放在 `/tmp`，跑完删除），没改代码、没出镜像。
