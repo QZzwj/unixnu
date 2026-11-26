@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-26 11:25
+更新时间：2026-11-26 13:15
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -58,7 +58,7 @@
 3. **除上机外的待办**：
    - **调不了屏幕亮度（根因已定位，修法待用户定）**："待解决的新增实机问题记录"第 8 条：`corebrightnessd` 看到 `IsVirtualDevice` 为真，选了丢弃亮度请求的 `VMBLControl`。先试 `vmm-hide` 加 `corebrightnessd`。
    - **待写代码（根因已定位）**："待解决的新增实机问题记录"第 4 条，锁屏 4K HEVC 动态壁纸的 `IOSurface` 泄漏导致桌面壁纸黑屏，在 `UniXNU-sheng/drivers/QcomIris/kernel/VtHost.cpp`。
-   - **待用户在平板终端跑 `sudo`**：第 1 条，Command Line Tools / PackageKit 沙箱目录只读，脚本是 `scripts/tablet-fix-library-apple.sh`。
+   - **Command Line Tools 装不上（方案待用户定）**：第 1 条。11-18 的修复脚本在平板上被 SIP 拒绝（11-25 20:55），不要再照旧跑。问题记录 `docs/issues/2026-11-26-command-line-tools-install.md`，方案 `docs/superpowers/specs/2026-11-26-command-line-tools-install-design.md`（推荐 A 维护开机根治，C 可应急）。
    - **审查里没修、等上机数据的**：见审查记录各表"没改"的行，主要是：
      - 触控板四触点后半包（看 `mt.wide` 是否为 0）；
      - Wi-Fi 能力位 48/49/75/76 没有依据；
@@ -466,8 +466,9 @@
 
 ## 待解决的新增实机问题记录
 
-### 1. 设备 Terminal 安装 Command Line Tools 报错（卷组那一关在 `cd20` 上过了；现在的失败点是 PackageKit 建不出安装沙箱目录，修复脚本待用户在平板上跑）
+### 1. 设备 Terminal 安装 Command Line Tools 报错（卷组那一关在 `cd20` 上过了；失败点是 PackageKit 在只读的 `/Library/Apple` 下建不出安装沙箱；11-18 的修复脚本在平板上被 SIP 拒绝，新方案待用户定）
 
+- **整理后的结论和方案（2026-11-26，先看这两份）**：问题记录 [`docs/issues/2026-11-26-command-line-tools-install.md`](docs/issues/2026-11-26-command-line-tools-install.md)，解决方案 [`docs/superpowers/specs/2026-11-26-command-line-tools-install-design.md`](docs/superpowers/specs/2026-11-26-command-line-tools-install-design.md)（A：维护开机放开文件系统保护后把 `/Library/Apple` 换成模板的完整副本；B：种子脚本整份复制，给上游；C：绕开 PackageKit 手动解包，应急）。下面是按时间记的现场过程，其中 11-18 的"修复"一段已被 11-25 20:55 的上机结果否定。
 - **根因（2026-11-18 18:30–18:50 定位；修复只在这台 Mac 的假目录上演练过，Not run on hardware）**：报的是"需要授权"，实际和授权无关。`system_installd` 要在 `/Library/Apple/System/Library/InstallerSandboxes` 下建安装沙箱，而平板上 `/Library/Apple` 是一个指向只读系统卷的链接，建不出来。
   - **推翻之前推论的证据（On hardware）**：用户 18:34 前后跑了处理办法 ②（`sudo installer -verbose -pkg CLTools_Executables.pkg -target /`，五个包已下到平板的 `~/clt`），第一个包就报同一条 `PKInstallErrorDomain Code=100`。这一次 `authd` 在安装的那一秒（平板时钟 02:33:58.661）收到了 `system_installd` 的校验（8 项权限、flags 4），`system.install.apple-software`、`system.install.software`、`system.install.software.iap` 都是 `Succeeded`。授权到了、权限也给了，错误照旧。所以下面"推论"和"断点收窄"两段（授权没传到 `system_installd`）不成立；那里对授权代码路径的解读本身没错，只是报错的不是那一段。
   - **错误 100 的另一个出处**（这台 Mac 27.2 的 PackageKit 反汇编，`scripts/pk-disasm.sh`；平板是 27.3，没在平板的二进制上核对）：整个框架里有十来处返回错误 100，文字都是这一句。其中 `-[PKInstallSandboxManager sandboxForRequest:created:error:]` 在 `_sandboxRepositoryForDestination:forSystemSoftware:create:error:` 返回空时返回 `errorWithCode:100`，**不写任何日志**。后者的逻辑：
@@ -490,7 +491,8 @@
     - 平板时钟 18:57:5x `softwareupdated` 装 `142-50405` 报同一条 `PKInstallErrorDomain Code=100`；18:58:06 后台的 4 个配置数据包也是。`packages=(…)` 和 `Install Failed` 之间照旧一行都没有。
     - `authd` 在这段时间对 `softwareupdated`、`system_installd`、`installd` 全是 `Succeeded authorizing right 'system.install.apple-config-data'`。权限是直接批准的，所以本来就不会弹密码框；弹窗里"需要授权"的字样是 PackageKit 这条路径上的固定错误文字，和密码无关。
     - `/Library/Apple` 仍是指向模板的链接，`/Library/Apple.template-link` 不存在：修复脚本还没在平板上跑过。
-    - 新核对的两点：链接本身没有 `restricted` 标志（`ls -ldO`：`/Library/Apple` 是 `-`，`/Library` 是 `sunlnk`，只禁止删 `/Library` 本身），所以 root 应当能把它改名；模板里三层目录没有以点开头的条目（`find -maxdepth 3`），脚本用 `*` 不会漏项。SIP 是开着的。
+    - 新核对：链接本身没有 `restricted` 标志（`ls -ldO`：`/Library/Apple` 是 `-`，`/Library` 是 `sunlnk`）；模板里三层目录没有以点开头的条目（`find -maxdepth 3`）。SIP 是开着的。当时据此推断"root 应当能把它改名"，**这个推断错了**，见下一条。
+  - **修复脚本在平板上被 SIP 拒绝（平板时钟 11-25 20:55，On hardware）**：用户以 root 跑了 `scripts/tablet-fix-library-apple.sh`。`/Library/Apple.new` 完整建好了，下一步 `mv /Library/Apple /Library/Apple.template-link` 被拒：`20:55:27.849 System Policy: mv(3741) deny(1) file-write-unlink /Library/Apple`，脚本因 `set -e` 退出。SIP 按路径保护 `/Library/Apple`（`rootless.conf` 第 2 行），和有没有 `restricted` 标志无关。`/Library/Apple` 没被破坏，多了一个没用上的 `/Library/Apple.new`。20:55:55 用户再点 `Update Now`，20:56:19 同样失败。证据在 `UniXNU/out/boot-logs/cd35-oc-20261126-0954/clt-20261126-2055.txt`（不入库）。结论：SIP 全开时 root 改不了 `/Library/Apple`，新方案见上面两份文档。
   - **查过别人有没有碰到**（2026-11-18 18:45）：`git log --all -S'InstallerSandboxes'` 四个检出都没有；`gh search issues`（含 PR）在 `UniXNU`、`CrossDarwin`、`rponeawa` 下查 `InstallerSandboxes`、`Authorization is required to install`、`system_installd` 都是 0 条；`gh search code --owner UniXNU 'Library/Apple'` 只有种子脚本自己；上游没有改这个脚本的未合并 PR。查过，没有。
   - 证据（`UniXNU/out/boot-logs/cd20-20261118-1550/`，不入库）：`clt-install-log-3.txt`、`clt-auth-log-6.txt`（`installer` 那一次）、`clt-sandbox-dirs.txt`、`clt-library-apple.txt`、`clt-sip-state.txt`（平板和这台 Mac 的目录对比）。
 
@@ -1249,3 +1251,12 @@
 - 结论和证据写在"待解决的新增实机问题记录"第 8 条：`kern.hv_vmm_present = 1` → MobileGestalt `IsVirtualDevice = true` → CoreBrightness 选 `VMBLControl`，亮度请求不进背光驱动。上游在 iPadOS 上用 `BacklightMode.m` 绕过了同一件事，macOS 上没有对应的做法。
 - 对平板只读（SSH 读 `ioreg`、`sysctl`、`log show`，一次 JXA 查询；JXA 脚本临时放在 `/tmp`，跑完删除），没改代码、没出镜像。
 - 同一时段用户又报设置页装 Command Line Tools 报"需要授权"、没弹密码框：只读核对后是第 1 条的老问题（`/Library/Apple` 仍是只读链接，修复脚本没跑过），核对结果补进第 1 条，修复命令交给用户在自己的终端里跑（要 `sudo`）。
+
+### 2026-11-26 12:5x–13:15 Command Line Tools：整理问题记录、写解决方案
+
+- 用户："Command Line Tools 这个先做好相关文档记录以及做好相关解决方案的文档"。
+- 写文档前又只读查了一次平板，发现用户 20:55（平板时钟）已经跑过 11-18 的修复脚本，被 SIP 拒绝（`System Policy: mv deny(1) file-write-unlink /Library/Apple`），第 1 条里上午"root 应当能改名"的推断是错的，已改正。
+- 补查的事实：SIP 位掩码来自载荷设备树 `/chosen/asmb` `lp-sip0`（XNU `csr_bootstrap()`）；模板 `Library/Apple` 53 MB；种子打包 21.5 MB（上限 256 MiB）；`/Library/Developer` 不受 SIP 保护；`~/clt` 的 5 个包都装进 `Library/Developer/CommandLineTools/`，只有 `CLTools_Executables` 带安装后脚本（`makewhatis`、`spctl developer-mode enable-terminal`）。为看脚本内容，把一个包的 `Scripts` 和各包的 `PackageInfo` 临时解到平板 `/tmp`，看完删除；其余都是只读命令。
+- 查重（11-26）：`gh search issues --include-prs` 在 `UniXNU`、`CrossDarwin`、`rponeawa` 下查 `InstallerSandboxes`、`Authorization is required to install`、`Command Line Tools`、`PKInstallErrorDomain` 都是 0 条，`Library/Apple` 的 5 条无关；`upstream/main`（当场拉取）的种子脚本没变。
+- 产出：`docs/issues/2026-11-26-command-line-tools-install.md`、`docs/superpowers/specs/2026-11-26-command-line-tools-install-design.md`。没改代码，没出镜像。
+
