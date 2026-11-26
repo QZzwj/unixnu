@@ -954,6 +954,17 @@
   - **已有现成修法可试**：`UniXNU/AdrenoMetal#73` + `UniXNU/metal2vulkan#1`（Allenwdk，open，补 ImageIO HDR 用到的参数编码器方法），按查重规则优先取它们本地构建上机验证；要先看 #73 改的前端是否覆盖 macOS。
   - 上游 metal2vulkan 新提交里有 8 位 sRGB 纹理可写（`41f82346`）、参数里 4 字节对齐的缓冲区（`b42ef61b`），和这里的关系待查；没看到实现参数编码器的提交。
 
+### 14. "恢复数据同步"要求输入本机登录密码，输对了也被拒（`cd37-oc`，2026-11-26 用户报告；输入层已排除，卡在软件钥匙包验证本机密码）
+
+- **现象**（用户原话："又遇到老问题了macos系统登录密码无法登录，根治这个问题"）：系统设置"Some iCloud Data Isn't Syncing" → Resume Data Sync 弹出"The password you use to unlock this Mac will also be used to access saved passwords…"，输入登录密码后被拒。
+- **排除的**（On hardware，2026-11-26）：
+  - 键盘壳输入：平板终端里同一密码先隐藏输入、再明文输入，长度相同、逐位相同（安全输入模式不改字符）。
+  - 登录密码本身：`dscl . -authonly "$USER"` 在平板终端和经 SSH（Mac 键盘）各输一次，都 `rc=0`。登录密码、`sudo`、锁屏这类普通校验是好的；前一晚平板终端里 `sudo` 失败一次，现在不复现。
+  - 弹窗那一刻（平板时钟 05:41:36–38）`opendirectoryd` 的 4 次 ShadowHash 失败，加上之后每 30 秒一次，判断是 `akd`/CDP 自己的探测（用的不是用户输入的密码），不是用户输入被拒。**推断**，没逐条对上调用方。
+- **卡住的地方**：同一时刻 `coreauthd` `Empty password detected for uid: 501`，`ACMRequirement of type:3 … Code=-5 "Empty user password."`。CDP 拿本机密码去钥匙包/LocalAuthentication 验证，软件钥匙包 `AppleKeyStoreState` 按 `aks-sls=3` 报"没有设置密码"（上游 `0523cb4` 为 iPadOS 配对特意这样设），驱动也不实现密码校验调用，所以必然失败。和"现在的状态"里 iCloud 根因一致。
+- **根治方向（待设计、待用户定）**：让软件钥匙包在 macOS 上支持"本机密码 = 登录密码"——实现密码校验和解锁相关调用、`AppleCredentialManager` 内核引擎接受密码凭据，且不破坏 iPadOS 配对（`aks-sls`）。涉及安全取舍。即使这一关过了，进 iCloud 钥匙串圈还有"机器 ID 不在名单（BAA/安全芯片）"一关，可能是硬件边界。
+- 顺带：平板上 CLT 的 Python 起子进程报 `OSError: [Errno 9] Bad file descriptor`（`subprocess` 关管道时），没查。
+
 ## 接下来
 
 1. *(已完成)* 重放 12 GiB 本机层与 `BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0`，构建 `cd18` 并在实机验证 12 GiB 窗口、Wi-Fi 与图标机制一修复通过。
