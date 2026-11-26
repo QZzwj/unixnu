@@ -934,6 +934,22 @@
   1. 便宜的：在正常开机里退出再登录 Apple 账户，刷新凭据（治 401 和 `Code=11`，治不了进圈）；`vmm-hide` 加 `apsd,identityservicesd,imagent,cloudd` 出一个变体看行为变化（`cd34-apps` 当时设计过类似变体，没上过机）。
   2. 要设计的：软件钥匙包支持"等于登录密码的本机密码"（第一道关）；设备身份和 BAA 依赖安全芯片，可能是物理边界（Apple ID 设计文档第 3 条止损线）。
 
+### 13. 照片大部分不显示、`photolibraryd` 反复崩溃（`cd36-oc`，2026-11-26 用户报告；根因定位到 Metal 参数编码器没实现，没改代码）
+
+- **现象**（用户原话："相册中部分照片加载出来了，还有大部分没有加载出来"）。
+- **取证**（只读；`UniXNU/out/boot-logs/cd36-oc-20261126-2042/photos-1.txt`，不入库）：`photolibraryd` 10 分钟崩溃 6 次，三份报告出事线程相同：`EXC_BAD_ACCESS`，`KERN_INVALID_ADDRESS at 0x20`，栈顶 `ImageIO -[HDRImageConverter_Metal encodeInputImage:transform:toBuffer:offset:withArgumentEncoder:computeEncoder:index:textures:]` ← `IIOApplyHDRGainMap` ← `HEIFReadPlugin::createSurfaceWithGainMapApplied` ← iCloud 照片下载完成后的处理。同期下载完成 3446 次带 `CloudPhotoLibraryErrorDomain 10`、619 次成功。
+- **根因**（4carbon 分析，Claude 回源码逐条核对；报告原文 [`docs/issues/2026-11-26-photos-hdr-crash-agy-report.md`](docs/issues/2026-11-26-photos-hdr-crash-agy-report.md)）：
+  1. 运行时对外宣称完整的 Tier 2 参数缓冲：metal2vulkan `device.rs:904-906` `argument_buffers_support()` 无条件返回 `Tier2`，`AdrenoMetal` 原样转出（`bridge/NativeMetalCapabilities.rs:94`）。（已核对）
+  2. 但参数编码器根本没实现：`NativeBridgeMetalFrontend.mm` 里没有任何 `newArgumentEncoder` 实现；metal2vulkan `docs/METAL-COVERAGE.md:53` 把 "argument encoders" 24 个符号标为缺失。（已核对）
+  3. 插件基类对未实现的方法静默回空：`answerMissing`（`NativeBridgeMetalFrontend.mm:956`）把返回值清零，`newArgumentEncoderWithBufferIndex:` 拿到 nil。（已核对）
+  4. ImageIO 不判空，`[nil constantDataAtIndex:]` 得到空指针，往偏移 0x20 写 HDR 变换参数时崩溃。（ImageIO 闭源，这一环是推断；出事方法名里就有 `withArgumentEncoder:`）
+  - 带 HDR 增益图的 iPhone HEIC 照片会走这条路，普通照片不走，所以"少部分能显示"。
+- **修法（待用户定）**：
+  1. 根治：在 `AdrenoMetal` 前端补一个 `NBArgumentEncoder`，并给纹理、采样器桥接 `gpuResourceID`。4carbon 称 metal2vulkan 已有参数缓冲布局和资源 ID 生成（`bind/argument_buffer.rs`、`texture.rs` `gpu_resource_id`），**着色器里按资源 ID 读纹理这一侧是否已翻译好，Claude 没核对**，先要确认。
+  2. 止血：让 ImageIO 别走这条 GPU 路径（例如对参数缓冲能力如实回答、或让该转换器初始化失败退回 CPU），要先在设备上用小探针确认 ImageIO 真会退回 CPU 而不是换个地方崩。
+  3. 先在平板上编一个调用同样 API 组合的 ObjC 小探针（平板已有 clang），复现"编码器为 nil"，修好后再跑一次。
+  - 上游 metal2vulkan 新提交里有 8 位 sRGB 纹理可写（`41f82346`）、参数里 4 字节对齐的缓冲区（`b42ef61b`），和这里的关系待查；没看到实现参数编码器的提交。
+
 ## 接下来
 
 1. *(已完成)* 重放 12 GiB 本机层与 `BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0`，构建 `cd18` 并在实机验证 12 GiB 窗口、Wi-Fi 与图标机制一修复通过。
