@@ -21,6 +21,9 @@
 #
 # The old link is kept as /Library/Apple.template-link. To undo, again in a maintenance boot:
 #     cd /Library && mv Apple Apple.copy && mv Apple.template-link Apple
+# The two renames run with HUP, INT and TERM ignored. If the second fails the link goes back; if the script is cut
+# short between them anyway (power), the next run puts the link back before anything else. The script flushes with
+# sync before it reports, because leaving the maintenance boot has often been a forced restart.
 #
 # Run it as root on the tablet. HANDOFF.md has the command line: it passes this whole file to sh -c between single
 # quotes, so the file must not contain a single quote, not even in a comment.
@@ -35,7 +38,13 @@ library=$root/Library
 copy=$library/Apple.copy
 
 refuse() { echo "$*"; exit 1; }
+missing() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
 
+# A swap cut short between its two renames leaves no /Library/Apple and the link under its backup name.
+if missing "$library/Apple" && [ -L "$library/Apple.template-link" ]; then
+    mv "$library/Apple.template-link" "$library/Apple"
+    echo "put back the link an interrupted run left as $library/Apple.template-link"
+fi
 [ -L "$library/Apple" ] || refuse "$library/Apple is not a link: nothing to do"
 [ -d "$template/System/Library" ] || refuse "no template at $template"
 if [ -e "$library/Apple.template-link" ] || [ -L "$library/Apple.template-link" ]; then
@@ -46,20 +55,36 @@ fi
 
 # Apple.new is what the earlier version left when SIP refused its rename; Apple.copy what an interrupted run left.
 rm -rf "$library/Apple.new" "$copy"
-ditto "$template" "$copy"
-expected=$(find "$template" | wc -l)
-copied=$(find "$copy" | wc -l)
-if [ "$copied" -ne "$expected" ]; then
-    rm -rf "$copy"
-    refuse "incomplete copy: $copied entries for $expected in the template; nothing renamed"
+# ditto exits non-zero when it cannot set a flag, and may then leave entries out: the copy is judged by its content.
+status=0
+ditto "$template" "$copy" || status=$?
+expected=$(find "$template" | wc -l | tr -d " ")
+copied=$(find "$copy" 2>/dev/null | wc -l | tr -d " ")
+complete=1
+[ "$copied" -eq "$expected" ] || complete=0
+if [ "$complete" -eq 1 ] && [ "$status" -ne 0 ]; then
+    diff -r "$template" "$copy" >/dev/null 2>&1 || complete=0
 fi
+if [ "$complete" -eq 0 ]; then
+    rm -rf "$copy"
+    refuse "incomplete copy (ditto exited $status): $copied entries for $expected in the template; nothing renamed"
+fi
+[ "$status" -eq 0 ] || echo "note: ditto exited $status, but the copy has every entry and the same contents"
 restricted=$(find "$template" -flags +restricted | wc -l)
 kept=$(find "$copy" -flags +restricted | wc -l)
 if [ "$kept" -ne "$restricted" ]; then
     echo "note: $kept of $restricted restricted entries kept the flag; the installer does not need it"
 fi
 
+trap "" HUP INT TERM
 mv "$library/Apple" "$library/Apple.template-link"
-mv "$copy" "$library/Apple"
-echo "converted $library/Apple ($copied entries):"
+if missing "$library/Apple" && mv "$copy" "$library/Apple"; then
+    :
+else
+    if missing "$library/Apple"; then mv "$library/Apple.template-link" "$library/Apple"; fi
+    rm -rf "$copy"
+    refuse "could not move the copy into place; nothing changed: $library/Apple is the link again"
+fi
+sync
+echo "converted $library/Apple ($copied entries), flushed to disk:"
 ls -ldO "$library/Apple" "$library/Apple.template-link" "$library/Apple/System/Library/InstallerSandboxes"

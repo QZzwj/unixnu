@@ -27,6 +27,11 @@ ENABLED = 'System Integrity Protection status: enabled.\n'
 UNDO = 'cd "$FIX_LIBRARY_APPLE_ROOT/Library" && mv Apple Apple.copy && mv Apple.template-link Apple'
 # Stands in for ditto: copies only the template's Library, as a copy cut short would.
 SHORT_DITTO = '#!/bin/sh\nmkdir -p "$2" && cp -R "$1/Library" "$2/"\n'
+# Stand in for ditto when it cannot set a flag: an error status, with the copy cut short or complete.
+SHORT_DITTO_FAILING = '#!/bin/sh\nmkdir -p "$2" && cp -R "$1/Library" "$2/"\nexit 1\n'
+WHOLE_DITTO_FAILING = '#!/bin/sh\n/usr/bin/ditto "$1" "$2"\nexit 1\n'
+# Stands in for mv: moving the copy into place fails, every other move is done.
+COPY_MV_FAILING = '#!/bin/sh\ncase "$1" in *Apple.copy) echo "mv: refused" >&2; exit 1;; esac\nexec /bin/mv "$@"\n'
 
 
 class FixLibraryApple(unittest.TestCase):
@@ -55,6 +60,14 @@ class FixLibraryApple(unittest.TestCase):
         csrutil.write_text(f'#!/bin/sh\n[ "$1" = status ] && cat "{self.work / "status.txt"}"\n')
         csrutil.chmod(0o755)
         return dict(os.environ, FIX_LIBRARY_APPLE_ROOT=str(self.root), FIX_LIBRARY_APPLE_CSRUTIL=str(csrutil))
+
+    def stand_in(self, name, text, status=RELAXED):
+        """The environment of a run whose PATH finds a stand-in for the command name first."""
+        (self.bin / name).write_text(text)
+        (self.bin / name).chmod(0o755)
+        environment = self.environment(status)
+        environment['PATH'] = f'{self.bin}{os.pathsep}{environment["PATH"]}'
+        return environment
 
     def run_script(self, status=RELAXED, environment=None):
         return subprocess.run(['sh', '-c', SCRIPT.read_text()], env=environment or self.environment(status),
@@ -97,6 +110,39 @@ class FixLibraryApple(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('incomplete', result.stdout + result.stderr)
         self.assertUntouched()
+
+    def test_ditto_error_with_a_short_copy_removes_it_and_renames_nothing(self):
+        result = self.run_script(environment=self.stand_in('ditto', SHORT_DITTO_FAILING))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('incomplete', result.stdout + result.stderr)
+        self.assertUntouched()
+
+    def test_ditto_error_with_a_complete_copy_goes_on(self):
+        result = self.run_script(environment=self.stand_in('ditto', WHOLE_DITTO_FAILING))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('ditto exited 1', result.stdout)
+        self.assertFalse(self.apple.is_symlink())
+        self.assertEqual((self.apple / 'System/Library/Extensions/Y.kext/Contents/Info.plist').read_bytes(), b'kext')
+
+    def test_failed_swap_puts_the_link_back(self):
+        result = self.run_script(environment=self.stand_in('mv', COPY_MV_FAILING))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertUntouched()
+
+    def test_restores_the_link_an_interrupted_swap_left(self):
+        # Cut short between the two renames: no Library/Apple, the link under its backup name.
+        os.rename(self.apple, self.library / 'Apple.template-link')
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.apple.is_symlink())
+        self.assertEqual((self.apple / 'Library/Bundles/X.bundle/Contents/Info.plist').read_bytes(), b'bundle')
+        self.assertEqual(os.readlink(self.library / 'Apple.template-link'), str(self.template))
+
+    def test_flushes_the_copy_before_reporting(self):
+        marker = self.work / 'synced'
+        result = self.run_script(environment=self.stand_in('sync', f'#!/bin/sh\ntouch "{marker}"\n'))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(marker.exists(), 'sync was not run')
 
     def test_second_run_refuses_and_undo_restores_the_link(self):
         self.assertEqual(self.run_script().returncode, 0)
