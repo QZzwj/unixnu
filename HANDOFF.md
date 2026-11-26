@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-25 22:50
+更新时间：2026-11-26 09:46
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -9,7 +9,10 @@
 ## 新 Agent 接手速览（先读这段）
 
 1. **平板与本地镜像**：
-   - **平板上次启动**：2026-11-24 18:05 从内存启动的 **`cd32-s2`**（`f66c764a`，槽位 `a`，重试次数 `6`）。中途断过电的话，会退回闪存 `boot_a` 里的旧日常镜像。
+   - **平板上次启动**：2026-11-26 09:37:53 从内存启动 **`cd35-s2`**（启动前：槽位 `a`，重试次数 6，`slot-unbootable:a: no`，4306 mV）。**桌面没起来**：
+     - 上游 GPU 栈拒绝了 Vulkan 设备，原因是缺少 `gpu-owned-coherent=1`；详见"现在的状态"第一条的"上机结果"。
+     - 开机约 3 分钟后 SSH 就连不上了，fastboot 里也没有它。
+     - 下一步打算启动只多一个参数的 **`cd35-oc`**，要等用户同意。
    - **最新的本地镜像是 `cd35-s2`**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd35-s2.img`，SHA-256 前缀 `b6a2df53`，载荷 `b9ab74dd`，**Not run on hardware**。溯源在 `UniXNU/out/provenance/cd35.json`、`cd35-images.json`。它在 `cd34` 的基础上多了两样：
      - 上游 11-18 到 11-25 的 GPU 优化：metal2vulkan 换成 `UniXNU/metal2vulkan` fork 的 runtime v2（`87a869f`）、`AdrenoMetal` `b25e48e`、`Adreno740` `2962e28`、两个 Turnip 补丁、混合 ABI 拒绝。
      - 对 Gemini 那三套实现的审查修复。
@@ -119,7 +122,22 @@
     - 基础载荷 `69000c37`，只读备份 `payload.cd35-base.img`。`data.dbr`（`39f9ad3f`）和固件段（`e8c690a1`）没变。
     - 构建后：`test_text_fixup.py` 9/9，`local-tools/tests`、`tests/build`、`check-unixnu.py` 通过。溯源在 `cd35.json`，里面的子模块就是实际检出的提交。
     - `local-tools/adt-chosen.py` 对 `cd34` 和 `cd35` 的载荷都报 "a property value is cut off"，是工具本身的问题，不是这次引入的；`make-payload-variant.py` 读设备树正常。
-  - **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd35-s2.img`，`b6a2df53`，载荷 `b9ab74dd`，只加了 `enable-jobs=com.openssh.sshd`。`bootimg-contents.py --payload` 核对一致。**Not run on hardware**，上机清单见顶部速览第 2 条。
+  - **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd35-s2.img`，`b6a2df53`，载荷 `b9ab74dd`，只加了 `enable-jobs=com.openssh.sshd`。`bootimg-contents.py --payload` 核对一致。
+  - **上机结果（2026-11-26 09:37:53 启动 `cd35-s2`，On hardware）**：
+    - 开机 48 秒 SSH 通，`hw.memsize` 是 10,141,614,080，和以往一致。
+    - **`WindowServer` 起不来**：两分钟内 `runs = 4`，两份崩溃报告完全相同，主线程在 SkyLight 的 `WSSystemCanCompositeWithMetal` 里 `abort()`。前一行日志是 `No suitable Metal devices present after 30 seconds`。
+    - 再往前是 `native-metal: device refused: no bundled Vulkan device meets the runtime contract: runtime floor: BelowFloor { missing: [MemoryType { flags: "HOST_VISIBLE | HOST_COHERENT | HOST_CACHED" }] }`。
+    - 其他状态：插件 `gpu-build.json` 的 `component` 是 `9a002b7…`、`runtime` 是 `afa5ca2b…`，确认装的就是新插件；Dock、Finder 没起来；`kern.progressmeterenable` 为 3；`org.unixnu.icon-cache.generation` 退出码 1（原因没来得及取）。
+    - 同一开机里 `HSTouchHIDService` 在 `HSTPipeline::CreateTrackpadPipeline` 里断言失败，是原生触控板的问题，另记，全文没来得及取。
+    - 开机约 3 分钟后 SSH 一直连不上，fastboot 里也没有平板。
+  - **根因**（每一环都有日志或代码为证）：
+    1. runtime v2 要求一种 `HOST_CACHED | HOST_COHERENT` 的内存类型。
+    2. 上游 Turnip 补丁 `turnip-darwin-runtime-capabilities` 只在内核公告 `NativeAdrenoParamsOwnedCoherent` 时才提供它。
+    3. 内核只在 `gpu-owned-coherent=1`、且开机的 IO 一致性证明通过时才公告（`UniXNU-sheng` `GpuPowerProbe.cpp:1707`、`Adreno740` `NativeAdrenoUserClient.cpp:13`）。
+    4. `cd35-s2` 的启动参数里没有这一项。
+    - 上游文档 `docs/zh/drivers/adreno-metal.md` 也写着"本地一致性内存测试配置需要 `gpu-owned-coherent=1`，渲染仍待实机验证"，也就是说上游这批 GPU 改动在 sheng 上没有验证过渲染。
+    - 另一台 sheng 的设备记录里，`gpu-owned-coherent=1` 在 macOS 26 时期跑通过（`docs/devices/sheng-mataht.md`）。
+  - **验证假设用的镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd35-oc.img`，`c21ebf5f`，载荷 `5f3df698`。和 `cd35-s2` 只差 `gpu-owned-coherent=1` 一个参数，内容核对一致。**等用户同意再启动。**
 
 - **`cd34` 已完成全部三份待实现设计方案的落地编码、全量主机测试与完整构建打包（2026-11-25 15:19–15:35），上机状态：`Not run on hardware`（待用户当次同意后 `fastboot boot` 启动 `cd34-s2`）**：
   - **触发背景**：用户 2026-11-25 下令选定 Wi-Fi 老协议兼容路线 **A** 并执行 `/goal`（“将当前还未实现的已经完成功能方案设计的设计文档，落地实现”）。核查确认本仓共有三份已完成方案设计但尚未落地的正交功能方案，全部在各仓库 `main` 分支按 TDD + ASan/UBSan 主机验证 + 完整构建核验落地并提交（全部提交保持用户 git 身份、零 AI 署名、零敏感信息）：
@@ -1161,4 +1179,10 @@
   - 上机：没有用户同意，没执行任何 `fastboot`。
   - 没推送任何仓库。
   - `UniXNU-sheng` 落后上游的 3 个触控提交没动：不是 GPU 相关，本地的触控驱动也和上游不同。
+
+### 2026-11-26 09:37–09:46 `cd35-s2` 上机：上游 GPU 栈没有 Metal 设备，`WindowServer` 循环崩溃
+
+- 用户说"进fastboot了，启动 cd35-s2"。读完槽位和重试次数后，09:37:53 `fastboot boot`，镜像哈希核对过是 `b6a2df53`。
+- 结论和根因见"现在的状态"第一条的"上机结果"。备好了 `cd35-oc`（只加 `gpu-owned-coherent=1`），等用户同意。
+- 外置构建盘隔夜后被卸载了，09:44 重新挂上；核对过 `cd35` 的产物哈希都没变。
 
