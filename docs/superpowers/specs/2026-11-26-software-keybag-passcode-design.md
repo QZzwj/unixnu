@@ -1,6 +1,6 @@
 # 设计草案：软件钥匙包支持"本机密码 = 登录密码"
 
-日期：2026-11-26。状态：**草案第 2 版（4carbon 审查后修订，见第 10 节），待用户定方向；没改任何代码，没上机。**
+日期：2026-11-26。状态：**第 3 版（A1+ 定稿，含 26C5035r 二进制核实结论，见第 10、11 节；2026-11-26 用户已批准实施）。**
 
 关联：`HANDOFF.md` "现在的状态"里 Apple ID 的"iCloud 根因"一段、"待解决的新增实机问题记录"第 3 条（Privacy & Security 密码框）和第 14 条（Resume Data Sync）。证据日志在 `UniXNU/out/boot-logs/cd37-oc-20261126-2130/localsecret.txt`（不入库，含账户标识）。
 
@@ -365,3 +365,38 @@ iPadOS 回归（另一个镜像，用户决定做不做）：和 Mac 配对、�
      - 每项前后读 `kern.unixnu_aks_diag` 的差值；
      - 补改密码（系统设置、`dscl . -passwd`）后新旧密码的正反测试；
      - 平板上写一个只读的小探针，直接对 `AppleKeyStore` 调 17/35（-3、-501），读返回值。
+
+## 11. 二次审查、26C5035r 二进制核实与 A1+ 定稿
+
+本节在实施前直接反汇编本机 `26C5035r` 解压内核缓存（`/Volumes/UniXNUBuild/unixnu-out/ipsw/26C5035r/kernelcache.decompressed` 内的 `com.apple.driver.AppleCredentialManager`）与 macOS 27 `dyld_shared_cache_arm64e`（`LocalAuthenticationCore`、`CoreCDPInternal`、`MobileKeyBag`）以及 `/usr/lib/pam/pam_opendirectory.so.2`、`/usr/lib/pam/pam_aks.so.2`，把第 2–10 节里的待核实项逐一落到实证，并定下最终实施的 **A1+** 规格。
+
+### 11.1 `26C5035r` 静态反汇编核实结果
+
+1. **`insecure_hpr=1` 与 `acm_fastsim=1` 在 `26C5035r` 中完全等价（第 9 节第 2 条结案）**：
+   - `ACMKernelUtils::useSEPDevice()`（`0xfffffe0009050cac`）只是对 `ACMKernelUtils::isFastSimTarget()` 取反。
+   - `ACMKernelUtils::isFastSimTarget()`（`0xfffffe0009050b10`）先调 `PE_parse_boot_argn("acm_fastsim", &val, 4)`；未设置时回退到 `ACMKernelUtils::getUInt32PropertyFromDeviceTree("/defaults", "insecure_hpr", 0)`，缓存 `(val == 1)`。
+   - 因此 `profile.toml` 现有的 `adt.defaults.u32.insecure_hpr = 1` 已经让 `AppleCredentialManager` 全程走 `SIMT=YES` / `USESEP=NO`，不需要也不应再往紧张的 `kernel_args` 里加 `acm_fastsim=1`。
+2. **`A1` 保留整机 `aks-sls=3` 不会挡住 `coreauthd`、`cdpd` 或 `KE[0]`**：
+   - `LocalAuthenticationCore` `-[LACPasscodeUserHelper isPasscodeSetForUser:error:]`（`0x1b23c5e9c`）调 `[keyBagProvider keybagForUserId:uid]`（只查 `handle = -uid`，如 `-501`，不查整机 `-3`），且只在 `state == 1`（`Disabled`，对应 `sls=3`）时报 `-5 "Empty password detected"`。当 `-501` 在选择器 17/35 上返回 `kIOReturnNotFound`（`0xe00002f0`）时，`MKBGetDeviceLockStateInfo` 返回 `-8`，映射为 `LACKeyBagStateNotFound (4)`，`4 != 1` 直接返回 `YES`。
+   - `CoreCDPInternal` `-[CDPDLocalDeviceSecretProxyImpl hasLocalSecret]`（`0x238cee5e0`）查的是 `ADMUser`（`+[ADMUser currentUser]`），不调 `MobileKeyBag`，整机 `aks-sls=3` 不影响 CDP 弹出本机密码框。
+   - `26C5035r` 内核 `ACMKeybagKernelService::_currentDeviceStateFromKeybag`（`0xfffffe0009061c6c`）通过 `IOService::resourceMatching("AKSKernelServices")` 拿内核态 C++ 服务，不走用户态选择器 17/35；`AppleKeyStoreState` 不发布 `AKSKernelServices`，所以 `KE[0]` 内部 `env var 0x22` 恒为默认值 `0`（`Unlocked`），`_verifyPolicyDeviceOwnerAuthenticationImpl`（`0xfffffe0008ffaaf8`）直接接受 `credType == 1`（`Passphrase`）凭据，不要求 `PasscodeValidated`。
+3. **`NotFound` 下 `LocalAuthenticationCore` 的两条校验路径**：
+   - `-[LACPasscodeVerifierStrategyMacOS verifyPasscode:request:completion:]`（`0x1b24ad96c`–`0x1b24addcc`）：
+     - 普通策略（`policy != 1027`）：日志打印 `"Will verify using PAM. No SEP credentials can be added"`，走 `LACPasscodePAMHelper` → `pam_opendirectory.so` → `ODRecordVerifyPassword`（ShadowHash PBKDF2 校验）。
+     - `LACPolicyDeviceAdminAuthentication`（`policy == 1027`）：当用户是管理员且 `keybag.state == 4 (NotFound)` 时，日志打印 `"Will verify using OD"`，走 `LACPasscodeODHelper`（`0x1b23d830c`）调 `ODRecordVerifyPasswordExtended` 并传入 `AdditionalACMData: acmContext`。若 OD 插件在无 SEP 机器上不认识 `AdditionalACMData` 字典，才需要后续视日志评估，但改内核 `AppleKeyStoreState` 对此无能为力。
+4. **方案 B（含用户态守护进程变体）无需保留**：
+   - `KE[0]` 只认内核私有 `AKSKernelServices` 虚表，不看用户态选择器 `42`。若把 `-501` 改成报 `sls=0`（`Unlocked`），反而会把 `LocalAuthenticationCore` 从能工作的 `NotFound → PAM/OD` 路径拉回 `Unlocked → MKB` 分支，而无 SEP 时根本造不出 `KE[0]` 认可的 SEP 凭据。因此方案 B 及其用户态变体彻底放弃，不再作为备选演进方向。
+
+### 11.2 实施时的两个工程约束与 A1+ 微调
+
+1. **驱动层与板级双门控（避免多板构建隐隐患）**：
+   - `UniXNU` 构建 `AppleKeyStoreState` 时对每个 `(device, os_profile)` 独立编译（macOS 27 下带 `-DXNU_TARGET_OS_OSX`），但该子模块被多个板级仓库共享。若强依赖板级新增符号，未同步更新的板会链接失败。
+   - 因此 **A1+** 采用双层门控：`NativeKeyStoreEvents.cpp` 用 `#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX` 控制默认行为，并声明可选 `weak_import` 钩子 `native_aks_per_user_not_found(void)`。在 `sheng` 板级 `KeyStoreProbe.cpp` 中实现该钩子，macOS 下默认开启，支持启动参数 `aks-user-notfound=0` 一键回退对照；iPadOS 下默认关闭（除非显式传 `aks-user-notfound=1`）。
+   - 同时保留现有 `native_aks_call(selector, rc)` 签名不变，新增 `weak_import` 的 `native_aks_call_detail(selector, scalar_in_count, scalar_in0, rc)` 把句柄与入参个数透传给板级探针。
+2. **保护 XNU `__TEXT` 段余量与内核栈安全**：
+   - `cd39` 的 XNU `__TEXT` 结束于 `0xfffffff0071de370`（相对基址偏移 `0x1da370`），距 `0x1db000` 上限仅剩 **`0xc90 = 3,216` 字节**。
+   - `AksDiagExport.h` 必须参照 `FairPlayDiagExport.h` 用手写小辅助函数拼装文本，避免长 `snprintf` 格式串占 `__TEXT,__cstring`；计数数组（选择器 `0..255` 的总调用数、总末次返回值、`< -3` 用户句柄调用数与末次返回值）和最近 32 次非加解密（跳过高频选择器 `10`/`11` 以防冲掉密码框事件）调用环形缓冲 `{seq, pid, selector, has_in0, in0_i32, rc}` 全部放 `.bss`。
+   - `BootDiagExport.c` 的 `kern.unixnu_aks_diag` 输出缓冲使用 `IOMallocData` / `IOFreeData` 堆分配，不占 16 KiB 内核栈。
+3. **同步对齐 `UniXNU/components.toml`**：
+   - 更新 `drivers/AppleKeyStoreState` 子模块指针的同时，同步更新 `UniXNU/components.toml` 的 `revision` 并补齐 `os_abi = [..., "macos-27.3-26C5035r"]`。
+
