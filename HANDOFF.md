@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-26 09:46
+更新时间：2026-11-26 10:20
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,7 @@
      - 上游 GPU 栈拒绝了 Vulkan 设备，原因是缺少 `gpu-owned-coherent=1`；详见"现在的状态"第一条的"上机结果"。
      - 开机约 3 分钟后 SSH 就连不上了，fastboot 里也没有它。
      - 下一步打算启动只多一个参数的 **`cd35-oc`**，要等用户同意。
+   - **09:54:55 从内存启动 `cd35-oc`**（用户进 fastboot 表示同意；启动前槽位 `a`，重试次数 6，4284 mV，哈希核对 `c21ebf5f`）：**桌面起来了**，正在平板上跑。结果见"现在的状态"第一条"`cd35-oc` 上机结果"。
    - **最新的本地镜像是 `cd35-s2`**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd35-s2.img`，SHA-256 前缀 `b6a2df53`，载荷 `b9ab74dd`，**Not run on hardware**。溯源在 `UniXNU/out/provenance/cd35.json`、`cd35-images.json`。它在 `cd34` 的基础上多了两样：
      - 上游 11-18 到 11-25 的 GPU 优化：metal2vulkan 换成 `UniXNU/metal2vulkan` fork 的 runtime v2（`87a869f`）、`AdrenoMetal` `b25e48e`、`Adreno740` `2962e28`、两个 Turnip 补丁、混合 ABI 拒绝。
      - 对 Gemini 那三套实现的审查修复。
@@ -137,6 +138,22 @@
     4. `cd35-s2` 的启动参数里没有这一项。
     - 上游文档 `docs/zh/drivers/adreno-metal.md` 也写着"本地一致性内存测试配置需要 `gpu-owned-coherent=1`，渲染仍待实机验证"，也就是说上游这批 GPU 改动在 sheng 上没有验证过渲染。
     - 另一台 sheng 的设备记录里，`gpu-owned-coherent=1` 在 macOS 26 时期跑通过（`docs/devices/sheng-mataht.md`）。
+  - **`cd35-oc` 上机结果（2026-11-26 09:54:55 启动，On hardware）**：
+    - **GPU 根因坐实**：只加了 `gpu-owned-coherent=1`，`WindowServer` 就 `runs = 1`、从没退出，开机 1 分钟内 Dock、Finder 起来并完成登录。这次开机没有 `WindowServer` 崩溃报告；`kern.progressmeterenable` 为 0。
+    - **画面正确**（用户截图）：壁纸、Dock 图标、小组件正常；系统设置侧边栏图标上的白色 SF Symbol 全在，说明 16 字节对齐在 runtime v2 上生效。
+    - **还慢**：开机 14 分钟时 `kernel_task` 占 63% CPU、`WindowServer` 57%，内存空闲约 10%。原因分析见当天"记录"。
+    - Metal 插件日志：开机后几分钟里，`iconservicesagent` 有 93 次、Dock 有 2 次 `heap texture refused: heap has no room for the resource`，还有 9 次二进制管线归档被拒。图标看起来正常，说明调用方有退路。
+    - **Wi-Fi**：开机自动连上 5 GHz 老路由器（`LinkStatusActive`，走 PSK）。2.4 GHz TKIP 那台还没试。
+    - **触控板**：`ShengTrackpadCover` 在，`AppleMultitouchDevice` 已匹配并激活（触控面 9350×5550）；这次开机没有 `CreateTrackpadPipeline` 断言。键盘壳认证 29 ms。手势还没请用户试。
+    - **Apple ID**：
+      - `fairplayd` 一直在跑、没退出过；`kern.unixnu_fairplay_diag` 是 `fairplay_0x899_uses=1`、`last_unsupported_selector=0x89c`（还要了一个没支持的选择器 `0x89c`）。
+      - `akd` 打出 **`Anisette succeeded, but BAA failed`**：本地 Anisette/ADI 打通了，`-43004` 没再出现。BAA 失败是因为 `SecKeyCreateRandomKey` 生成 SEP 密钥失败（-26275），日志说不阻断。
+      - 用户用自己的账号登录后，"Apple 账号"出现在侧边栏，但 `secd` 一直报 `User is not signed into iCloud`，界面要求再次登录，并提示"Some iCloud Data Isn't Syncing"。
+      - 输入本机密码被拒：`akd` 经 `opendirectoryd` 用 ShadowHash 比对，结果是 `ODErrorCredentialsInvalid`。17:55:40 开机自动登录那次比对是成功的。之后 `akd` 每 30 秒自己发起一次 "checking passcode"，每次都失败。
+      - 账户没有被锁（`failedLoginCount` 为空，`pwpolicy` 允许认证）。这条和问题记录第 3 条（`LocalAuthentication`/`AppleCredentialManager`）不是同一条路。
+    - **其他**：
+      - `org.unixnu.icon-cache.generation` 退出码 1，两次开机都是这样：标记还是旧插件的哈希，缓存目录还在。这是重放时换成的上游版本（`49310a8`/`471976d`），原因待查。
+      - `corespotlightd`（`dispatch_sync` 用在已持有的队列上）和 `spotlightknowledged`（Swift 断言）各崩了一次，与 GPU 无关。
   - **验证假设用的镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd35-oc.img`，`c21ebf5f`，载荷 `5f3df698`。和 `cd35-s2` 只差 `gpu-owned-coherent=1` 一个参数，内容核对一致。**等用户同意再启动。**
 
 - **`cd34` 已完成全部三份待实现设计方案的落地编码、全量主机测试与完整构建打包（2026-11-25 15:19–15:35），上机状态：`Not run on hardware`（待用户当次同意后 `fastboot boot` 启动 `cd34-s2`）**：
@@ -1185,4 +1202,16 @@
 - 用户说"进fastboot了，启动 cd35-s2"。读完槽位和重试次数后，09:37:53 `fastboot boot`，镜像哈希核对过是 `b6a2df53`。
 - 结论和根因见"现在的状态"第一条的"上机结果"。备好了 `cd35-oc`（只加 `gpu-owned-coherent=1`），等用户同意。
 - 外置构建盘隔夜后被卸载了，09:44 重新挂上；核对过 `cd35` 的产物哈希都没变。
+
+### 2026-11-26 09:54–10:20 `cd35-oc` 上机：GPU 根因坐实，桌面起来；Apple ID 只走到一半；界面慢的原因
+
+- 结果见"现在的状态"第一条"`cd35-oc` 上机结果"。
+- **界面慢的原因**（给用户的解释，部分是实测，部分是推断）：
+  - 实测：`WindowServer` 57%、`kernel_task` 63% 的 CPU，内存空闲 10%。
+  - 推断（没逐项测）：
+    - 苹果的 Metal 直接驱动自家 GPU；这里每个 Metal 调用都要经过 metal2vulkan → Vulkan(Turnip) → 我们的内核驱动，翻译和资源跟踪都压在 CPU 上，而且就在 `WindowServer` 进程里。
+    - macOS 27 的界面（毛玻璃、模糊）依赖苹果 GPU 的分块特性：tile shader、memoryless、帧缓冲读取。这里都是模拟或回退，多出额外的渲染遍和内存带宽。
+    - Apple 预编译的管线归档用不上（日志里 `binary archive refused`），着色器第一次用到时要现编，所以第一次的动画会顿。
+    - 内核侧的 GPU 提交、栅栏等待、缓存一致性维护，以及合成后送屏，都记在 `kernel_task` 上。
+    - 内存紧张时的压缩，以及开机头几分钟的 Spotlight 等后台任务（开机 1 分钟时负载 70）。
 
