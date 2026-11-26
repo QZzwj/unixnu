@@ -919,6 +919,19 @@
   3. 若开放后仍失败，再试 `vmm-hide` 加 Music 相关进程（只改启动参数）。
   4. 止损线：若最终卡在苹果服务端拒绝无安全芯片的设备证书链，按设计文档第 3 条收口。
 
+### 12. 邮件、备忘录、iMessage 不能经 iCloud 同步（`cd36-oc`，2026-11-26 用户报告；归到 iCloud 那几道关，没改代码）
+
+- **取证**（平板时钟 04:4x–05:1x 的错误日志，只读；原文 `UniXNU/out/boot-logs/cd36-oc-20261126-2042/icloud-apps.txt`，含账户标识，不入库）：
+  - 备忘录：`SyncedDefaults Code=121212 "End-to-end encryption unavailable"`；`cloudd` `Error creating PCS`（`CKInternalErrorDomain 5006`）166 次、`Manatee not available … circle failure` 89 次。
+  - iMessage：`identityservicesd` 生成设备身份失败（`SecKeyCreateRandomKey` -26275，见第 10 条）；`apsd` 走 `AppleVirtualPlatform:Identity`（看到了"虚拟机"标志，默认 `vmm-hide` 里没有 `apsd`）。
+  - 账户：`accountsd` `credentialForAccount … Code=11`（凭据缺失），和"现在的状态"里 IDMS 401、`RenewCredentials` 对得上。
+  - 邮件：这 30 分钟里没有错误，可能还没打开或没设置，要复现时再取。
+  - `cloudd` `Fetching asset failed` 463 次，可能也影响照片（第 13 条待核对）。
+- **判断**：备忘录、"信息"云端、照片这类数据由 PCS 密钥加密；双重认证账户上这些密钥要等设备进了 iCloud 钥匙串圈（Octagon）才拿得到。进圈的三道关见"现在的状态"Apple ID 部分：本机密码校验（软件钥匙包）、机器 ID 不在名单（BAA/安全芯片）、IDMS 凭据 401。iMessage 另外要设备身份密钥（安全芯片）。
+- **能做的改进（待用户定）**：
+  1. 便宜的：在正常开机里退出再登录 Apple 账户，刷新凭据（治 401 和 `Code=11`，治不了进圈）；`vmm-hide` 加 `apsd,identityservicesd,imagent,cloudd` 出一个变体看行为变化（`cd34-apps` 当时设计过类似变体，没上过机）。
+  2. 要设计的：软件钥匙包支持"等于登录密码的本机密码"（第一道关）；设备身份和 BAA 依赖安全芯片，可能是物理边界（Apple ID 设计文档第 3 条止损线）。
+
 ## 接下来
 
 1. *(已完成)* 重放 12 GiB 本机层与 `BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0`，构建 `cd18` 并在实机验证 12 GiB 窗口、Wi-Fi 与图标机制一修复通过。
