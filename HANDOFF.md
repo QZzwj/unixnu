@@ -959,6 +959,9 @@
   3. 先在平板上编一个调用同样 API 组合的 ObjC 小探针（平板已有 clang），复现"编码器为 nil"，修好后再跑一次。
   - **已有现成修法可试**：`UniXNU/AdrenoMetal#73` + `UniXNU/metal2vulkan#1`（Allenwdk，open，补 ImageIO HDR 用到的参数编码器方法），按查重规则优先取它们本地构建上机验证；要先看 #73 改的前端是否覆盖 macOS。
   - 上游 metal2vulkan 新提交里有 8 位 sRGB 纹理可写（`41f82346`）、参数里 4 字节对齐的缓冲区（`b42ef61b`），和这里的关系待查；没看到实现参数编码器的提交。
+- **`cd38-music` 上机（2026-11-26，On hardware）**：用户"照片好了"——PR #73 的参数编码器修好了 HDR 照片。之后用户报告两件事（"照片画面滚动，照片不随滚动进行刷新，存在延迟，还存在部分未完全显示渲染的照片"），平板时钟 06:10–06:19 取证（`UniXNU/out/boot-logs/cd38-music-20261126-2202/photos-scroll.txt`，不入库）：
+  - 显示不全：45 次 `failed to decode for asset … PHPhotosErrorDomain Code=3303`（资源缺失），底层 `FigFile err=-17913`；`photolibraryd` `Resource local availability was not local but file exists at expected path`。判断是 iCloud 照片的原件/预览没下载到本地，归第 12 条 iCloud 那几道关（**推断**，没逐张对资产）。
+  - 滚动卡顿：取证时 Music 重试占 CPU 87%、WindowServer 79%、负载约 10；缩略图解码走 CPU。已请用户退出 Music 后再滚动对比。
 
 ### 14. "恢复数据同步"要求输入本机登录密码，输对了也被拒（`cd37-oc`，2026-11-26 用户报告；输入层已排除，卡在软件钥匙包验证本机密码）
 
