@@ -984,7 +984,15 @@
   - **上游已有人做**：witheredAd 11-21 开的 `UniXNU/AppleKeyStoreState#2`（`a6f1434`，用户句柄 `< -3` 回 `kIOReturnNotFound`，LocalAuthentication 改走 PAM/ShadowHash）、`UniXNU/UniXNU-sheng#144`（`83d5dbf`，macOS 去掉 `aks-sls=3`、内建参数加 `acm_fastsim=1`）、`UniXNU/UniXNU#318`（`ac1e68e`，预链接 ACM、文档），都开着、没人审。第 3 条的"查过，没有"是 11-18 写的，已过时。
   - 更正：macOS 的 `kernel_args` 是 `board.toml` 里单独一整行，只改 macOS 那一行不影响 iPadOS 配对。
   - 推荐先做 A（取 #2 + #144 去掉 macOS `aks-sls=3` 的那一半，ACM 保留 `insecure_hpr`），B（内核持有 ShadowHash 验证器）只有 A 之后证明 CDP 要钥匙包/ACM 凭据时才做。Octagon 机器 ID 那一关大概率仍挡着。
-  - 状态：4carbon 审查中；审完、Claude 核对后交用户定（草案第 8 节 7 个问题）。没改代码，Not run on hardware。
+  - **4carbon 审查完（[原文](docs/superpowers/specs/2026-11-26-software-keybag-passcode-agy-review.md)），草案改到第 2 版（第 10 节）**。Claude 核对后采纳的要点：
+    - #2 对用户句柄回 NotFound 与 `aks-sls` 无关，所以先只改用户句柄（A1），设备句柄保留 `aks-sls=3`。
+    - 设备句柄一旦报 0，选择器 5/9/12/13 的无条件成功会放行错误密码，所以 A2 之前必须先改掉。
+    - 用板级回调做"只在 macOS 生效"的开关。
+    - `kern.unixnu_aks_diag` 作为首轮上机前提。
+    - 测试顺序改为先空、再错、最后对，并补改密码的用例。
+    - 方案 B 冻结；以后真要做，改成用户态守护进程校验。
+  - 不采纳：审查说 `sheng-aks-sls=3` 是笔误，实际是后来改了名。
+  - 状态：等用户定是否按 A1 做。没改代码，Not run on hardware。
 
 ## 接下来
 
