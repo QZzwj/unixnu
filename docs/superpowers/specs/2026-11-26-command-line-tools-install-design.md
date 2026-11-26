@@ -1,6 +1,6 @@
 # 设计：让平板能装上 Command Line Tools（以及其他苹果签名的安装包）
 
-日期：2026-11-26。状态：用户选了 **A+B**。A 的工具、脚本、维护镜像已做好（计划 `docs/superpowers/plans/2026-11-26-command-line-tools-install.md` Task 1–3），**Not run on hardware**；B 在单独分支上，审查后发现两个缺口（见方案 B"审查后补的两个缺口"），暂不提 PR，也已从本地 `main` 撤回。
+日期：2026-11-26。状态：**方案 A 已在平板上完成并验证，CLT 装上可用**（见问题记录"结果"）。用户选了 **A+B**。A 的工具、脚本、维护镜像已做好（计划 `docs/superpowers/plans/2026-11-26-command-line-tools-install.md` Task 1–3），**Not run on hardware**；B 在单独分支上，审查后发现两个缺口（见方案 B"审查后补的两个缺口"），暂不提 PR，也已从本地 `main` 撤回。
 
 问题和证据见 [`docs/issues/2026-11-26-command-line-tools-install.md`](../../issues/2026-11-26-command-line-tools-install.md)。一句话：`/Library/Apple` 是指向只读系统卷的链接，PackageKit 建不出安装沙箱、也写不了收据；在 SIP 全开的正常开机里，root 也改不了这个路径（11-25 20:55 实测被 `System Policy … deny(1) file-write-unlink /Library/Apple` 拒绝）。
 

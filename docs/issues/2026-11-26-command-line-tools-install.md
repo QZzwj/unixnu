@@ -4,6 +4,10 @@
 
 解决方案见 [`docs/superpowers/specs/2026-11-26-command-line-tools-install-design.md`](../superpowers/specs/2026-11-26-command-line-tools-install-design.md)。`HANDOFF.md` 的"待解决的新增实机问题记录"第 1 条按时间记了 11-18 的全部现场过程，本文是整理后的结论。
 
+## 结果
+
+**2026-11-26 上机结果（On hardware）**：维护开机 `cd35-sipfs` 里跑修复脚本，`/Library/Apple` 成为模板的完整副本（1273 项，`restricted` 保留在 1242 项上，没保留的是 30 个包内符号链接和顶层目录）；回到 `cd35-oc` 后 SIP 全开（`csr_check(2)=-1`），`kernelmanagerd`、`WindowServer` 正常。用户经 Homebrew 安装脚本触发 `softwareupdate -i`：23:34 建出 `InstallerSandboxes/.PKInstallSandboxManager-SystemSoftware`，23:46 `142-50405` 状态 `installed`；`xcode-select -p` 为 `/Library/Developer/CommandLineTools`，`pkgutil --pkgs` 有 9 个 CLTools 包，收据在 `/Library/Apple/System/Library/Receipts`，`clang` 21.0.0、`git` 2.54 可用，现场编译运行测试程序通过。安装后脚本里 `makewhatis` 写 `/usr/share/man` 报只读（真 Mac 同样只读），无影响。过程中发现两点：`csrutil status` 在这块板子上永远显示 enabled（读的是 libbootpolicy 本地策略），判断 SIP 要用 `csr_check()`，脚本已改（`80d1f7e`）；`diff -r` 遇到框架包里的循环链接会报 Directory loop，脚本只在 `ditto` 报错时才用它，这次没走到。
+
 ## 现象
 
 | 时间（平板时钟） | 镜像 | 用户的操作 | 结果 |
