@@ -166,6 +166,14 @@
         - **真正的修法要设计**（待用户定方向）：
           - 让软件钥匙包在 macOS 上真正支持"有一个等于登录密码的密码"：实现密码校验、解锁相关的调用，并让 `AppleCredentialManager` 的内核引擎接受密码凭据。
           - 这一项涉及安全取舍和 iPadOS 配对的兼容。
+        - **点"Resume Data Sync"一直转圈（2026-11-26 15:0x 本机时间，用户照片；On hardware，只读日志）**：用户是在维护开机 `cd35-sipfs` 里点的（平板时钟 23:02–23:05）。证据在 `UniXNU/out/boot-logs/cd35-sipfs-20261126-1458/icloud-resume-1.txt`、`icloud-resume-2.txt`（不入库，含账户标识）。点击后的链条：
+          - 23:04:05 `akd` 向 IDMS 签到被拒：`Failed to check in with IDMS! … 401`，接着 `Unable to reauthenticate with nil authenticationHandler`。
+          - 23:05:04 `akd` 先"检查本机密码"：`opendirectoryd` 用 ShadowHash 比对得 `ODErrorCredentialsInvalid`（和上面"每 30 秒一次"是同一个探测）。
+          - 随后重新认证：`No password, but CK is available. Will ask for ck-based auth` → `Attempting passwordless auth … passwordlessToken: NO` → SRP 被服务器回绝：`AppleIDAuthSupport: setError: 2:selected protocol key missing`、`SRP authentication with server failed`。没有走到弹 Apple ID 密码框的那一步，界面停在"Updating your account…"。
+          - 同时 `cdpd` 发了 `com.apple.AAFollowUpIdentifier.RenewCredentials`（按钮也叫 Resume Data Sync），说明系统认为账户凭据要更新。
+          - Octagon：`trust status: (excluded)`、`CliqueStatusNotIn`；`octagon-metrics` 报本机的机器 ID `on list: NO`、账户里同一机器 ID 的 peer 数 0。也就是说，就算本机密码那一关过了，这台设备的机器 ID 不在账户允许的名单上，Octagon 仍会把它排除在外。机器 ID 上名单通常靠设备身份认证（BAA），这里 `SecKeyCreateRandomKey` 生成安全芯片密钥失败（-26275），BAA 一直失败。
+          - 和 SIP 放开无关：IDMS 401（最早 18:00）、`excluded`（最早 18:02）、`on list: NO`（最早 20:10）在正常开机 `cd35-oc`（SIP 全开）里就有；SRP 失败从 23:02:35 用户开始点按钮时才出现，之前没走过这条路。
+          - 结论：转圈是重新认证失败、没有回退到交互式密码框；更深一层有三道独立的关：IDMS 凭据（401）、机器 ID 不在名单（依赖 BAA/安全芯片密钥）、本机密码校验（软件钥匙包）。没改任何东西。
     - **其他**：
       - `org.unixnu.icon-cache.generation` 退出码 1，两次开机都是这样：标记还是旧插件的哈希，缓存目录还在。这是重放时换成的上游版本（`49310a8`/`471976d`），原因待查。
       - `corespotlightd`（`dispatch_sync` 用在已持有的队列上）和 `spotlightknowledged`（Swift 断言）各崩了一次，与 GPU 无关。
