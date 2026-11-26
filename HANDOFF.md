@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-27 00:50
+更新时间：2026-11-27 01:00
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -936,6 +936,10 @@
   - 上机看：第一次播放时内核 `-42651` 是否从 3 次变少或消失、`-42966` 是否还在；能不能放出声音。同时可以按 `cd40` 那条的步骤验钥匙包。
   - 如果 -42651 次数不变：再考虑根节点的 `mlb-serial-number`/`serial-number`（要用户定值），或者在内核里记一下 `IODeviceTree` 属性查不到的名字（XNU `__TEXT` 只剩 `3,112 B`，要省着用）。
 - **`cd41a` 已构建（2026-11-27 00:35–00:45，只测 Music，不带 A1+，Not run on hardware）**：用户问 `cd40` 有没有审过（没有，只审过设计），按用户选的"先审代码、Music 用不带 A1+ 的镜像"做。`./unixnu build payload --os macos-27 --kernel <输出盘>/kernel/kernel.macho.cd39-459e1f33 --gpu-addon <输出盘>/runtime/gpuaddon.cd39-d39709d6.bin --data-ramdisk …`，退出码 0（`UniXNU/out/build-logs/cd41a-build.log`）。不带 `--gpu-addon` 时被拒（"kernel does not match the Adreno ABI"：`cd39` 内核旁边没有构建记录）；`cd39`/`cd40` 的组件只差 `AppleKeyStoreState`，但 GPU 附加组件不同（`cd39` `d39709d6`，现在 `c746c351`），所以从 `payload.cd39-base.img` 取出 `cd39` 那份（只读放在输出盘 `runtime/`）。核对：设备树和 `cd39` 比只多 `fp-identity-scrambler-version`、`product-id`（另有每次构建都变的 `random-seed`），信任缓存（`17eb2fef`）和 `unixnu.toml` 与 `cd39` 一致。基础载荷 `6990dad2`（`payload.cd41a-base.img`），变体 `cd41a-music`（参数同 `cd39-music`）载荷 `1a92b33f`，启动镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd41a-music.img`（`4fbaafc7`）；溯源 `cd41a.json`。OS 映像已卸载。**Music 先上 `cd41a-music`。**
+  - **上机（2026-11-27 00:44 启动，平板时钟 08:44:22 开机，On hardware）**：用户同意后启动（槽位 `a`，重试次数 5，镜像 `4fbaafc7`），00:45:08 SSH 可用；启动参数核对过，没有 `kern.unixnu_aks_diag`（确认不带 A1+）；`ioreg` 读到 `fp-identity-scrambler-version = <02000000>`、`product-id = <d7d8c5…1de5>`。用户："还是在切歌，没声音"。原文 `UniXNU/out/boot-logs/cd41a-music-20261127-0044/`，不入库。
+  - **-42651 从 3 次变成 2 次**：08:57:10.238 第一次播放时内核 `FairPlayIOKit` 只报 2 次 `FairPlayUtilities.cpp:44`（`cd39` 是 08:06:16.602 一次、.631 两次）。**补的两个属性里至少一个正是 FairPlay 要找的；还缺两个。**哪一个起了作用没拆开验。
+  - 其余照旧：`-42966` 22 秒里 1,640 次，`ICError -7101` 617 次，`MPCEnginePlayerError 16` 119 次，没声音。`kern.unixnu_fairplay_diag`：`0x899=1 0x89c=2 0x8a4=0`（`cd39` 播放后 `0x8a4` 是 1，这次没用到），`key_queries=0`、`bad_requests=0`。
+  - 下一步两条路（等用户定）：① 在内核里记下设备树里"查了但不存在"的属性名（`IORegistryEntry::getProperty` 查不到时记下节点名、属性名、时间和调用地址，用 sysctl 导出），一次上机就能看出剩下两个是什么，要改 XNU、占一点 `__TEXT`（`cd39` 内核还剩 `3,216 B`）；② 直接猜根节点的 `serial-number`/`mlb-serial-number`，要编一个序列号，而且序列号可能被别的服务读去发给苹果。推荐 ①。
 - **`cd40` A1+ 代码审查（2026-11-27，Claude，没参与实现）**：[`docs/superpowers/specs/2026-11-27-keybag-a1plus-code-review.md`](docs/superpowers/specs/2026-11-27-keybag-a1plus-code-review.md)。没有挡上机的代码错误；macOS 默认开启在编出的 `KeyStoreProbe.o` 里核实，两个主机测试重跑通过。**设计缺口**：`authorization_la`/`_lacont`/`screensaver_la` 等 PAM 链要求 `pam_aks`，它跑 `lastatus <uid>`，状态须为 0 或 7；`cd39` 上实测 `lastatus 501` 为 `501:3`、退出码 1，A1+ 不改变这一点。如果目标对话框用的是这类链，A1+ 修不好；上机看 `Verifying user … using PAM service:` 日志确认。另有风险：别的进程（如 `securityd`）按用户句柄查到 `NotFound`，上机看 `kern.unixnu_aks_diag` 的调用方 pid、试钥匙串。三个只影响诊断的小问题留到下次改内核时修。
 - **`cd38-music` 上能放出部分歌曲（2026-11-26 用户报告，平板时钟 06:11–06:30 取证，On hardware）**：用户原话"部分歌曲可以播放了，但大部分还是秒切状态，歌曲播放有时会有杂音"，附图里《Redo》完整播放到 3:44，歌词页背景有一块纯绿。原文 `UniXNU/out/boot-logs/cd38-music-20261126-2202/music-2.txt`、`music-play.txt`、`music-urls.txt`、`music-3.txt`，不入库。
   - **钥匙请求全部失败**：06:16–06:20 Music 建了 760 个钥匙请求，759 个以 `FAILED to create SPC … -42966` → `ICError -7101 "Failed to generate server playback context data"` 失败，没有一个成功；涉及 109 个资产，全是 `https://aod.itunes.apple.com/…/.m3u8`（加密 HLS），另有 1 个已下载的离线包（`file://…/.movpkg`）和动态封面视频（`mvod.itunes.apple.com`）。内核 `FairPlayIOKit` -42651 仍 3 次。06:20:07 之后所有进程都没有钥匙请求。`kern.unixnu_fairplay_diag`：`fairplay_0x89c_uses=2`，`unsupported_uses=0`。
