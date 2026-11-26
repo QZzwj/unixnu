@@ -904,6 +904,21 @@
 - **推测**：共享密码要过 `AppleIDPairVerify`，依赖本机的 Apple ID / IDS 身份；身份密钥要靠安全芯片生成，这块板子上一直失败（和"现在的状态"里 iCloud 那几道关、BAA 失败是同一类）。所以手机收到请求后验证不了平板，密码不发。**没证实**。
 - **下次复现时要抓**：先在 Mac 上开 `/usr/bin/log stream --predicate 'process IN {"sharingd","bluetoothd","identityservicesd"}'`（经 SSH），再在平板上发起加入、手机上点共享，看会话停在哪一步。
 
+### 11. Apple Music 放不出歌（`cd36-oc`，2026-11-26 用户报告；原因基本定位到软件 AES 不支持 selector `0x89c`，没改代码）
+
+- **现象**（用户原话："apple music无法正常播放音乐"）。
+- **取证**（平板时钟 04:45–04:54，只读；原文 `UniXNU/out/boot-logs/cd36-oc-20261126-2042/music-1.txt`，不入库）：
+  - Music 播放走 FairPlay Streaming：`[SKD] - Failed to create content key request data`，`AVFoundationErrorDomain -11800`，底层 `NSOSStatusErrorDomain -42966`；`Failed to generate server playback context data`（本机生成 SPC 就失败，拿不到解密密钥）。之后的 coremedia 错误（-19690、-12753、-12783、-12780）都是它的后果。04:53 又失败 68 次。
+  - 内核：04:45:30（第一次点播放的那一刻）`FairPlayIOKit` 连续 3 次 `Assertion failure: status == -42651`；`kern.unixnu_fairplay_diag` 为 `unsupported_uses=3 last_unsupported_selector=0x89c`（还有 `fairplay_0x899_uses=1`）。次数和时间对得上。
+  - 04:46:17 内核还有一次 `FairPlayIOKitUserClient::initWithTask Error: entitlement not found`（哪个进程没查）。
+- **判断**：播放时 FairPlay 向内核要 selector `0x899` 同类的本机派生键 `0x89c`（2204，UID 派生），`UniXNU/drivers/SoftwareAES/NativeAES.cpp` 只开放了 `0x899` 和 `0x8a4`，其余拒绝并计数；FairPlay 内部失败（-42651），SPC 生成失败（-42966）。Apple ID 设计文档 `docs/superpowers/specs/2026-11-18-apple-id-login-design.md` 第 151 行"情形 A"早就预留了这种情况："按计数器实证按需开放"。**计数和时间是相关证据，不是直接证明**。
+- **另一个没排除的可能**：Music 进程看到 `kern.hv_vmm_present = 1`（`vmm-hide` 名单里没有 Music），真 macOS 虚拟机里 Apple Music 也放不了受保护的曲目。
+- **修法（待用户定）**：
+  1. 先做一次便宜的确认：用户再点一首歌，读 `kern.unixnu_fairplay_diag` 看 `unsupported_uses` 是否增加、内核是否再出 -42651。
+  2. 按设计文档情形 A，在 `NativeAES` 里按 `0x899` 的同样方式开放 `0x89c`（域分离标签 + `/chosen/unique-chip-id` 派生，128 位），先写主机测试，再出镜像上机。
+  3. 若开放后仍失败，再试 `vmm-hide` 加 Music 相关进程（只改启动参数）。
+  4. 止损线：若最终卡在苹果服务端拒绝无安全芯片的设备证书链，按设计文档第 3 条收口。
+
 ## 接下来
 
 1. *(已完成)* 重放 12 GiB 本机层与 `BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0`，构建 `cd18` 并在实机验证 12 GiB 窗口、Wi-Fi 与图标机制一修复通过。
