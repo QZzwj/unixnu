@@ -13,7 +13,10 @@
 # 2026-11-25 20:55 the earlier version of this script was refused with
 #     System Policy: mv(3741) deny(1) file-write-unlink /Library/Apple
 # So it runs only in a maintenance boot whose payload has lp-sip0 = 2 in /chosen/asmb (CSR_ALLOW_UNRESTRICTED_FS:
-# make-payload-variant.py --sip0 2), and refuses while csrutil reports the filesystem protection on.
+# make-payload-variant.py --sip0 2), and refuses unless the kernel answers csr_check(CSR_ALLOW_UNRESTRICTED_FS) with 0.
+# csrutil cannot tell: it reads the local boot policy through libbootpolicy, which the tablet does not have, and printed
+# "enabled." in the maintenance boot of 2026-11-26 while csr_check(0x2) was 0 there. The probe calls csr_check from
+# libSystem through JavaScript for Automation (osascript), which ships with macOS.
 #
 # The copy is whole (the template is 53 MB), as on a Mac, where the installer copies this template: the signed bundles
 # stay whole without links (UniXNU eed4b37), and CoreServices is writable for the XProtect updates. ditto keeps owners,
@@ -27,12 +30,12 @@
 #
 # Run it as root on the tablet. HANDOFF.md has the command line: it passes this whole file to sh -c between single
 # quotes, so the file must not contain a single quote, not even in a comment.
-# FIX_LIBRARY_APPLE_ROOT points the script at a copy of the tree and FIX_LIBRARY_APPLE_CSRUTIL at a stand-in for
-# csrutil, for the host tests (scripts/tests/test_tablet_fix_library_apple.py).
+# FIX_LIBRARY_APPLE_ROOT points the script at a copy of the tree and FIX_LIBRARY_APPLE_CSR_CHECK at a command that
+# prints what csr_check(CSR_ALLOW_UNRESTRICTED_FS) returns, for the host tests (scripts/tests/test_tablet_fix_library_apple.py).
 set -eu
 umask 022
 root=${FIX_LIBRARY_APPLE_ROOT:-}
-csrutil=${FIX_LIBRARY_APPLE_CSRUTIL:-/usr/bin/csrutil}
+csr_check=${FIX_LIBRARY_APPLE_CSR_CHECK:-}
 template=$root/System/Library/Templates/Data/Library/Apple
 library=$root/Library
 copy=$library/Apple.copy
@@ -50,8 +53,14 @@ fi
 if [ -e "$library/Apple.template-link" ] || [ -L "$library/Apple.template-link" ]; then
     refuse "$library/Apple.template-link exists already"
 fi
-"$csrutil" status | grep -q "Filesystem Protections: disabled" ||
-    refuse "SIP protects the filesystem: boot the maintenance image (lp-sip0=2, make-payload-variant.py --sip0 2) first"
+if [ -n "$csr_check" ]; then
+    allowed=$("$csr_check" 2>/dev/null || true)
+else
+    allowed=$(/usr/bin/osascript -l JavaScript \
+        -e "ObjC.bindFunction(\"csr_check\", [\"int\", [\"unsigned int\"]]); \$.csr_check(2)" 2>/dev/null || true)
+fi
+[ "$allowed" = 0 ] || refuse "SIP protects the filesystem (csr_check(CSR_ALLOW_UNRESTRICTED_FS) gave ${allowed:-nothing}):" \
+    "boot the maintenance image (lp-sip0=2, make-payload-variant.py --sip0 2) first"
 
 # Apple.new is what the earlier version left when SIP refused its rename; Apple.copy what an interrupted run left.
 rm -rf "$library/Apple.new" "$copy"

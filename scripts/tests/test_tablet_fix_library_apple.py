@@ -1,6 +1,8 @@
 """Host tests of scripts/tablet-fix-library-apple.sh: each one builds a fake root (FIX_LIBRARY_APPLE_ROOT) that looks like the
 tablet's, with /Library/Apple a link to the system volume's template, and runs the script the way the tablet gets it: the whole
-file as the argument of sh -c. A stand-in csrutil (FIX_LIBRARY_APPLE_CSRUTIL) says whether SIP protects the filesystem.
+file as the argument of sh -c. A stand-in for the kernel probe (FIX_LIBRARY_APPLE_CSR_CHECK) prints what
+csr_check(CSR_ALLOW_UNRESTRICTED_FS) returns: 0 when SIP lets root change protected paths. csrutil cannot tell on the
+tablet (it reads a local policy the tablet does not have, and says enabled in the maintenance boot too).
 
     python3 -I -B -m unittest discover -s scripts/tests -v
 """
@@ -19,10 +21,10 @@ FILES = {
     'System/Library/CoreServices/XProtect.bundle/Contents/Info.plist': b'xprotect',
     'System/Library/Receipts/com.apple.files.data-template.bom': b'bom',
 }
-# csrutil status in the maintenance boot (lp-sip0 = 2) and in a normal boot.
-RELAXED = ('System Integrity Protection status: unknown (Custom Configuration).\n\nConfiguration:\n'
-           '\tKext Signing: enabled\n\tFilesystem Protections: disabled\n\tDebugging Restrictions: enabled\n')
-ENABLED = 'System Integrity Protection status: enabled.\n'
+# What csr_check(CSR_ALLOW_UNRESTRICTED_FS) prints in the maintenance boot (lp-sip0 = 2, read on the tablet
+# 2026-11-26) and in a normal boot.
+RELAXED = '0'
+ENABLED = '-1'
 # The undo the script's header gives, on the fake root.
 UNDO = 'cd "$FIX_LIBRARY_APPLE_ROOT/Library" && mv Apple Apple.copy && mv Apple.template-link Apple'
 # Stands in for ditto: copies only the template's Library, as a copy cut short would.
@@ -55,11 +57,10 @@ class FixLibraryApple(unittest.TestCase):
         self.bin.mkdir()
 
     def environment(self, status):
-        (self.work / 'status.txt').write_text(status)
-        csrutil = self.bin / 'csrutil'
-        csrutil.write_text(f'#!/bin/sh\n[ "$1" = status ] && cat "{self.work / "status.txt"}"\n')
-        csrutil.chmod(0o755)
-        return dict(os.environ, FIX_LIBRARY_APPLE_ROOT=str(self.root), FIX_LIBRARY_APPLE_CSRUTIL=str(csrutil))
+        probe = self.bin / 'csr-check'
+        probe.write_text(f'#!/bin/sh\necho {status}\n')
+        probe.chmod(0o755)
+        return dict(os.environ, FIX_LIBRARY_APPLE_ROOT=str(self.root), FIX_LIBRARY_APPLE_CSR_CHECK=str(probe))
 
     def stand_in(self, name, text, status=RELAXED):
         """The environment of a run whose PATH finds a stand-in for the command name first."""
@@ -100,6 +101,15 @@ class FixLibraryApple(unittest.TestCase):
         self.assertUntouched()
         # Refused before anything changed: even the leftover of 11-25 is still there.
         self.assertTrue((self.library / 'Apple.new').is_dir())
+
+    def test_the_real_probe_refuses_on_this_mac(self):
+        # No stand-in: the script asks this Mac's kernel, where SIP protects the filesystem (csrutil status: enabled).
+        environment = dict(os.environ, FIX_LIBRARY_APPLE_ROOT=str(self.root))
+        result = self.run_script(environment=environment)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        # The probe ran and answered -1; an unanswered probe would say nothing.
+        self.assertIn('gave -1', result.stdout)
+        self.assertUntouched()
 
     def test_incomplete_copy_is_removed_and_nothing_renamed(self):
         (self.bin / 'ditto').write_text(SHORT_DITTO)
