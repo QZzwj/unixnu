@@ -1,6 +1,6 @@
 # 设计：让平板能装上 Command Line Tools（以及其他苹果签名的安装包）
 
-日期：2026-11-26。状态：**方案待用户定，没写代码，没上机**。
+日期：2026-11-26。状态：用户选了 **A+B**。A 的工具、脚本、维护镜像已做好（计划 `docs/superpowers/plans/2026-11-26-command-line-tools-install.md` Task 1–3），**Not run on hardware**；B 在单独分支上，审查后发现两个缺口（见方案 B"审查后补的两个缺口"），暂不提 PR，也已从本地 `main` 撤回。
 
 问题和证据见 [`docs/issues/2026-11-26-command-line-tools-install.md`](../../issues/2026-11-26-command-line-tools-install.md)。一句话：`/Library/Apple` 是指向只读系统卷的链接，PackageKit 建不出安装沙箱、也写不了收据；在 SIP 全开的正常开机里，root 也改不了这个路径（11-25 20:55 实测被 `System Policy … deny(1) file-write-unlink /Library/Apple` 拒绝）。
 
@@ -71,7 +71,7 @@
 2. SSH 只读确认：`csrutil status` 显示文件系统保护已关（`Filesystem Protections: disabled`）；其余照常。
 3. 用户在自己的终端里跑（要 `sudo`）：`python3 -I local-tools/tablet-ssh.py -t "sudo sh -c '$(cat ../scripts/tablet-fix-library-apple.sh)'"`。
 4. 维护开机里**不做别的事**：不登录 Apple ID，不装东西，跑完就回 fastboot。
-5. 启动正常镜像（`cd35-oc`）。
+5. 脚本打印 `flushed to disk` 之后，用户在平板终端 `sudo shutdown -r now` 重启，重启时按住音量下键进 fastboot；不要强制重启，平板接着电源时也不要关机。然后启动正常镜像（`cd35-oc`）。
 6. 系统设置 → 软件更新 → `Update Now` 装 CLT。
 
 ### 验证
@@ -88,7 +88,7 @@
 
 ### 风险和没把握的地方
 
-- **DarwinBoot 会不会改写 `/chosen/asmb`**：没核对。上机第 2 步看 `csrutil status` 就知道 `lp-sip0` 有没有生效。没生效就停下，不跑脚本。
+- **DarwinBoot 会不会改写 `/chosen/asmb`**：`UniXNU/drivers/DarwinBoot` 里没有 `asmb`、`lp-sip` 的引用（grep 0 处）；上游设备记录 `UniXNU/docs/devices/sheng-mataht.md` 写着 Metal 插件开机会把 `lp-sip0` 设成 2，是同一个做法的先例。仍以上机第 2 步的 `csrutil status` 为准，没生效就停下，不跑脚本。
 - **SIP 放开的那次开机会不会影响别的状态**：FairPlay、Apple ID 这类组件可能读 SIP 状态。所以维护开机里只做这一件事。
 - **`ditto` 在平板上能不能写 `restricted` 标志**：按 XNU 的规则，放开文件系统保护时可以；脚本里要比对，写不上就报出来（没有 `restricted` 也能装，只是和真 Mac 不完全一样）。
 - **PackageKit 在分盘布局上的后续步骤**（解包、移动、写收据、跑脚本）还没走过，可能有下一关。到时按日志再查。
@@ -111,6 +111,13 @@
 
 - 主机：`tests/macos` 加一项：种子里 `Library/Apple` 是目录、不是链接，`Extensions` 里的内核扩展包内没有链接；打包大小在上限以内。
 - 上机：只能在新刷的 Data 上验，会清数据，所以不在这台上做。用方案 A 在这台上的结果作依据：A 证明了"真目录的 `/Library/Apple` 开机正常、`kernelmanagerd` 不报错、PackageKit 能装"。
+
+### 审查后补的两个缺口（2026-11-26，B 因此暂不提 PR）
+
+1. **A 的上机结果不能完全代替 B**：A 是在维护开机里用 `ditto` 复制，带着 `restricted` 和 `com.apple.rootless`；B 的种子在开着 SIP 的构建 Mac 上做，`copy_template()` 会去掉所有条目的这两样。`kernelmanagerd` 认不认 `/Library/Apple` 下没有这些标志的内核扩展，没测过（旧的整目录链接指向封印卷，标志都在）。要么在新刷的 Data 上验，要么在 PR 里写明没验。
+2. **载荷大小**：种子是按零页打包，不压缩，所以每个 macOS 载荷大约多 50 MiB。本机 `UniXNU-sheng/board.toml` 的 macOS 载荷是 200 MiB，现在已用 176 MiB，用新种子打载荷会被 `scripts/unixnu/payload.py` 拒绝；上游是 256 MiB，余量也不多；`board.toml` 里"the Data seed (20 MiB)"的注释也会过时。要先量出实际大小，再定是放大载荷、还是只复制 `InstallerSandboxes`/`Receipts` 这类安装要写的部分。
+
+所以 B 的提交（分支 `fix/macos-seed-library-apple` `6a35c82`）只留在分支上；本地 `main` 上 cherry-pick 的那份（`7f8cdbc`）已用 `c430ed3` 撤回。
 
 ### PR
 

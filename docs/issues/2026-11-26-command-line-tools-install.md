@@ -87,6 +87,7 @@ PackageKit: Install Failed: Error Domain=PKInstallErrorDomain Code=100 "Authoriz
 ## 查重
 
 - 2026-11-18：`git log --all -S'InstallerSandboxes'` 四个检出都没有；`gh search issues`（含 PR）在 `UniXNU`、`CrossDarwin`、`rponeawa` 下查 `InstallerSandboxes`、`Authorization is required to install`、`system_installd` 都是 0 条。
+- 2026-11-26 补：上游设备记录 `UniXNU/docs/devices/sheng-mataht.md` 写着 Metal 插件开机会把 `lp-sip0` 设成 2，和方案 A 的维护开机是同一个做法；`UniXNU/drivers/DarwinBoot` 里没有 `asmb`、`lp-sip` 的引用。
 - 2026-11-26 复查：同样三个组织查 `InstallerSandboxes`、`Authorization is required to install`、`Command Line Tools`、`PKInstallErrorDomain` 都是 0 条；`Library/Apple` 命中 5 条，标题都无关（#317 是代码签名选项，正文不含这个路径）。上游 `make-macos-data-seed.py` 截至 `upstream/main`（11-26 拉取）仍是整目录链接。查过，没有。
 
 ## 证据（都在 `UniXNU/out/boot-logs/` 下，git 忽略，不进仓库）

@@ -279,6 +279,8 @@ python3 -I -B -m unittest discover -s UniXNU/tests/macos 2>&1 | tail -3   # 本�
 
 不推送。说明里不写本地分支名和镜像名。
 
+（执行后补：最终审查指出新种子会让本机 200 MiB 的 macOS 载荷超限，本地 `main` 的 `7f8cdbc` 已用 `c430ed3` 撤回；B 只留在分支上，缺口见设计文档方案 B。）
+
 ---
 
 ### Task 5: 上机（每一步等用户当次同意）
@@ -293,7 +295,7 @@ python3 -I -B -m unittest discover -s UniXNU/tests/macos 2>&1 | tail -3   # 本�
 - [ ] **Step 1: 启动维护镜像（用户同意后，关沙箱）**：读 `current-slot`、`slot-retry-count:a`、`battery-voltage`；`python3 -I local-tools/boot-sheng.py out/flash/boot-v4-payload.bigwin-cd35-sipfs.img`。
 - [ ] **Step 2: SSH 只读确认**：`csrutil status` 里有 `Filesystem Protections: disabled`。没有就停下，不跑脚本，回 Task 1 查 DarwinBoot 是否改写了 `/chosen/asmb`。
 - [ ] **Step 3: 用户跑脚本**：`python3 -I local-tools/tablet-ssh.py -t "sudo sh -c '$(cat ../scripts/tablet-fix-library-apple.sh)'"`；只读核对 `ls -ldO /Library/Apple /Library/Apple.template-link`。
-- [ ] **Step 4: 回到正常镜像（用户同意后）**：`boot-sheng.py out/flash/boot-v4-payload.bigwin-cd35-oc.img`。只读核对：`csrutil status` 为 `enabled`；`log show --predicate 'process == "kernelmanagerd"'` 没有校验失败；开机正常。
+- [ ] **Step 4: 回到正常镜像（用户同意后）**：脚本打印 `flushed to disk` 后，用户 `sudo shutdown -r now` 重启并按住音量下键进 fastboot（不强制重启；接着电源时不关机），再`boot-sheng.py out/flash/boot-v4-payload.bigwin-cd35-oc.img`。只读核对：`csrutil status` 为 `enabled`；`log show --predicate 'process == "kernelmanagerd"'` 没有校验失败；开机正常。
 - [ ] **Step 5: 用户在系统设置 → 软件更新装 CLT**；只读核对 `install.log` 出现 `Extracting`、`Install Succeeded`，`pkgutil --pkgs | grep CLTools` 5 项，`xcode-select -p`、`clang --version`、`git --version`；顺带看后台配置数据是否不再报错 100。
 - [ ] **Step 6: 记录并提交**：结果写进三份文档（On hardware 的写清楚是哪一步看到的）；失败就按日志定位下一关，不叠猜测的改动。
 
