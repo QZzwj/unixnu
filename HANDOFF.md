@@ -486,6 +486,11 @@
   - **验证到哪一步**：主机演练（2026-11-18 18:48，这台 Mac 上照平板的结构造一棵假目录，模板设成只读，用和上面同样的引号写法经 `zsh -c` 运行）：运行前建沙箱目录被拒；运行后五层目录都是 `drwxr-xr-x` 的真目录，沙箱目录能建，用 `O_NOFOLLOW_ANY` 打开 `InstallerSandboxes` 成功（对照：经过链接的路径报 `Too many levels of symbolic links`），`Extensions` 里的包和 `Receipts` 里的模板清单都还读得到；第二次运行拒绝（退出码 1）；撤销后恢复成原来的链接。**上机：Not run on hardware。**
   - **没把握的地方**：① `rootless_mkdir_restricted` 在平板上能不能成功没验证。旁证是 Data 卷上有运行时写过的带 `restricted` 标志的目录（`/Library/Updates` 02:07:33、`/private/var/db/datadetectors`）。② 沙箱建出来之后还有解包、挪到目标位置、写收据、跑脚本几步，都没在这种分盘布局上走过。这台 Mac 上苹果签名的包的收据在 `/Library/Apple/System/Library/Receipts`，所以脚本把它也做成了真目录。③ `LaunchDaemons` 等目录现在是"目录本身是链接"，以前是上一级是链接；`launchd` 下次开机认不认没验证（里面是 MobileDevice 一类的任务，SSH 不在这里）。
   - **留着没做的**：XProtect、MRT、Gatekeeper 这类后台更新要把内容装进 `/Library/Apple/System/Library/CoreServices`，那里仍然是指向只读模板的链接，它们会在后面的步骤失败（现在也是失败，只是换了位置）。根上的修法是改种子脚本：`Library/Apple` 保留真目录，只把签名包整包做成链接。这是上游的脚本，等平板上确认这个根因之后再做，提 PR 前先问用户。
+  - **`cd35-oc` 上又出现了一次（2026-11-26，用户发来照片：设置页 `Update Now` 后弹 "Authorization is required to install the packages."，没让输密码）**。只读核对（On hardware）：
+    - 平板时钟 18:57:5x `softwareupdated` 装 `142-50405` 报同一条 `PKInstallErrorDomain Code=100`；18:58:06 后台的 4 个配置数据包也是。`packages=(…)` 和 `Install Failed` 之间照旧一行都没有。
+    - `authd` 在这段时间对 `softwareupdated`、`system_installd`、`installd` 全是 `Succeeded authorizing right 'system.install.apple-config-data'`。权限是直接批准的，所以本来就不会弹密码框；弹窗里"需要授权"的字样是 PackageKit 这条路径上的固定错误文字，和密码无关。
+    - `/Library/Apple` 仍是指向模板的链接，`/Library/Apple.template-link` 不存在：修复脚本还没在平板上跑过。
+    - 新核对的两点：链接本身没有 `restricted` 标志（`ls -ldO`：`/Library/Apple` 是 `-`，`/Library` 是 `sunlnk`，只禁止删 `/Library` 本身），所以 root 应当能把它改名；模板里三层目录没有以点开头的条目（`find -maxdepth 3`），脚本用 `*` 不会漏项。SIP 是开着的。
   - **查过别人有没有碰到**（2026-11-18 18:45）：`git log --all -S'InstallerSandboxes'` 四个检出都没有；`gh search issues`（含 PR）在 `UniXNU`、`CrossDarwin`、`rponeawa` 下查 `InstallerSandboxes`、`Authorization is required to install`、`system_installd` 都是 0 条；`gh search code --owner UniXNU 'Library/Apple'` 只有种子脚本自己；上游没有改这个脚本的未合并 PR。查过，没有。
   - 证据（`UniXNU/out/boot-logs/cd20-20261118-1550/`，不入库）：`clt-install-log-3.txt`、`clt-auth-log-6.txt`（`installer` 那一次）、`clt-sandbox-dirs.txt`、`clt-library-apple.txt`、`clt-sip-state.txt`（平板和这台 Mac 的目录对比）。
 
@@ -1243,3 +1248,4 @@
 - 用户："记录问题当前最新镜像包无法调整屏幕亮度，定位并分析问题原因"。平板跑 `cd35-oc`。
 - 结论和证据写在"待解决的新增实机问题记录"第 8 条：`kern.hv_vmm_present = 1` → MobileGestalt `IsVirtualDevice = true` → CoreBrightness 选 `VMBLControl`，亮度请求不进背光驱动。上游在 iPadOS 上用 `BacklightMode.m` 绕过了同一件事，macOS 上没有对应的做法。
 - 对平板只读（SSH 读 `ioreg`、`sysctl`、`log show`，一次 JXA 查询；JXA 脚本临时放在 `/tmp`，跑完删除），没改代码、没出镜像。
+- 同一时段用户又报设置页装 Command Line Tools 报"需要授权"、没弹密码框：只读核对后是第 1 条的老问题（`/Library/Apple` 仍是只读链接，修复脚本没跑过），核对结果补进第 1 条，修复命令交给用户在自己的终端里跑（要 `sudo`）。
