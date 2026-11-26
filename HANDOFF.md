@@ -915,6 +915,8 @@
   - 内核：04:45:30（第一次点播放的那一刻）`FairPlayIOKit` 连续 3 次 `Assertion failure: status == -42651`；`kern.unixnu_fairplay_diag` 为 `unsupported_uses=3 last_unsupported_selector=0x89c`（还有 `fairplay_0x899_uses=1`）。次数和时间对得上。
   - 04:46:17 内核还有一次 `FairPlayIOKitUserClient::initWithTask Error: entitlement not found`（哪个进程没查）。
 - **判断**：播放时 FairPlay 向内核要 selector `0x899` 同类的本机派生键 `0x89c`（2204，UID 派生），`UniXNU/drivers/SoftwareAES/NativeAES.cpp` 只开放了 `0x899` 和 `0x8a4`，其余拒绝并计数；FairPlay 内部失败（-42651），SPC 生成失败（-42966）。Apple ID 设计文档 `docs/superpowers/specs/2026-11-18-apple-id-login-design.md` 第 151 行"情形 A"早就预留了这种情况："按计数器实证按需开放"。**计数和时间是相关证据，不是直接证明**。
+- **`cd37-oc` 上机（2026-11-26 21:30 本机时间启动，On hardware）**：开放 `0x89c` 后 FairPlay 确实在用它（开机 2 分钟 `fairplay_0x89c_uses=12`，再没有 `0x89c` 被拒），但播放仍失败：05:32:01（平板时钟）内核 `FairPlayIOKit` 仍 3 次 `-42651`，Music 仍 `FAILED to create SPC … -42966`，用户确认没声音。诊断里剩下的 `unsupported_uses=1`、`last_unsupported_bits=128` 是驱动开机自检故意请求的 2001 留下的（开机只清了选择器），不是 FairPlay 的请求——也就是说加密驱动这一层已经没有被拒的请求了；`SoftwareAES` `10fc2f5`（`UniXNU` `081ae8b`）改为自检后把次数和位数一并清零。`0x89c` 是真缺口，但不是最后一个。
+- **下一步**：`cd38` 另出一个 `vmm-hide` 加 `Music` 的变体，验证"Music 看到虚拟机标志、FairPlay 拒绝生成 SPC"这个假设。
 - **另一个没排除的可能**：Music 进程看到 `kern.hv_vmm_present = 1`（`vmm-hide` 名单里没有 Music），真 macOS 虚拟机里 Apple Music 也放不了受保护的曲目。
 - **修法（待用户定）**：
   1. 先做一次便宜的确认：用户再点一首歌，读 `kern.unixnu_fairplay_diag` 看 `unsupported_uses` 是否增加、内核是否再出 -42651。
