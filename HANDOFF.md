@@ -19,6 +19,7 @@
      - 对 Gemini 那三套实现的审查修复。
      - 详见"现在的状态"第一条，以及 [`docs/reviews/2026-11-25-gemini-cd34-review.md`](docs/reviews/2026-11-25-gemini-cd34-review.md)。
    - `cd34` 的三份镜像还在 `UniXNU/out/flash/`，只作对照。
+   - **维护镜像 `cd35-sipfs`**（2026-11-26，修 Command Line Tools 用，**Not run on hardware**）：`UniXNU/out/flash/boot-v4-payload.bigwin-cd35-sipfs.img`，SHA-256 前缀 `38b2e0ee`，载荷 `719dc533`，固件段 `e8c690a1`。它就是 `cd35-oc` 的载荷只把 `/chosen/asmb` 的 `lp-sip0` 从 0 改成 2（只放开 SIP 的文件系统保护）：两份设备树逐字节比只差偏移 12228 这一个字节，`unixnu.toml` 相同。溯源 `UniXNU/out/provenance/cd35-sipfs-images.json`。**只用来跑一次 `scripts/tablet-fix-library-apple.sh`，跑完立刻回到 `cd35-oc`，不在它上面做别的事。**步骤见计划 `docs/superpowers/plans/2026-11-26-command-line-tools-install.md` Task 5。
    - **外置构建盘**：`UniXNU/out/flash/` 和 `UniXNU/out/ssh/` 都在内置盘上，只上机和 SSH 验收不用挂外置盘。要重新构建，先关沙箱 `hdiutil attach /Volumes/12873/UniXNU-build.sparsebundle`，**再把 OS 镜像只读挂到系统盘上的目录**（见"接手时先做"第 2 条）。
 
 2. **`cd35-s2` 上机手册**（红线：没有用户当次明确同意，不执行任何 `fastboot` 命令）：
@@ -58,7 +59,7 @@
 3. **除上机外的待办**：
    - **调不了屏幕亮度（根因已定位，修法待用户定）**："待解决的新增实机问题记录"第 8 条：`corebrightnessd` 看到 `IsVirtualDevice` 为真，选了丢弃亮度请求的 `VMBLControl`。先试 `vmm-hide` 加 `corebrightnessd`。
    - **待写代码（根因已定位）**："待解决的新增实机问题记录"第 4 条，锁屏 4K HEVC 动态壁纸的 `IOSurface` 泄漏导致桌面壁纸黑屏，在 `UniXNU-sheng/drivers/QcomIris/kernel/VtHost.cpp`。
-   - **Command Line Tools 装不上（方案待用户定）**：第 1 条。11-18 的修复脚本在平板上被 SIP 拒绝（11-25 20:55），不要再照旧跑。问题记录 `docs/issues/2026-11-26-command-line-tools-install.md`，方案 `docs/superpowers/specs/2026-11-26-command-line-tools-install-design.md`（推荐 A 维护开机根治，C 可应急）。
+   - **Command Line Tools 装不上（用户定了 A+B，实施中）**：第 1 条。11-18 的修复脚本在平板上被 SIP 拒绝（11-25 20:55），不要再照旧跑。问题记录 `docs/issues/2026-11-26-command-line-tools-install.md`，方案 `docs/superpowers/specs/2026-11-26-command-line-tools-install-design.md`（推荐 A 维护开机根治，C 可应急）。
    - **审查里没修、等上机数据的**：见审查记录各表"没改"的行，主要是：
      - 触控板四触点后半包（看 `mt.wide` 是否为 0）；
      - Wi-Fi 能力位 48/49/75/76 没有依据；
@@ -481,6 +482,7 @@
 
 ### 1. 设备 Terminal 安装 Command Line Tools 报错（卷组那一关在 `cd20` 上过了；失败点是 PackageKit 在只读的 `/Library/Apple` 下建不出安装沙箱；11-18 的修复脚本在平板上被 SIP 拒绝，新方案待用户定）
 
+- **实施进度（2026-11-26，用户选 A+B，计划 `docs/superpowers/plans/2026-11-26-command-line-tools-install.md`）**：`UniXNU` `8f6b6a6` 给 `make-payload-variant.py` 加了 `--sip0`（`local-tools` 测试 110 项通过）；工作区 `a37da92` 把修复脚本改成整份 `ditto` 复制、SIP 文件系统保护没放开时先拒绝（`scripts/tests` 5 项通过，只在主机假目录上跑过）；维护镜像 `cd35-sipfs`（`38b2e0ee`）已打好，见速览第 1 条。都是 **Not run on hardware**。
 - **整理后的结论和方案（2026-11-26，先看这两份）**：问题记录 [`docs/issues/2026-11-26-command-line-tools-install.md`](docs/issues/2026-11-26-command-line-tools-install.md)，解决方案 [`docs/superpowers/specs/2026-11-26-command-line-tools-install-design.md`](docs/superpowers/specs/2026-11-26-command-line-tools-install-design.md)（A：维护开机放开文件系统保护后把 `/Library/Apple` 换成模板的完整副本；B：种子脚本整份复制，给上游；C：绕开 PackageKit 手动解包，应急）。下面是按时间记的现场过程，其中 11-18 的"修复"一段已被 11-25 20:55 的上机结果否定。
 - **根因（2026-11-18 18:30–18:50 定位；修复只在这台 Mac 的假目录上演练过，Not run on hardware）**：报的是"需要授权"，实际和授权无关。`system_installd` 要在 `/Library/Apple/System/Library/InstallerSandboxes` 下建安装沙箱，而平板上 `/Library/Apple` 是一个指向只读系统卷的链接，建不出来。
   - **推翻之前推论的证据（On hardware）**：用户 18:34 前后跑了处理办法 ②（`sudo installer -verbose -pkg CLTools_Executables.pkg -target /`，五个包已下到平板的 `~/clt`），第一个包就报同一条 `PKInstallErrorDomain Code=100`。这一次 `authd` 在安装的那一秒（平板时钟 02:33:58.661）收到了 `system_installd` 的校验（8 项权限、flags 4），`system.install.apple-software`、`system.install.software`、`system.install.software.iap` 都是 `Succeeded`。授权到了、权限也给了，错误照旧。所以下面"推论"和"断点收窄"两段（授权没传到 `system_installd`）不成立；那里对授权代码路径的解读本身没错，只是报错的不是那一段。
