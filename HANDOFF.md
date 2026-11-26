@@ -59,7 +59,9 @@
 3. **除上机外的待办**：
    - **调不了屏幕亮度（根因已定位，修法待用户定）**："待解决的新增实机问题记录"第 8 条：`corebrightnessd` 看到 `IsVirtualDevice` 为真，选了丢弃亮度请求的 `VMBLControl`。先试 `vmm-hide` 加 `corebrightnessd`。
    - **待写代码（根因已定位）**："待解决的新增实机问题记录"第 4 条，锁屏 4K HEVC 动态壁纸的 `IOSurface` 泄漏导致桌面壁纸黑屏，在 `UniXNU-sheng/drivers/QcomIris/kernel/VtHost.cpp`。
-   - **`cd36-oc` 已构建（2026-11-26 20:33–20:38，验证 PR #317，Not run on hardware）**：`UniXNU` 本地 `main` 取了上游 PR #317 的 `8f689ff5`（`61d5b06`，保留原作者，`-x` 注明出处）。`./unixnu build kernel payload --os macos-27 --data-ramdisk <output>/runtime/data.dbr` 退出码 0，补丁顺序表里 `macos-disable-ios-cs-enforcement.patch` 打上了，日志 `UniXNU/out/build-logs/cd36-build.log`。内核 `46eabe2b`（只读备份 `kernel.macho.cd36-46eabe2b`），基础载荷 `a8e46d3b`（`payload.cd36-base.img`），种子仍是 `39f9ad3f`（平板上的 Data 不受影响）。新内核里 `cs_library_validation` 字符串从 1 处变成 3 处（sysctl 编进去了，间接证据）。镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd36-oc.img`（`3315660e`，载荷 `cb92e523`）：`unixnu.toml` 和 `cd35-oc` 逐字节相同，只换了内核和随内核构建的载荷。溯源 `cd36.json`、`cd36-images.json`。主机测试 `tests/macos` 47、`tests/build` 46、`local-tools` 110、`check-unixnu.py` 通过。上机要看：`sysctl vm.cs_library_validation` 为 0，`brew config` 能运行。
+   - **`cd36-oc` 上机：PR #317 有效（2026-11-26 20:42 本机时间从内存启动，On hardware）**：`sysctl vm.cs_library_validation` 为 0（`cd35-oc` 上这个 sysctl 不存在），`vm.cs_process_enforcement` 0；`brew config` 完整运行（Homebrew 7.0.16、自带 Ruby 4.0.10、CLT 27.2、macOS 27.3），`fiddle.bundle` 报错消失；SIP 仍全开（`csr_check(2)=-1`），`WindowServer`、`kernelmanagerd` 各运行 1 次未退出，`/Library/Apple`、CLT 都在，Wi-Fi 开机自动连上。启动前槽位 `a`、重试次数 5、4104 mV。用户可以重跑 brew。
+   - **Wi-Fi 两个新问题**：见"待解决的新增实机问题记录"第 9、10 条。
+   - **`cd36-oc` 已构建（2026-11-26 20:33–20:38，验证 PR #317，构建记录）**：`UniXNU` 本地 `main` 取了上游 PR #317 的 `8f689ff5`（`61d5b06`，保留原作者，`-x` 注明出处）。`./unixnu build kernel payload --os macos-27 --data-ramdisk <output>/runtime/data.dbr` 退出码 0，补丁顺序表里 `macos-disable-ios-cs-enforcement.patch` 打上了，日志 `UniXNU/out/build-logs/cd36-build.log`。内核 `46eabe2b`（只读备份 `kernel.macho.cd36-46eabe2b`），基础载荷 `a8e46d3b`（`payload.cd36-base.img`），种子仍是 `39f9ad3f`（平板上的 Data 不受影响）。新内核里 `cs_library_validation` 字符串从 1 处变成 3 处（sysctl 编进去了，间接证据）。镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd36-oc.img`（`3315660e`，载荷 `cb92e523`）：`unixnu.toml` 和 `cd35-oc` 逐字节相同，只换了内核和随内核构建的载荷。溯源 `cd36.json`、`cd36-images.json`。主机测试 `tests/macos` 47、`tests/build` 46、`local-tools` 110、`check-unixnu.py` 通过。上机要看：`sysctl vm.cs_library_validation` 为 0，`brew config` 能运行。
    - **Homebrew 安装报错（根因已定位，修法待用户定）**：CLT 装好后，brew 本体（7.0.16）已检出到 `/opt/homebrew`，但 `brew` 一运行就报 `dlopen(... portable-ruby/4.0.10/.../fiddle.bundle): code signature ... not valid for use in process: mapping process and mapped file (non-platform) have different Team IDs`（2026-11-26 平板时钟 00:59 读，On hardware）。原因：macOS 内核配置由 iOS 的 `MASTER.arm64.bcm2837` 派生，带着 `config_library_validation`，`kern_cs.c` 把 `cs_library_val_enable` 编译成 1 且只读（`vm.cs_library_validation` 这个 sysctl 和 `cs_library_val_enable` 启动参数都只在没开这个选项时才编进去），所以每个进程都被强制库验证，自签程序加载自签库一律被杀。brew 装的软件包也会撞上同一个限制。上游 PR `UniXNU/UniXNU#317`（witheredAd，`8f689ff5`，未合并、无审阅）正是修这个：新增 `macos-disable-ios-cs-enforcement.patch` 去掉 `config_library_validation` 和 `config_enforce_signed_code`，作者称在 sheng 上验证过。修法是把它取进本地 `main`、重编内核和载荷（`cd36`），要用户同意再做。网络正常（GitHub、formulae.brew.sh、ghcr.io 都通）。
    - **"完整系统盘"调研草稿（待用户定方向）**：[`docs/superpowers/specs/2026-11-26-complete-system-disk-design-draft.md`](docs/superpowers/specs/2026-11-26-complete-system-disk-design-draft.md)（含 4carbon 报告原文附录）。结论：不做系统卷和 Data 同容器；这台平板可做 A+（维护开机把剩余约 1951+ 个模板链接换成真文件），新装和上游走 D2（小种子 + 首次开机在设备上展开模板）。
    - **Command Line Tools（已解决，2026-11-26 On hardware）**：方案 A 完成，CLT 经软件更新装上、`clang`/`git` 可用，见第 1 条和问题记录"结果"。B 在分支上，没推送。以下是旧描述：第 1 条。11-18 的修复脚本在平板上被 SIP 拒绝（11-25 20:55），不要再照旧跑。问题记录 `docs/issues/2026-11-26-command-line-tools-install.md`，方案 `docs/superpowers/specs/2026-11-26-command-line-tools-install-design.md`（推荐 A 维护开机根治，C 可应急）。
@@ -880,6 +882,27 @@
      - 换到 `BLControl` 以后的风险：它在 macOS 上怎么把 `AppleARMBacklight` 认成内建屏幕没验证过；iPadOS 上出过 int-236（`backlight-control` 发布了但 libEDR 服务没起来，合成器卡住），macOS 上会不会有同类问题不知道。`corebrightnessd` 在这台 Mac 上没有沙箱配置（`/System/Library/Sandbox/Profiles` 里没有，签名权限里也没有沙箱），所以驱动的 `NativeSandboxGrantProcess = backboardd` 那一关应该碰不到。
   2. 要是按进程过滤不起作用（MobileGestalt 从缓存读这一项），再找 `corebrightnessd` 拿到这个答案的那一处单独处理，具体做法等第 1 步的结果再定。
 - **怎么验**：启动变体镜像（要用户同意）后，`log show --predicate 'process == "corebrightnessd"'` 里出现 `BLControl` 而不是 `VMBLControl`；拖控制中心的亮度滑块，`ioreg -r -k backlight-control` 的 `brightness value` 跟着变，屏幕真的变亮变暗；熄屏、合盖、开盖各一次，确认第 6 条的背光行为没被打乱。
+
+### 9. 已知 Wi-Fi 和新 Wi-Fi 都连不上（`cd35-oc`，2026-11-26 用户报告；没定位，换 `cd36-oc` 后自动连上）
+
+- **现象**（用户原话："当前平板出现已知wifi和尝试新连接wifi都失败的情况"）：发生在 `cd35-oc` 那次开机的后段（平板时钟 11-26 凌晨），用户随后进 fastboot 换了 `cd36-oc`。
+- **取证**（`cd36-oc` 开机后读上一次开机的统一日志，只读；原文 `UniXNU/out/boot-logs/cd36-oc-20261126-2042/wifi-prevboot.txt`，含 SSID/BSSID，不入库）：
+  - 平板一直连着 5 GHz 老路由器，**01:23:40 掉线**（`_handleLinkEvent: Link down event`），掉线原因在 `airportd` 日志里没有，内核侧的 `kern.unixnu_wifi_log` 只保留本次开机，取不到。
+  - 掉线后自动加入一直失败：扫描能看到一些网络（`liveCount` 2–15），但已知网络一个都不在结果里（`results=0`）。01:23 到 04:26 大部分时间如此，偶尔有结果（03:43、04:08）。
+  - 04:27 以后扫描结果恢复（十几到二十几个），仍没有加入成功的记录；用户手动加入新网络那几分钟（04:3x）的失败原因还没从日志里找到具体错误。
+  - `cd36-oc`（04:42:50 开机）开机后 Wi-Fi 正常，SSH 走 Wi-Fi 连上。
+- **可能相关的旧问题**（"接下来"第 6 项）：连着网时 5 GHz 那一批 9 个信道的扫描被固件拒绝（`status 9`），信道在发扫描请求时就记成"扫过"、失败也照记、20 秒内不重试。掉线后已知的 5 GHz 网络扫不到，和它对得上，**没有证明**。
+- **下次复现时要抓**：当场读 `sysctl -n kern.unixnu_wifi_log`（内核侧扫描、关联、断开原因），`/usr/bin/log stream --predicate 'process == "airportd"'` 同时点加入。
+
+### 10. 手机能弹出 Wi-Fi 密码共享，但平板收不到密码（`cd35-oc`，2026-11-26 用户报告；推测和 iCloud 同一类根因，没证实）
+
+- **现象**（用户原话："平板上macos尝试连接新wifi的时候可以触发我手机上页面的密码共享，但是平板上macos收不到我手机上共享的Wi-Fi密码"）。
+- **取证**（只读日志，同上目录 `wifi-prevboot.txt`、`pwshare.txt`）：
+  - 平板时钟 04:30:18 `sharingd` 启动 `SFService-PasswordSharing`（广播 "NeedsSetup-WiFiPassword"，验证方式 `AppleIDPairVerify`），04:31:16 停止。手机的弹窗就是这次蓝牙广播触发的，说明平板的蓝牙广播是好的。
+  - 04:30–04:31 这一分钟里手机连上来后的会话日志没取全（`log show` 在跨开机的时间窗上不按结束时间截，取回来的是本次开机的行），**还不知道停在哪一步**。
+  - 本次开机（`cd36-oc`）同类服务的状态：`identityservicesd` 生成设备身份密钥失败（`SecKeyCreateRandomKey` -26275，`Failed to generate ngmIdentity`），`sharingd` 提供 IDS 假名失败（`IDSPseudonymErrorDomain` 400）。
+- **推测**：共享密码要过 `AppleIDPairVerify`，依赖本机的 Apple ID / IDS 身份；身份密钥要靠安全芯片生成，这块板子上一直失败（和"现在的状态"里 iCloud 那几道关、BAA 失败是同一类）。所以手机收到请求后验证不了平板，密码不发。**没证实**。
+- **下次复现时要抓**：先在 Mac 上开 `/usr/bin/log stream --predicate 'process IN {"sharingd","bluetoothd","identityservicesd"}'`（经 SSH），再在平板上发起加入、手机上点共享，看会话停在哪一步。
 
 ## 接下来
 
