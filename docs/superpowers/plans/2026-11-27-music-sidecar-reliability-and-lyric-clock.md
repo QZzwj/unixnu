@@ -172,3 +172,21 @@
 - [ ] 按 `local-tools/README.md` 的构建后步骤：`record-build-provenance.py cd49`、只读备份、核对 `runtime/music-bridge.json` 的 CDHash 与重编结果一致。
 - [ ] `make-payload-variant.py` 做两份载荷：`--arg enable-jobs=com.openssh.sshd --arg gpu-owned-coherent=1`，以及加 `--replace-arg vsync=60` 的那份。然后 `make-bootimg-v4.py`、`bootimg-contents.py --payload`、`record-build-provenance.py cd49-images`。
 - [ ] 更新文档。所有结论标 **Not run on hardware**。提交工作区仓库。
+
+## 进度（2026-11-27 23:4x）
+
+- Task 1–4 已完成，都在 `UniXNU` 本地 `main` 上：`e45fab8`、`11b213e`、`f05676b`、`6386185`。
+- **独立审查第 1 轮**：子代理审查，挑出 2 个阻断问题和 7 个其他问题，逐条核对过，全部属实，已修，提交为 `d0c0d04`（边车）、`f88c76d`（桥接）。
+  - 阻断：轮询脚本漏了 `load` 字段（只有假页面有，测试等于在测假页面）；拆毁之后没人重新拉起 Chrome，快照也还报着旧曲目。
+  - 其他：
+    - 长加载期间桥接可能重复重发。
+    - 加载中的暂停、拖动被加载开始时的快照盖掉。
+    - Chrome 不可用时命令的意图丢失。
+    - 估算位置漂移。
+    - 主线程的重发不复核状态。
+    - 取样时刻误差最多 ±1.5 s。
+    - 工作线程会被异常打死。
+  - 假页面改成只回答脚本实际问到的字段，`__unixnuLoad` 用词边界匹配。
+- 主机测试：`tests/macos` 77、`tests/build` 46、`local-tools/tests` 110、`check-unixnu.py` 全部通过。边车测试在 CLT Python 3.9.6 上也通过。
+- 变异检查：把阈值改回 0.22 s，时钟测试失败（整秒时钟 60 s 内校准 46 次）。
+- 第一次 `cd49` 构建（23:17–23:22，审查修复之前的代码）退出码 0，日志改名为 `cd49-build.pre-review.log`，作废。正式构建用 `f88c76d`。
