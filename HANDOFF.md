@@ -9,7 +9,15 @@
 ## 新 Agent 接手速览（先读这段）
 
 1. **平板与本地镜像**：
-   - **平板当前正在跑 `cd48-oc`**（2026-11-27 22:19:02 从内存启动，启动前槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `3807 mV`、镜像哈希 `0b5d5cc3…` 核对一致；22:19:59 引导观察期结束，22:20:37 SSH 连通，**On hardware**）：
+   - **平板当前正在跑 `cd49-oc`**（2026-11-27 23:57:23 从内存启动，用户当次同意。启动前：槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `4073 mV`、镜像哈希 `39e92727…` 核对一致。引导程序 45 s 内没有收回镜像，SSH 在开机 49 s 后连通。**On hardware**）：
+     - 基础：
+       - `hw.memsize = 10141614080`、`kern.progressmeterenable = 0`、`kern.memorystatus_level = 73`。
+       - `WindowServer` `runs = 1`，没有退出过；`vm.cs_native4k_stats` `bad 0 err 0 refused 0`。
+       - `kern.unixnu_fairplay_diag` `unsupported_uses=0`，`vmm_hide` 和以前一样；`kern.unixnu_aks_diag` `overflow_calls=0`。
+       - `/Library/GPUBundles` 的 `gpu-build.json` 为 `component=622cae3e…`、`runtime=4380e97a…`（和 `cd48` 相同，说明不含另一个会话的 GPU 改动）。
+     - **`cd49` 的 Music 文件实机核对一致**：dylib `4e197032…`、边车 `7d3cf5ab…`、LaunchAgent `0c22df15…`。
+     - 停在 `loginwindow`，等用户登录后验收 P13、P14（要看的项见下面 `cd49` 镜像那条的"上机要看"）。
+   - **上一次上机的是 `cd48-oc`**（2026-11-27 22:19:02 从内存启动，启动前槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `3807 mV`、镜像哈希 `0b5d5cc3…` 核对一致；22:19:59 引导观察期结束，22:20:37 SSH 连通，**On hardware**）：
      - 基础与图形：`hw.memsize = 10141614080`、`WindowServer` `runs = 1` 无退出、`kern.progressmeterenable = 0`、`vm.cs_native4k_stats` `bad=0 err=0 refused=0`、`kern.memorystatus_level = 73`、`kern.unixnu_fairplay_diag` `unsupported_uses=0`（内建 `vmm-hide=adid,fairplayd,fairplaydeviceidentityd,akd,corebrightnessd`）、`kern.unixnu_aks_diag` `overflow_calls=0`；`gpu-build.json` 核实为 `component=622cae3e…`、`runtime=4380e97a…`。
      - **`cd48` Music 桥接与边车文件哈希实机核对一致**：`/usr/lib/libunixnu_music_bridge.dylib`（`b81e91ae…`）、`/private/var/ngpu/bin/unixnu-music-sidecar`（`0d055893…`）与 `/Library/LaunchAgents/org.unixnu.music-sidecar.plist`（`0c22df15…`）全部匹配。
      - **用户登录后实测（On hardware，详见下方 `cd48` 条目与问题跟踪表 P12–P14）**：
