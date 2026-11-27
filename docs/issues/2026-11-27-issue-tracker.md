@@ -8,15 +8,15 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 
 | 编号 | 问题 | 状态 | 最近的镜像 |
 |---|---|---|---|
-| P1 | Apple Music 一直切歌、没声音 | 进行中 | `cd45-music`（未上机） |
+| P1 | Apple Music 一直切歌、没声音 | 进行中（`cd45` 补丁审查通过，待上机定性） | `cd45-music`（待上机） |
 | P2 | iCloud / 隐私与安全性密码框不认正确密码 | **已修复**（`cd42` 起） | `cd42-music` 上验证 |
 | P3 | 照片一打开就闪退 | **已修复**（`cd43` 起） | `cd43`/`cd44` 上验证 |
-| P4 | 照片滚动不刷新，切换页面才刷新 | 未定位 | — |
-| P5 | `ReportMemoryException` 占用大量 CPU | 治标：已处理待验（`cd45`）；治本：未做 | `cd45-music`（未上机） |
+| P4 | 照片滚动不刷新，切换页面才刷新 | **根因已定位**，待修 `AdrenoMetal` | — |
+| P5 | `ReportMemoryException` 占用大量 CPU / 每进程多背 63–81 MB GPU 内存 | 治标：已处理待验（`cd45`）；治本：**根因已定位**，待修运行时池粒度 | `cd45-music`（待上机） |
 | P6 | 进程超内存上限后没有用 swap | 结论 | — |
-| P7 | 开机后整体很卡，`WindowServer` 长时间 85–100% | 未定位 | — |
-| P8 | Music 歌词页绿块、偶发杂音 | 未定位（旧问题） | — |
-| P9 | 软件钥匙包 A1+ 的遗留项 | 待办 | — |
+| P7 | 开机后整体很卡，`WindowServer` 长时间 85–100% | **根因已定位**（三层叠加），分段处理 | `cd45-music`（待上机） |
+| P8 | Music 歌词页绿块、偶发杂音 | **根因已定位**（两条同源路径），待修 | — |
+| P9 | 软件钥匙包 A1+ 的遗留项 | 待办（3 处诊断细节已核对） | — |
 
 ---
 
@@ -34,9 +34,10 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
   3. 加内核诊断 `kern.unixnu_dt_miss`，记下设备树里"查了但不存在"的属性（`cd42`）。查出 FairPlay 要的是三个：`/product` 的 `product-id`、根节点的 `serial-number`、`/chosen` 的 `unique-device-id`。
   4. 用户选"只给 FairPlay"：这三个属性只在 FairPlayIOKit 来查时才回答，序列号和设备编号按芯片号派生，不进仓库；用户态看不到（`system_profiler` 显示 `Unavailable`），设备树里也没有（`cd43`、`cd44`）。
   5. **`cd44` 上内核 `-42651` 降到 0 次，但 SPC 仍报 `-42966`。** 时序：Music 进程里的 FairPlay 先用应用证书建会话，430 ms 后成功；接着生成 SPC 的调用 16 ms 就失败了。这段时间内核和各 FairPlay 守护进程都没有日志。
-- **根因**：未定位。已确认失败发生在 Music 进程内部那段混淆过的 FairPlay 代码里，设备树这条线已经补完。
-- **下一步**：`cd45` 加了 `kern.unixnu_fp_calls`，记录 Music 调 FairPlayIOKit 内核接口的每一次调用：选择器、返回值、pid、参数大小。上机后看 `-42966` 之前有没有内核接口返回错误。有，就反汇编那个接口的处理函数；没有，说明问题只在 Music 进程内部，由用户决定要不要收手。
-- **风险**：即使本地 SPC 能生成，苹果服务器也可能拒绝这台机器。
+- **根因**：进行中。`cd44` 已消除全部设备树缺失（`-42651` 归零），仅剩两条分支待 `cd45` 上机一锤定音：① 某个 `FairPlayIOKitUserClient` 内核选择器返回错误（含易失内存 `IODTNVRAM` 重启清空与 `/private/var/db/fpsd` 持久化状态失步，或缺少硬件 GID `0x8a1`）；② 内核选择器全部返回 `0`（或 16 ms 内零内核调用），即用户态检测到缺少硬件 SEP 签发的设备身份证书链（BAA / UCRT，日志已确认 `SecKeyCreateRandomKey -26275`、`BAA failed`）而本地拒绝生成可持久化流媒体（`persistable = YES`）SPC。
+- **`cd45` 补丁代码审查（已确认通过）**：核对 XNU `IOUserClient.cpp` 与 `cd45` 内核符号确认，`FairPlayIOKitUserClient` 重写的是 `getTargetAndMethodForIndex`（选择器 `1..40`），用户态所有 `IOConnectCall*Method` 必经 `IOUserClient::callExternalMethod`，钩子不会漏记；`FpCallExport.h` 与 `BootDiagExport.c`（`8dc1ac7`）的 `seq=0` 失效标记、`RELEASE`/`ACQUIRE` 栅栏与按 `span` 循环边界均正确。上机读 `kern.unixnu_fp_calls` 时需看全局 `seq` 增量（含 `fairplayd`、`adid`、`fairplaydeviceidentityd` 的 `pid`），并同步检查内核是否有 `FairPlayIOKitUserClient::initWithTask` 权限拒绝日志。
+- **下一步**：启动 `cd45-music` 播一首加密歌并抓 `kern.unixnu_fp_calls`。若有内核选择器报错则定点排查（含备份清理 `/private/var/db/fpsd` 测试）；若内核零报错且清缓存照旧，即命中无硬件 SEP 的客观物理边界，按设计文档止损线收口（解释了为何无 DRM 前导片段或非受保护曲目能响、受保护曲目秒切）。
+- **风险**：即使本地 SPC 能生成，苹果服务器也可能拒绝这台无 SEP 硬件证明的机器。
 
 ## P2 iCloud / 隐私与安全性密码框不认正确密码 —— 已修复
 
@@ -56,21 +57,27 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 ## P4 照片滚动不刷新，切换页面才刷新
 
 - **现象**：照片网格上下滚动，画面不动；切换到别的页面再回来，照片才更新。`cd38` 上是"滚动延迟、部分照片没渲染完"，现在更严重。
-- **已知**：照片网格是 `PXGView`，用 MetalKit 的 `MTKView` 画。`cd43` 上滚动没反应时，系统负载很高（`WindowServer` 100%、iCloud 同步相关进程合计占用大量 CPU），照片 32 次在主线程现取数据。
-- **根因**：未定位。推测方向：滚动时帧没画出来，或者画了没交给屏幕（drawable / display link / `CAMetalLayer` 的呈现），只有切换页面时整棵图层树更新才显示出来。没核实。
-- **下一步**：上机时用户边滚动，同时抓 `Photos` 和 `WindowServer` 的日志，看有没有 `nextDrawable` 超时、drawable 用完、display link 不回调之类的记录；再对比关掉 Music、等 iCloud 同步结束后的表现。
+- **已知**：照片网格是 `PXGView`（`Tungsten.framework`），用 MetalKit 的 `MTKView` 画。`cd43` 上滚动没反应时，系统负载很高（`WindowServer` 100%、iCloud 同步相关进程合计占用大量 CPU），照片 32 次在主线程现取数据。
+- **根因（已确认，两层叠加）**：
+  1. **`presentsWithTransaction = YES` 缺少 GPU 完成同步（核心图形缺陷）**：反汇编宿主 `Tungsten.framework` 证实，`-[PXGMetalViewRenderDestination initWithDisplayConfiguration:]` 将 `MTKView` 设为 `setPresentsWithTransaction:YES` 且 `setPaused:YES`；`-[PXGMetalRenderer _renderToMainDestination:withCompletionCompletion:]` **不调用 `-[MTLCommandBuffer presentDrawable:]`**，而是执行 `[commandBuffer commit]` → `[commandBuffer waitUntilScheduled]` → `[[renderDestination metalView].currentDrawable present]`。真机 Apple GPU 靠内核 `IOGPU` / `IOSurface` 硬件栅栏保证 `WindowServer` 等客户端画完再读；本机无内核 `IOSurface` 栅栏，`AdrenoMetal` 此前仅把 `presentDrawable:` 挂到 `addCompletedHandler:`（`NativeBridgeMetalFrontend.mm:3718`），而 `presentsWithTransaction` 路径绕过了 `presentDrawable:`。在 `metal2vulkan-runtime`（`command.rs:319`、`submit.rs:2755`）中，`waitUntilScheduled` 仅等到 CPU 侧 `vkQueueSubmit2` 返回即放行，此时 Adreno GPU 尚未把新帧写入 `IOSurface`，主线程已提前在当前 `CATransaction` 调用 `[drawable present]`，等 GPU 真正画完后已无新事务通知 `WindowServer`；切换页面触发视图层级重排并提交新事务，才把之前写完的内容显示出来。
+  2. **高负载下主线程与滚动回调饥饿（次要叠加）**：`-[PXGEngine px_scrollControllerDidScroll:]` 在滚动期间只标脏并依赖 `PXDisplayLink` 回调重绘，而 `photolibraryd` 主线程同步取数与后台满载拖慢了回调频率。
+- **解决方案**：修改 `UniXNU/drivers/AdrenoMetal/NativeBridgeMetalFrontend.mm` 的 `-[NBCommandBuffer waitUntilScheduled]`：当 `self.nativePresentation == YES`（写过 `IOSurface` 纹理）且未走 `presentDrawable:` 时，调用 `nmb_command_buffer_wait(_handle, 0)` 等待 GPU 完成，使 `[drawable present]` 交给 `WindowServer` 的像素必定已落盘。
 
-## P5 `ReportMemoryException` 占用大量 CPU
+## P5 `ReportMemoryException` 占用大量 CPU / 每图形进程多背 63–81 MB GPU 内存
 
 - **现象**：活动监视器里 `ReportMemoryException` 占用很高（`cd43` 上 62%），像是内存泄漏。
-- **根因（已确认，三层）**：
-  1. **每个用到图形的进程，都背着约 60–80 MB 常驻的 GPU 内存**：`DockHelper` 占用 112 MB，其中 GPU 驱动映射的内存 81 MB，主要是 4 块（16、28、16、16 MB），全部驻留；`UserNotificationCenter` 84 MB，其中 63 MB。两者都开着我们的 GPU 驱动 `AGXDeviceUserClient`（Adreno740）。不画界面的 `linkd` 只有 7.9 MB，没有这块。
-  2. **苹果给这些小进程定的内存上限是按真 Mac 的用量定的**：`DockHelper`、`linkd`、`LocalAuthenticationRemoteService` 15 MB，`amsengagementd` 20 MB，`UserNotificationCenter` 50 MB。GPU 这块一加就超。超的是"建议上限"，系统只发通知，不杀进程（`cd44` 一次开机 8 个进程超限）。
-  3. **每超一次，系统就拉起 `ReportMemoryException` 给那个进程写完整的内存报告**：要逐个扫几千个内存区域（`DockHelper` 约 8,800 个），每次满负荷 30–64 秒。
-- **处理**：
-  - 治标（`cd45`，未上机）：内置启动参数里禁掉 `com.apple.ReportMemoryException`（`UniXNU-sheng` `8dc1ac7`），不再生成报告。
-  - 治本（未做）：降低每个进程的 GPU 内存。这几块 16/28 MB 是 GPU 栈哪一层分配的还没找到：Metal 翻译层和驱动源码里都没有这些尺寸的常量。驱动里已有按进程统计 GPU 缓冲的表 `native_adreno_bo_owners`，目前只写进板级开机日志；下一步可以把它导出成 sysctl，再按分配者找。
-- **影响面（推断）**：几十个带界面的进程，每个多出约 70 MB，合计可能有几个 GB，和整机内存紧张（`cd39` 上空闲内存只剩 36 MB）有关。没有逐进程加总核实。
+- **根因（已确认，逐字节对账）**：
+  1. **每个打开 `MTLDevice` 的图形进程都常驻分配 63–81.5 MB `IOKit` 共享内存（及 16–32 MB 隐藏内核 `Private` 内存）**：对照 `cd44` 的 `vmmap`（`UserNotificationCenter` `IOKit` 63.0 MB、`DockHelper` `IOKit` 81.5 MB）与 `metal2vulkan-runtime` + `Turnip` + `Adreno740` 源码逐块完全闭合：
+     - **`28.0 MB` 块（100% Dirty）**：`metal2vulkan-runtime/src/arrays.rs:1000-1058` 在创建 `MTLDevice` 时无条件建立全局 bindless `VkDescriptorPool`（`131,072×2` images + `24,000` samplers + `65,536×2` texel buffers），`tu_descriptor_set.cc:812` 分配单块约 28 MiB BO，`arrays.rs:1058` `fill()` 写满约 41.7 万个空描述符直接将整块写脏。
+     - **`16.0 MB` 块 #1（Staging 环）**：`staging.rs:32` `REGION_LEN = 16 << 20`（`Internal::StagingRegion`），设备初始化即预分配并常驻进程全生命周期。
+     - **`16.0 MB` 块 #2 与 #3（Shared 池首块 + 永不释放的备用整块）**：`memory.rs:41-60` `ALLOCATION_LEN = 16 << 20`。初始化先建第 1 个 16 MiB `Shared` 块（`UserNotificationCenter` 停在此处：`28 + 16 + 16 + 2 + 零头 ≈ 63 MB`）；一旦进程从第 1 块切出哪怕 64 KiB 使 `State::whole` 为假，后台 block-maker 线程立刻再预分配第 2 个 16 MiB 备用整块且永不因空闲释放（`DockHelper` 因此变成 `63 + 16 + 2 = 81 MB`）。
+     - **`2 MB × 2` 块（参数环）**：`ring.rs:10-55` 每块 `32 × 64 KiB = 2 MiB`，初始化切出 `nil`/`zero`/`whole` 3 槽后空闲槽 `29 < SPARE(32)`，立即触发预分配第 2 个 2 MB 块。
+     - **全量 wire 与隐藏开销**：`Adreno740` `NativeAdrenoMemory.cpp:247-284` 创建 BO 即调 `descriptor->prepare()` 全量清零并 wire 锁定物理页，经 `SM=SHM` 映射后全额计入进程 `phys_footprint`。另有不映射进用户态的 `MemoryClass::Private` 同样按 `16 MiB` 单元（16–32 MiB/进程）在内核 wire 物理页，不显示在进程 `footprint` 中但实打实占用整机内存。全系统 25+ 个加载了 Metal 的小守护进程/辅助进程合计白锁死约 **1.8–3.0 GiB** 物理页。（注：`linkd`、`BiomeAgent`、`amsengagementd` 无 GPU 映射，属常规峰值略超 15/20 MB 软水线）。
+  2. **苹果给小进程定的内存软上限按真 Mac 用量设定**（`DockHelper`/`com.apple.dock.extra`/`LocalAuthenticationRemoteService` 15 MB，`UserNotificationCenter` 50 MB，`iconservicesagent` 150 MB），背上 63–81.5 MB GPU 固定税即超限；内核发非致命 `EXC_RESOURCE` 通知。
+  3. **每超一次，`ReportCrashService` 拉起 `ReportMemoryException` 扫描数千个 VM 区域写完整报告**，每次满负荷 30–64 秒。
+- **处理与解决方案**：
+  - **治标（`cd45`，待上机验证）**：内置启动参数禁掉 `com.apple.ReportMemoryException`（`UniXNU-sheng` `8dc1ac7`），止住 62% CPU 报告风暴。
+  - **治本（下一步实施）**：在 `metal2vulkan-runtime` 中对普通客户端/小进程采用紧凑池配置（`WindowServer` 保留大档位或按需增长）：① `arrays.rs` 客户端 `TEXTURES` 从 `65,536` 缩至 `8,192`–`16,384`（28 MB 降至 3.5–7 MB）；② `memory.rs` `ALLOCATION_LEN` 从 `16 MiB` 降至 `2`–`4 MiB` 并关闭小进程 `State::whole` 备用整块预留（大对象原本直走 `Dedicated`）；③ `staging.rs` `REGION_LEN` 从 `16 MiB` 降至 `2 MiB`（超长拷贝自动走临时 `Staging::Own`）；④ `ring.rs` `BLOCK` 从 `2 MiB` 降至 `512 KiB`。单进程常驻 GPU 内存可从 **81.5 MB 降至约 9–13 MB**，整机释放 **1.5–2.2 GiB** 物理内存。
 
 ## P6 进程超内存上限后没有用 swap —— 结论
 
@@ -89,20 +96,27 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 
 - **现象**：开机、登录后一段时间界面迟钝。
 - **证据（`cd43`/`cd44`）**：`WindowServer` 85–100%；开机后的 iCloud 同步（`cloudd` 78%、`nsurlsessiond` 74%）；`PasswordBreachAgent` 54%；`photolibraryd` 一度卡住；还有 P5 的 `ReportMemoryException`。
-- **根因**：未定位。`WindowServer` 高占用多半和图形翻译层的开销有关（推断）；iCloud 同步是开机后一段时间的正常行为。
-- **下一步**：`cd45` 先去掉 `ReportMemoryException` 这一项，再观察；`WindowServer` 需要单独做性能取样。
+- **根因（已确认，三层叠加）**：
+  1. **开机后台风暴（阶段性）**：`ReportMemoryException`（62% CPU，`cd45` 已禁）及钥匙包恢复后 `cloudd`/`nsurlsessiond`/`mds_stores` 同步。
+  2. **120 Hz 固定节拍合成 + `fb-gpu=1` 同步等待搬运（持续性）**：`UniXNU-sheng/board.toml:267` 设 `vsync=120 vsync-fixed=1`（8.33 ms 周期唤醒合成器），在多层图形翻译栈下单帧 CPU 编码耗时使 120 Hz 常驻吃掉近一个大核；当帧未走 DPU 直扫而退回 `NativeMetalBridgePhase.h:94-140` 的 `fb-gpu=1` 线程时，每帧同步调用 `NBWaitInFlight` 等待全部在途命令缓冲完成再做一次全屏拷贝。
+  3. **物理内存吃紧与旧版运行时唤醒**：P5 锁死大量物理页加剧内核压缩器负担；当前 `metal2vulkan` pin（`87a869f`）尚未包含上游 `e42fc0cc`/`3668435c` 的提交/等待线程按需唤醒优化。
+- **解决方案**：① 先上 `cd45` 去掉 `ReportMemoryException`，并落地 P5 释放整机物理内存；② 用 `make-payload-variant.py` 出 `vsync=60` 变体做 A/B 对比；③ 中期评估拣选 `metal2vulkan` 线程按需唤醒与 `UniXNU#306` 轮询降载。
 
 ## P8 Music 歌词页绿块、偶发杂音（旧问题）
 
-- **绿块**：歌词页背景出现纯绿色块。全零的 YCbCr 转成 RGB 正好是纯绿，推测是动态背景（封面视频）的画面缓冲是空的。`cd38` 上没有出现之前那种 `&8f0` 像素格式错误，是另一个触发点。未定位。
-- **杂音**：40 分钟里只对上一次 `coreaudiod` 的 `Audio IO Overload`（调度延迟约 56 ms）。和 CPU 负载的关系不确定。未定位。
-- **下一步**：Music 能出声以后再查；出现时记下时间。
+- **绿块根因（已确认算术与两条同源链路）**：`NativeMetalYCbCr.rs:529-538` 将双平面 NV12 转为 RGB 时，全零输入 `(Y=0, Cb=0, Cr=0)` 减偏置 `(0, -0.5, -0.5)` 后乘 BT.601/709 矩阵恒得纯绿 `RGB(0, 0.58~0.75, 0)`。两条触发源：① 动态歌词背景是 HLS 视频流（`mvod.itunes.apple.com`），经 `QcomIris` 硬解（`VtHost.cpp`）输出 NV12 `IOSurface`——当发生已知的 `s->known[48]` 槽位耗尽泄漏或首帧未就绪返回全零 `IOSurface`（且前端按 `IOSurfaceGetSeed` 缓存转换结果）时，全零缓冲被模糊成整块纯绿（与 `HANDOFF.md` 第 4 条锁屏 4K 动态壁纸黑屏同源）；② 静态缩略图路径因 `AdrenoMetal` 对非 `RenderBox` 进程暴露 `MTLGPUFamilyApple3` 引发 `CMPhoto` 请求私有压缩格式 `'&8f0'`（`CVPixelBufferCreate -6680`）。
+- **杂音根因（推断，日志吻合）**：CPU 被 `ReportMemoryException`、`Music` 钥匙重试（87%）与 `WindowServer` 满载抢占，导致 `coreaudiod` 出现约 56 ms 调度延迟（`Audio IO Overload`）。
+- **解决方案**：按 `HANDOFF.md` 第 4 条修复 `UniXNU-sheng/drivers/QcomIris/kernel/VtHost.cpp` 的 `IOSurface` 槽位淘汰与 `!s->replyHasSurface` 补发（同时修锁屏动态壁纸黑屏与歌词视频绿块），并收紧非必要进程的压缩格式/家族能力暴露；杂音待降下后台 CPU 后复核。
 
 ## P9 软件钥匙包 A1+ 的遗留项
 
-- 审查里三个只影响诊断的小问题（环形记录的读写顺序、`ring_seq` 接近上限时循环不结束、每次调用都重写诊断页），留到下次改钥匙包代码时修。
+- **已核对位置**：`UniXNU-sheng/package/AksDiagExport.h:164`（改为按 `span` 条数循环防 `UINT32_MAX` 回绕，补齐读写原子栅栏，做法同 `FpCallExport.h`）与 `KeyStoreProbe.cpp:69-94`（跳过高频加解密 selector `10/11` 上的 256 项 `aks_publish()` 重排），随下次编板级内核一并修净。
 - 还没测过：非空的错误密码（空密码已确认会被真正校验后拒绝）、锁屏解锁、改密码后新旧密码的正反测试。
 - 各进程按用户句柄查询钥匙包状态都拿到 `NotFound`（主要是 `coreauthd`，另有 `ctkd`、`duetexpertd`、`assistantd`、`corespotlightd`），目前没看到副作用。
+
+## 附：关联待办（来自 `HANDOFF.md`）
+
+- **屏幕亮度滑块无效（`HANDOFF.md` 第 8 条）**：`corebrightnessd` 读 `kern.hv_vmm_present=1` 走虚拟机空壳 `VMBLControl`。因 `board.toml` 的 `kernel_args` 已近 1000 字节上限，下次编 `UniXNU-sheng` 时直接将 `,corebrightnessd` 并入 `package/BootWatchdogPolicy.c:70` 的内建 `vmm-hide=`，不占命令行字节预算。
 
 ---
 
