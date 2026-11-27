@@ -16,7 +16,13 @@ if [ ! -x "$CHROME_BIN" ]; then
     curl -fL -C - --retry 8 --retry-delay 2 --speed-time 10 --speed-limit 10240 -o "$WORK_DMG" "$DMG_URL"
     rm -rf "$MOUNT_DIR"
     mkdir -p "$MOUNT_DIR"
-    hdiutil attach "$WORK_DMG" -mountpoint "$MOUNT_DIR" -nobrowse -quiet
+    if ! hdiutil attach "$WORK_DMG" -mountpoint "$MOUNT_DIR" -nobrowse -quiet; then
+        echo "Cached DMG incomplete or corrupt, re-downloading fresh..."
+        rm -f "$WORK_DMG"
+        curl -fL --retry 8 --retry-delay 2 --speed-time 10 --speed-limit 10240 -o "$WORK_DMG" "$DMG_URL"
+        hdiutil attach "$WORK_DMG" -mountpoint "$MOUNT_DIR" -nobrowse -quiet
+    fi
+    rm -rf "$CHROME_APP"
     cp -R "$MOUNT_DIR/Google Chrome.app" "/Applications/"
     hdiutil detach "$MOUNT_DIR" -quiet || hdiutil detach "$MOUNT_DIR" -force -quiet
     rm -rf "$WORK_DMG" "$MOUNT_DIR"
@@ -31,11 +37,15 @@ fi
 
 echo "[2/2] Restoring stock /System/Applications/Music.app in Dock..."
 python3 - <<'PY'
-import os, plistlib
+import os, plistlib, subprocess, tempfile
 
 dock_plist = os.path.expanduser("~/Library/Preferences/com.apple.dock.plist")
-with open(dock_plist, "rb") as f:
-    dock = plistlib.load(f)
+raw_export = subprocess.run(["defaults", "export", "com.apple.dock", "-"], capture_output=True)
+if raw_export.returncode == 0 and raw_export.stdout:
+    dock = plistlib.loads(raw_export.stdout)
+else:
+    with open(dock_plist, "rb") as f:
+        dock = plistlib.load(f)
 
 apps = dock.get("persistent-apps", [])
 stock_tile = {
@@ -68,8 +78,16 @@ if not replaced:
     apps.append({"tile-data": stock_tile, "tile-type": "file-tile"})
 
 dock["persistent-apps"] = apps
-with open(dock_plist, "wb") as f:
-    plistlib.dump(dock, f, fmt=plistlib.FMT_BINARY)
+with tempfile.NamedTemporaryFile(suffix=".plist", delete=False) as tf:
+    plistlib.dump(dock, tf, fmt=plistlib.FMT_BINARY)
+    tmp_path = tf.name
+try:
+    if subprocess.run(["defaults", "import", "com.apple.dock", tmp_path]).returncode != 0:
+        with open(dock_plist, "wb") as f:
+            plistlib.dump(dock, f, fmt=plistlib.FMT_BINARY)
+finally:
+    if os.path.exists(tmp_path):
+        os.unlink(tmp_path)
 print(f"Dock restored to /System/Applications/Music.app (replaced={replaced})")
 PY
 

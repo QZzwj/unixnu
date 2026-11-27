@@ -139,7 +139,7 @@ LAUNCHER
     if [ -f "/System/Applications/Music.app/Contents/Resources/Assets.car" ]; then
         cp -f "/System/Applications/Music.app/Contents/Resources/Assets.car" "$STANDALONE_APP/Contents/Resources/Assets.car"
     fi
-    codesign --force --sign - --pagesize 4096 "$STANDALONE_APP" 2>/dev/null || codesign --force --sign - "$STANDALONE_APP" 2>/dev/null || true
+    codesign --force --sign - --pagesize 4096 "$STANDALONE_APP" >&2 2>/dev/null || codesign --force --sign - "$STANDALONE_APP" >&2 2>/dev/null || true
     echo "$STANDALONE_APP"
 }
 
@@ -158,7 +158,7 @@ fi
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$TARGET_APP" 2>/dev/null || true
 
 TARGET_PATH="$TARGET_APP" python3 - <<'PY'
-import os, plistlib, urllib.parse
+import os, plistlib, subprocess, tempfile, urllib.parse
 
 pwa_path = os.path.abspath(os.environ["TARGET_PATH"])
 pwa_url = "file://" + urllib.parse.quote(pwa_path.rstrip("/")) + "/"
@@ -171,8 +171,12 @@ if os.path.isfile(info_plist):
     bundle_id = info.get("CFBundleIdentifier", bundle_id)
 
 dock_plist = os.path.expanduser("~/Library/Preferences/com.apple.dock.plist")
-with open(dock_plist, "rb") as f:
-    dock = plistlib.load(f)
+raw_export = subprocess.run(["defaults", "export", "com.apple.dock", "-"], capture_output=True)
+if raw_export.returncode == 0 and raw_export.stdout:
+    dock = plistlib.loads(raw_export.stdout)
+else:
+    with open(dock_plist, "rb") as f:
+        dock = plistlib.load(f)
 
 apps = dock.get("persistent-apps", [])
 replaced = False
@@ -201,8 +205,16 @@ if not replaced:
     apps.append({"tile-data": new_tile_data, "tile-type": "file-tile"})
 
 dock["persistent-apps"] = apps
-with open(dock_plist, "wb") as f:
-    plistlib.dump(dock, f, fmt=plistlib.FMT_BINARY)
+with tempfile.NamedTemporaryFile(suffix=".plist", delete=False) as tf:
+    plistlib.dump(dock, tf, fmt=plistlib.FMT_BINARY)
+    tmp_path = tf.name
+try:
+    if subprocess.run(["defaults", "import", "com.apple.dock", tmp_path]).returncode != 0:
+        with open(dock_plist, "wb") as f:
+            plistlib.dump(dock, f, fmt=plistlib.FMT_BINARY)
+finally:
+    if os.path.exists(tmp_path):
+        os.unlink(tmp_path)
 print(f"Dock updated: replaced={replaced}, bundle_id={bundle_id}, url={pwa_url}")
 PY
 
