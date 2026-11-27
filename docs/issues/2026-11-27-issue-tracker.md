@@ -8,7 +8,7 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 
 | 编号 | 问题 | 状态 | 最近的镜像 |
 |---|---|---|---|
-| P1 | Apple Music 一直切歌、没声音 | FairPlay 属硬件 SEP 边界；`cd46-oc` 原生曲目不切歌且双语歌词同步；无声根因（XNU `pipe2` `#148` 漏写 `retval[0..1]`）**已处理待验** | `cd47-oc`（待上机） |
+| P1 | Apple Music 一直切歌、没声音 | FairPlay 属硬件 SEP 边界；`cd47-oc` 已实机跑通 `pipe2` / `subprocess` 并加载新版边车，待桌面点播手测 | `cd47-oc` 上运行中 |
 | P2 | iCloud / 隐私与安全性密码框不认正确密码 | **已修复**（`cd42` 起） | `cd42-music` 上验证 |
 | P3 | 照片一打开就闪退 | **已修复**（`cd43` 起） | `cd43`/`cd44` 上验证 |
 | P4 | 照片滚动不刷新，切换页面才刷新 | **已上机待手测**（`cd46-oc` 已加载新插件，`cd47-oc` 保留） | `cd46-oc` 上运行中 |
@@ -17,7 +17,7 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 | P7 | 开机后整体很卡，`WindowServer` 长时间 85–100% | **明显缓解（On hardware）**：8 分钟负载降至 `4.11`、CPU 空闲 `66.15%`（另有 `60hz` 对照） | `cd46-oc` 上验证 |
 | P8 | Music 歌词页绿块、偶发杂音（含锁屏 4K 动态壁纸黑屏） | **已上机待手测**（`VtHost.cpp` 修复已入 `cd46-oc`/`cd47-oc`） | `cd46-oc` 上运行中 |
 | P9 | 软件钥匙包 A1+ 的遗留项 | **已修复（On hardware）**：`kern.unixnu_aks_diag` `overflow_calls=0` 正常输出 | `cd46-oc` 上验证 |
-| P10 | Music 播放页动态模糊封面背景 1 秒内变纯黑 | **根因已确认（实机 A/B 验证通过），已编入 `cd47-oc` 待整包上机** | `cd47-oc`（待上机） |
+| P10 | Music 播放页动态模糊封面背景 1 秒内变纯黑 | **已上机待手测**（实机 A/B 验证 `nan=0`，`cd47-oc` 已加载新插件 `622cae3e`） | `cd47-oc` 上运行中 |
 
 ---
 
@@ -147,7 +147,7 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 | `cd43-music`（`e91bc781`） | 只给 FairPlay 的 `serial-number`/`unique-device-id`，去掉 `product-id` | 是 |
 | `cd44-music`（`435862f6`） | 再加只给 FairPlay 的 `product-id` | 是（`-42651` 为 0） |
 | `cd45-music`（`6009b731`） | FairPlay 调用记录 `kern.unixnu_fp_calls`、内建禁 `ReportMemoryException`（被命令行 `disable-jobs` 覆盖） | 是（14 次内核调用全 `0x0`，坐实 P1 为无 SEP DRM 边界） |
-| `cd46-oc`（`a627f865`） | P4 照片事务呈现同步、P5 客户端紧凑池、P8/壁纸 `VtHost` 表面回收、P9 A1+ 原子加固、亮度 `corebrightnessd` `vmm-hide`、方案 2 原生 `Music.app` 边车桥接 + 独立审查全部修复 | **是（当前运行：P5/P9/`corebrightnessd`/Music 不秒切与歌词同步已验，暴露 `pipe2` 无声与 P10 模糊黑底）** |
+| `cd46-oc`（`a627f865`） | P4 照片事务呈现同步、P5 客户端紧凑池、P8/壁纸 `VtHost` 表面回收、P9 A1+ 原子加固、亮度 `corebrightnessd` `vmm-hide`、方案 2 原生 `Music.app` 边车桥接 + 独立审查全部修复 | 是（P5/P9/`corebrightnessd`/Music 不秒切与歌词同步已验，暴露 `pipe2` 无声与 P10 模糊黑底） |
 | `cd46-oc-60hz`（`7a652937`） | 同 `cd46-oc`，仅将 `vsync=120` 替换为 `vsync=60` 作 P7 合成器负载对照 | 否（Not run on hardware） |
-| `cd47-oc`（`6efdacce`） | 在 `cd46-oc` 基础上修复 XNU `pipe2`（`#148`）返回寄存器 + 边车零管道加固（解决无声）与 `metal2vulkan-runtime` 延迟堆别名屏障（解决 P10 播放页模糊背景黑屏），清理内建 `vmm-hide` 冗余 `Music` | **否（Not run on hardware，待上机验收）** |
+| `cd47-oc`（`6efdacce`） | 在 `cd46-oc` 基础上修复 XNU `pipe2`（`#148`）返回寄存器 + 边车零管道加固（解决无声）与 `metal2vulkan-runtime` 延迟堆别名屏障（解决 P10 播放页模糊背景黑屏），清理内建 `vmm-hide` 冗余 `Music` | **是（正在运行：`pipe2` `(3,4)`、`subprocess`、新 GPU 插件 `622cae3e` 与边车产物哈希均已验，待登录桌面点播手测）** |
 | `cd47-oc-60hz`（`e7a17c3f`） | 同 `cd47-oc`，仅将 `vsync=120` 替换为 `vsync=60` 作 P7 合成器负载对照 | 否（Not run on hardware） |
