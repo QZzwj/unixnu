@@ -18,6 +18,8 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 | P8 | Music 歌词页绿块、偶发杂音（含锁屏 4K 动态壁纸黑屏） | **已上机待手测**（`VtHost.cpp` 修复已入 `cd46-oc`/`cd47-oc`） | `cd46-oc` 上运行中 |
 | P9 | 软件钥匙包 A1+ 的遗留项 | **已修复（On hardware）**：`kern.unixnu_aks_diag` `overflow_calls=0` 正常输出 | `cd46-oc` 上验证 |
 | P10 | Music 播放页动态模糊封面背景 1 秒内变纯黑 | **已上机待手测**（实机 A/B 验证 `nan=0`，`cd47-oc` 已加载新插件 `622cae3e`） | `cd47-oc` 上运行中 |
+| P11 | 关掉 Music 后桌面残留一个空白 "Music" 窗口 | **已处理待验**：根因已确认（边车的 Chrome 抢了 `talagentd` 给 Music 预留的 ASN） | `cd48-oc`（待上机） |
+| P12 | 歌曲只响前 30 秒 | **已处理待验**：根因已确认（`/cn/` 路由与美区订阅不一致，网页播放器强制 `previewOnly`） | `cd48-oc`（待上机） |
 
 ---
 
@@ -132,6 +134,21 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 - **根因（已确认）**：`MPSImageGaussianBlur(sigma=20.0)` 在同一 `MTLCommandBuffer` 编码期内用自动 `MTLHeap` 分配 8 遍 `MPSTemporaryImage` 金字塔，pass 0 写 `temp0`（`offset=0`）、pass 1 读 `temp0` 写 `temp1`（`offset=65536`）时尚无重叠纹理（`!temp0.linked()`），随后 `[temp0 makeAliasable]` 释放 `[0, 65536)` 供 pass 2/4/6 新建重叠纹理复用 `offset=0`。`metal2vulkan-runtime`（`alias.rs`）此前只在 `place.linked()` 为真时才向 `Marks` 记录命令缓冲内的读写，导致 pass 2/4/6 误判新纹理为 `State::Untouched`、把 `VK_IMAGE_LAYOUT_UNDEFINED -> GENERAL` 屏障插到了 pass 0 之前而非 pass 2/4/6 之前；Adreno 740 / Turnip（`tu_cmd_buffer.cc:10207`）缺少原地 `UNDEFINED` 触发的 `TU_ACCESS_CCU_COLOR_INCOHERENT_WRITE` 缓存冲刷后，旧纹理延迟逐出的 CCU 颜色缓存行破坏了新 `RGBA16Float` 半精度浮点位，产生大量 `NaN`。
 - **处理与验证状态（实机单测 A/B 已验证，整包已编入 `cd47-oc`，Not run on hardware）**：`AdrenoMetal` `622cae3` + `UniXNU` `828c784` 新增 `runtime-lazy-heap-alias-marks.patch`（`metal2vulkan-runtime` 196 项单测通过）。在 `cd46-oc` 实机上用 `/tmp/test_alias_ab` 对比验证：打补丁后 `MPSImageGaussianBlur` `sigma=20..80` 全部恢复 `nan=0`，真实 `BackdropHostView` 连续渲染 60 帧稳定输出明亮模糊封面 `avgRGB=(105.6, 145.7, 112.7)`。
 
+## P11 关掉 Music 后桌面残留一个空白 "Music" 窗口
+
+- **现象**（`cd47-oc`，用户截图）：桌面上一个 `980×600` 的白色窗口，Music 已退出仍在。
+- **证据**：`CGWindowList` 里它是 `wid=22`，所有者 `talagentd`（`pid=808`），标题 "Music"。`talagentd` 日志：`Launching com.apple.Music` → `com.apple.Music: Died before registering as ready` → `Refusing connection from pid 806 (app was (null))`。`loginwindow` 记录 `0x0-0xf00f "Google Chrome" pid=942`，`launchservicesd` 记录 `QUITTING: pid=942 asn=0x-0xf00f`。
+- **根因（已确认）**：登录恢复窗口时 `talagentd` 给 Music 预留了 ASN `0x0-0xf00f` 并画了占位窗口。桥接 dylib 在 `+load` 就让边车起来，边车与它的 Chrome 都在 Music 的 launchd 作业里；Music 初始化 23 秒才报到，Chrome 先报到拿走了这个 ASN 又退出，`talagentd` 认为 Music 已死，之后拒绝真正的 Music 接管，占位窗口留下。
+- **处理（`UniXNU` `8d734f4`，编入 `cd48-oc`，Not run on hardware）**：边车改由 `launchctl kickstart` 交给 launchd 启动；直接起子进程只在没有 LaunchAgent 且 Music 已 `didFinishLaunching` 之后；子进程只拿白名单环境变量；`warmup` 推迟到启动完成后。
+- **当前平板上的那个窗口**：要重启或 `killall talagentd` 才消失（需用户同意）。
+
+## P12 歌曲只响前 30 秒
+
+- **现象**（`cd47-oc`）：能出声，但每首约 30 秒后没声音，进度条和歌词继续走。
+- **证据**：边车 `/v1/state` `duration: 30.0`；Chrome 实际播放 `audio-ssl.itunes.apple.com/.../AudioPreview221/...plus.aac.p.m4a`（30.000181 s）；Widevine `requestMediaKeySystemAccess` 正常；`/v1/me/account` 为 `{"active": true, "storefront": "us"}`；页面在 `https://beta.music.apple.com/cn/home`；`mk.previewOnly === true`。
+- **根因（已确认）**：网页播放器 `setPreviewOnlyBasedOnSF` 在路由地区（`cn`，大陆 IP 重定向）与账号订阅地区（`us`）不一致时设 `previewOnly = true`，所有曲目只给试听。Music.app 的静音时钟按整首走，所以只有声音停。
+- **处理（`UniXNU` `7fb154b`，编入 `cd48-oc`，Not run on hardware）**：授权后跳到 `/<storefrontCountryCode>/search` 并缓存地区作下次启动地址；每次 `setQueue` 前设 `previewOnly = false`；`/v1/state` 报告 `storefront`、`preview_only`。顺带避开 `/cn/home` 的 14 个自动播放视频（渲染进程 85–110% CPU）。
+
 ## 附：关联待办（来自 `HANDOFF.md`）
 
 - **屏幕亮度滑块无效（`HANDOFF.md` 第 8 条）—— 服务层已验证生效（`cd46-oc`，On hardware），待手测滑块**：`UniXNU-sheng` `740b587`（及 `cd47` 清理冗余 `Music` 后的 `658ca9c`）将 `corebrightnessd` 并入内建 `vmm-hide=` 后，`cd46-oc` 实机 `corebrightnessd` 日志中 **`VMBLControl` 为 `0` 条**，已切换为真实显示控制模块 `CBDisplayContainerSKL.1` / `CBDisplayModuleSKL.1`（`SDR=150.0 nits`，`ShengBacklight` `brightness=1390/2047`）。
@@ -149,5 +166,7 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 | `cd45-music`（`6009b731`） | FairPlay 调用记录 `kern.unixnu_fp_calls`、内建禁 `ReportMemoryException`（被命令行 `disable-jobs` 覆盖） | 是（14 次内核调用全 `0x0`，坐实 P1 为无 SEP DRM 边界） |
 | `cd46-oc`（`a627f865`） | P4 照片事务呈现同步、P5 客户端紧凑池、P8/壁纸 `VtHost` 表面回收、P9 A1+ 原子加固、亮度 `corebrightnessd` `vmm-hide`、方案 2 原生 `Music.app` 边车桥接 + 独立审查全部修复 | 是（P5/P9/`corebrightnessd`/Music 不秒切与歌词同步已验，暴露 `pipe2` 无声与 P10 模糊黑底） |
 | `cd46-oc-60hz`（`7a652937`） | 同 `cd46-oc`，仅将 `vsync=120` 替换为 `vsync=60` 作 P7 合成器负载对照 | 否（Not run on hardware） |
-| `cd47-oc`（`6efdacce`） | 在 `cd46-oc` 基础上修复 XNU `pipe2`（`#148`）返回寄存器 + 边车零管道加固（解决无声）与 `metal2vulkan-runtime` 延迟堆别名屏障（解决 P10 播放页模糊背景黑屏），清理内建 `vmm-hide` 冗余 `Music` | **是（正在运行：`pipe2` `(3,4)`、`subprocess`、新 GPU 插件 `622cae3e` 与边车产物哈希均已验，待登录桌面点播手测）** |
+| `cd47-oc`（`6efdacce`） | 在 `cd46-oc` 基础上修复 XNU `pipe2`（`#148`）返回寄存器 + 边车零管道加固（解决无声）与 `metal2vulkan-runtime` 延迟堆别名屏障（解决 P10 播放页模糊背景黑屏），清理内建 `vmm-hide` 冗余 `Music` | **是（正在运行：能出声；暴露 P11 残留窗口与 P12 只响 30 秒）** |
+| `cd48-oc`（`0b5d5cc3`） | 内核同 `cd47`；Music 桥接经 `launchctl kickstart` 启动边车、白名单环境变量（P11），边车对齐订阅地区、解除 `previewOnly`（P12） | 否（Not run on hardware） |
+| `cd48-oc-60hz`（`e5a14180`） | 同 `cd48-oc`，`vsync=60` | 否（Not run on hardware） |
 | `cd47-oc-60hz`（`e7a17c3f`） | 同 `cd47-oc`，仅将 `vsync=120` 替换为 `vsync=60` 作 P7 合成器负载对照 | 否（Not run on hardware） |
