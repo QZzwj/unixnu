@@ -6,6 +6,8 @@
 /uefi-sheng/
 /UniXNU_macOS/
 /*-pr-*/
+# Clean build checkouts (git worktrees at a commit, without another session's uncommitted work).
+/*-build-*/
 
 # Private or large inputs and outputs. They stay on this Mac or the external disk.
 /out/

@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-28 00:0x
+更新时间：2026-11-28 00:5x
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -16,7 +16,16 @@
        - `kern.unixnu_fairplay_diag` `unsupported_uses=0`，`vmm_hide` 和以前一样；`kern.unixnu_aks_diag` `overflow_calls=0`。
        - `/Library/GPUBundles` 的 `gpu-build.json` 为 `component=622cae3e…`、`runtime=4380e97a…`（和 `cd48` 相同，说明不含另一个会话的 GPU 改动）。
      - **`cd49` 的 Music 文件实机核对一致**：dylib `4e197032…`、边车 `7d3cf5ab…`、LaunchAgent `0c22df15…`。
-     - 停在 `loginwindow`，等用户登录后验收 P13、P14（要看的项见下面 `cd49` 镜像那条的"上机要看"）。
+     - **用户登录后实测（2026-11-28 00:0x，On hardware）**：
+       - **P13 只修好一部分**：开机后 Music 恢复上次的页面，第一次点歌没声音；退出 Music 再打开后就有声音了。
+         - `sidecar.log`：08:01:19（平板时钟）第 1 次加载，在刚起来的冷 Chrome 上 17 s 后还没完成；08:01:36 同一首被第 2 次加载接替（38.7 s 处，`play=False`）；08:01:39 第 2 次加载完成，停在暂停。
+         - 之后没有任何恢复动作。推断：`play` 在加载收尾 `await seekToTime` 时到达，被丢了（第 2 轮审查第 1 条，修复在 `3dca595`，不在 `cd49` 里）；而且没有机制核对"Music 在播、页面暂停"。
+         - 重开 Music 以后，加载 6 s 完成，播放正常。
+       - **P14 只对一部分歌曲生效**：
+         - Music 日志里，大约每 1.0–1.27 s 出现一轮：`SetCurrentTime`（SeekReason 1）→ 播放器 rate 0 → `SeekDidComplete` → 约 0.55 s 后 rate 1；每轮歌词 `jumping to TextLine` 一次，行边界附近在第 26、27 行之间来回翻。
+         - 根因：每次校准 seek 都让静音播放器停顿约 0.6–0.7 s，刚好超过 0.6 s 阈值，于是一次校准引出下一次，循环到这首歌结束。开头就同步的歌不会进入循环。
+         - 每分钟 seek 次数：08:02–08:05 为 34–53，之后的新歌 5–17。
+         - 用户也反馈"有的歌会跳、有的不会"，和上面一致。
    - **上一次上机的是 `cd48-oc`**（2026-11-27 22:19:02 从内存启动，启动前槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `3807 mV`、镜像哈希 `0b5d5cc3…` 核对一致；22:19:59 引导观察期结束，22:20:37 SSH 连通，**On hardware**）：
      - 基础与图形：`hw.memsize = 10141614080`、`WindowServer` `runs = 1` 无退出、`kern.progressmeterenable = 0`、`vm.cs_native4k_stats` `bad=0 err=0 refused=0`、`kern.memorystatus_level = 73`、`kern.unixnu_fairplay_diag` `unsupported_uses=0`（内建 `vmm-hide=adid,fairplayd,fairplaydeviceidentityd,akd,corebrightnessd`）、`kern.unixnu_aks_diag` `overflow_calls=0`；`gpu-build.json` 核实为 `component=622cae3e…`、`runtime=4380e97a…`。
      - **`cd48` Music 桥接与边车文件哈希实机核对一致**：`/usr/lib/libunixnu_music_bridge.dylib`（`b81e91ae…`）、`/private/var/ngpu/bin/unixnu-music-sidecar`（`0d055893…`）与 `/Library/LaunchAgents/org.unixnu.music-sidecar.plist`（`0c22df15…`）全部匹配。
@@ -26,7 +35,19 @@
        - 手动播放时**歌词上下横跳**（P14）：MusicKit 的时钟只有整秒，桥接按 0.22 s 阈值反复拉回。
        - 两项根因都已定位，已在 `cd49` 修复（见下一条，**Not run on hardware**）。
        - 取证时在平板上点播了 3 次《aLIEz》（每次结束都发了 `stop`），还 SIGTERM 过一次边车的 Chrome（`1425`，边车随后自己起了 `2202`）。
-   - **最新镜像 `cd49`（修 P13 点歌整首无声、P14 歌词横跳；2026-11-27 23:33–23:52 构建，Not run on hardware）**：
+   - **最新镜像 `cd50`（修 `cd49` 上机暴露的歌词校准循环和第一次点歌无声；2026-11-28 00:20–00:44 构建，Not run on hardware）**：
+     - 溯源 `UniXNU/out/provenance/cd50.json`、`cd50-images.json`；构建日志 `UniXNU/out/build-logs/cd50-build.log`，前两次失败的尝试留作 `cd50-build.attempt1/2.log`。
+     - 主镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd50-oc.img`**：SHA-256 `c32a724ce642ed221a942f1537be1234344819010e24209a0fa954b51fffcc32`，载荷 `d91ccbb5…`，参数同 `cd49-oc`。
+     - 60 Hz 对照 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd50-oc-60hz.img`**：SHA-256 `841834fa4e952880c263ecc1b317ea6edc8f45135372f28b43682b253e8d8d6e`，载荷 `0fd39e67…`。
+     - **代码**：`UniXNU` `dc90168`（`3dca595` 第 2 轮审查修复、`5195b0f` 歌词校准循环与播放状态核对、`dc90168` 边车记录收到的命令）。设备仓库仍是 `cd49` 用的 `ec942af`。
+     - Music 桥接 CDHash `cbfa6e43…`（dylib `dc0b09bc…`）、边车 `90e5b77b…`，和按 `dc90168` 重编的结果逐字节一致；GPU 插件 `622cae3e…`/`4380e97a…`，和 `cd49` 相同。
+     - **另一个会话的 GPU、内核改动都没带上**（按用户要求）。怎么做到的、内核哈希为什么变了，见下方 `cd50` 条目。
+     - **上机要看**：
+       - 刚登录、Music 恢复旧页面时第一次点歌就有声音。
+       - 每首歌的歌词都不跳。看 Music 日志里 `org.unixnu.music-bridge` 的 `realign` 每首最多一两次，`SetCurrentTime` 不再每秒一次。
+       - `resend play` 出现的话，说明有一次 `play` 丢了，但被核对机制补上了。
+       - `sidecar.log` 里能看到每条 `cmd play/pause/seek`。
+   - **上一版镜像 `cd49`（修 P13 点歌整首无声、P14 歌词横跳；2026-11-27 23:33–23:52 构建，On hardware，问题见上）**：
      - 溯源 `UniXNU/out/provenance/cd49.json`、`cd49-images.json`；构建日志 `UniXNU/out/build-logs/cd49-build.log`（构建时的 HEAD 是 `f88c76d`）。
      - 主镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd49-oc.img`**：SHA-256 `39e92727bbbb309b015102c124eb1e3020c7f58081836b7d3bb81b52352f0a67`，载荷 `9321b95a…`。参数同 `cd48-oc`：`--arg enable-jobs=com.openssh.sshd --arg gpu-owned-coherent=1`。
      - 60 Hz 对照 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd49-oc-60hz.img`**：SHA-256 `3e53239168f5b13dce94b8a12c29fb122d787f486696a630cceb4658113b6c28`，载荷 `c268e42c…`。
@@ -1146,6 +1167,44 @@
     - 它们出现在构建结束（23:38:53）之后，所以 `cd49` 不含它们，证据有两条：内核与 `cd47` 逐字节相同；载荷里的边车哈希等于 `f88c76d` 已提交的版本。
     - `cd49.json` 和 `cd49-images.json` 是事后记录的，"未提交文件"一栏会列出它们（以及当时还没提交的 `3dca595` 两个文件），以本条说明为准。
     - 因为这些改动还没提交，`3dca595` 没有重新构建进 `cd49`。等那边的 GPU 改动提交或撤走、工作树干净了，再构建下一版。
+- **`cd50`：修 `cd49` 上机暴露的歌词校准循环和第一次点歌无声（2026-11-28 00:0x–00:5x，Not run on hardware）**：
+  - **起因**：`cd49` 上机实测见速览第 1 条。用户要求"继续修，GPU 改动不带上，构建 cd50"。
+  - **`UniXNU` 的提交**：
+    - `5195b0f`：
+      - 只在差 1.0 s 以上才校准，校准后给 2 s 宽限。
+      - seek 时往前多 seek 一段（初值 0.5 s），用校准后第一次的测量值学习这段要多长；第一次测量仍差 0.3 s 以上时，允许用新学到的值再补一次，最多一次。
+      - Music 和页面对同一首歌的播放、暂停不一致超过 3 s，就补发 `play` 或 `pause`，至少隔 5 s。
+      - `realign`、`resend` 都写进 os_log，子系统 `org.unixnu.music-bridge`。
+    - `dc90168`：边车把收到的 play、pause、seek、stop 写进 `sidecar.log`。
+    - 另外带上了 `3dca595`。
+  - **主机验证**：
+    - 时钟仿真按实机测得的"每次 seek 后滞后 0.7 s"和重负载时的 1.2 s 建模：新规则下各情形 1–2 次校准，最后误差小于 0.2 s。
+    - 变异检查：换回 `cd49` 的参数，60 s 内校准 60 次，和实机每分钟约 50 次一致，测试失败。
+    - 在干净工作树里：`tests/macos` 84、`tests/build` 46、`check-unixnu.py` 通过；边车和桥接测试在 Python 3.9.6 上也通过。
+    - `local-tools/tests` 有 1 项失败（`test_command_line_fits_with_the_run_arguments`）。原因：它写死读 `../UniXNU-sheng/board.toml`，而另一个会话的 `17d5af2` 把 `vm_compression_limit` 改成了 655360；用 `cd49` 的设备提交时它是通过的。
+  - **怎么做到"不带上另一个会话的改动"**：
+    - 那个会话还在改：`UniXNU` 里有未提交的 GPU、XNU（`macos-jetsam-swap-policy.patch`）和 Mesa 改动；`Adreno740`、`GopFramebuffer` 有未记录的新提交；`UniXNU-sheng` 里已提交了 `52401e9`、`17d5af2`（GPU DCVS、触控、启动参数）。
+    - 做法：
+      1. 用 `git worktree` 建两个干净检出：`UniXNU-build-cd50`（`dc90168`，20 个子模块都按记录的提交检出）和 `UniXNU-sheng-build-cd50`（`ec942af`，7 个子模块）。
+      2. 设备检出里复制进 9 个本机根卷策略文件。`.cache`、`QcomIris/deps`、`QcomIris/out`、`wcn7850` 固件用符号链接；`Ath12kWifi/deps` 用 APFS 克隆。
+      3. 工作区 `.gitignore` 加了 `/*-build-*/`。
+    - 输出目录也是共用的：另一个会话 00:21 改过共用输出树里的翻译器源码，构建的"源码等于钉住版本加已记录补丁"检查因此拒绝构建（第 1 次尝试）。所以 `unixnu-out` 用 APFS 克隆成 `/Volumes/UniXNUBuild/unixnu-out-cd50`（`ipsw`、`feeds` 用符号链接），只在克隆里把翻译器源码恢复到钉住的 `87a869f`。
+    - 第 2 次尝试缺 `Ath12kWifi/deps`，补上后第 3 次构建成功（00:35–00:41，退出码 0）。
+    - 溯源 `cd50.json` 里：核心仓库 `dc90168`，没有未提交文件，子模块都和记录一致；设备仓库 `ec942af`，只有那 9 个策略文件；固件 `e8a70f33`。
+  - **内核哈希变了（`727af7d3`，`cd47`–`cd49` 是 `e30d4097`），原因只是路径**：
+    - 把路径归一后，`xnu-inputs.json` 里所有源码和补丁的输入哈希与 `cd49` 完全相同（0 处不同）；补丁 161 个，名字一样。
+    - `kernel.json` 有 819 处不同：810 处是代码地址或偏移，其余是内核与原生 XNU 的哈希、corecrypto 完整性 HMAC、重定位计数，以及最后几个段后移一页。没有组件版本不同。
+    - 原因：输出根目录变长了 4 个字符（`unixnu-out-cd50`），XNU 把源码路径编进字符串，布局随之移动。
+    - **`__TEXT` 末尾在 `0x1dad10`，离 `0x1db000` 的上限还有 752 B**（`cd49` 是 2,752 B）。以后再用这种克隆方式构建，输出根目录要和 `unixnu-out` 一样长，比如 `unixnu-ou2`，否则余量还会再少。
+  - **备份**：`kernel.macho.cd50-727af7d3`（以及 `kernel.json`、`kernel.map.json` 的同名备份）在克隆和共用输出的 `kernel/` 下各一份；`payload.cd50-base.img` 在克隆的 `payload/` 下。
+  - **对共用输出目录的影响与恢复**：
+    - 第 1 次尝试（00:26）是在共用输出目录里跑的。它在检查处就停了，没有动另一个会话的翻译器源码；`kernel.macho` 被重写，内容逐字节相同。但构建开始时它把共用输出树的符号链接指向了干净检出，脚本也换成了已提交的版本。
+    - 我按 `scripts/unixnu/tree.py` 里 `assemble` 的规则手工恢复：37 个链接指回主检出，7 个脚本从主检出复制回去。
+    - 没有用 `./unixnu tree` 来恢复，因为它会先对主检出里没有未提交修改的子模块执行 `git submodule update`，会把另一个会话的子模块检出换回记录的提交。
+  - **清理（`cd50` 上机确认之后再做）**：
+    - `git -C UniXNU worktree remove ../UniXNU-build-cd50`；子模块的工作树先逐个 `git -C UniXNU/<子模块> worktree remove`，再 `git worktree prune`。
+    - `UniXNU-sheng` 同样处理。
+    - 删除 `/Volumes/UniXNUBuild/unixnu-out-cd50`，删前先把要留的 `payload.cd50-*.img` 移到共用输出目录。
 - **为什么超内存上限没用 swap（2026-11-27，`cd44` 上取证，On hardware）**：超的是每进程的 footprint 预算，压缩或换出的页仍算在里面，swap 本来就帮不上；超出的是 GPU 驱动映射、驻留的 IOKit 内存，不能压缩也不能换出；整机还没到要 swap 的程度：`vm_compressor_mode` 4（压缩加 swap）、最多 5 个 swap 文件，压缩器 13,633/169,622 段，可用页约 1.7 GB（`memorystatus_level` 17%），`swapouts=0`、`vm.swapusage` 0，7 天日志里没建过 swap 文件。`vm.swapfileprefix` 是 `/System/Volumes/VM/swapfile`，落在 Data 卷上（可写，剩 192 GiB），`dynamic_pager` 跑过一次、退出码 0。真需要时能不能建出 swap 文件：理论上可以，没触发过，未验证。`hw.memsize` 10,141,614,080（9.44 GiB），页大小 4 KiB。
 - **问题处理与问题记录（2026-11-27 13:05 补充根因定位与分级方案）**：这两天的问题（P1–P9）汇总在 [`docs/issues/2026-11-27-issue-tracker.md`](docs/issues/2026-11-27-issue-tracker.md)，已完成未定位项的源码级对账并写入该文档：① **P5** 每图形进程 63–81.5 MB `IOKit` 常驻内存已逐字节对账到 `metal2vulkan-runtime` 四个池（`arrays.rs` 28 MB bindless 描述符池、`staging.rs` 16 MB 上传环、`memory.rs` 16 MB×2 `Shared` 池首块与备用整块、`ring.rs` 2 MB×2 参数环）叠加 `Adreno740` `prepare()` 全量 wire（另有 16–32 MB `Private` 隐藏锁页）；② **P4** 照片滚动不刷新定位到 `Tungsten` 设 `presentsWithTransaction=YES` 走 `waitUntilScheduled` + `[drawable present]`，绕过了 `presentDrawable:` 的完成回调，无内核 `IOSurface` 栅栏下 `waitUntilScheduled` 提前放行未画完的帧；③ **P7** 定位到 `ReportMemoryException` + `vsync=120` 合成节拍与 `fb-gpu=1` `NBWaitInFlight` + P5 内存压缩抖动三层叠加；④ **P8** 绿块定位到全零 NV12 转 RGB 恒为纯绿（HLS 动态背景视频走 `QcomIris/VtHost.cpp` 空缓冲与静态图 `'&8f0'` 压缩格式两条链路）；⑤ **`cd45` 补丁代码审查通过**，待启动 `cd45-music` 上机实测。
 - **`cd40` A1+ 代码审查（2026-11-27，Claude，没参与实现）**：[`docs/superpowers/specs/2026-11-27-keybag-a1plus-code-review.md`](docs/superpowers/specs/2026-11-27-keybag-a1plus-code-review.md)。没有挡上机的代码错误；macOS 默认开启在编出的 `KeyStoreProbe.o` 里核实，两个主机测试重跑通过。**设计缺口**：`authorization_la`/`_lacont`/`screensaver_la` 等 PAM 链要求 `pam_aks`，它跑 `lastatus <uid>`，状态须为 0 或 7；`cd39` 上实测 `lastatus 501` 为 `501:3`、退出码 1，A1+ 不改变这一点。如果目标对话框用的是这类链，A1+ 修不好；上机看 `Verifying user … using PAM service:` 日志确认。另有风险：别的进程（如 `securityd`）按用户句柄查到 `NotFound`，上机看 `kern.unixnu_aks_diag` 的调用方 pid、试钥匙串。三个只影响诊断的小问题留到下次改内核时修。
