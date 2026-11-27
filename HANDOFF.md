@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-27 22:10
+更新时间：2026-11-27 22:21
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -9,17 +9,15 @@
 ## 新 Agent 接手速览（先读这段）
 
 1. **平板与本地镜像**：
-   - **平板当前正在跑 `cd47-oc`**（2026-11-27 20:48:11 从内存启动，启动前槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `3848 mV`、镜像哈希 `6efdacce` 核对一致；20:49:08 SSH 连通，**On hardware**）：
-     - `WindowServer` `runs = 1` 无退出，`kern.progressmeterenable = 0`，`vm.cs_native4k_stats` `bad=0 err=0 refused=0`，`kern.memorystatus_level = 71`；`gpu-build.json` 核实为 `component=622cae3e…`、`runtime=4380e97a…`；内建 `vmm-hide=adid,fairplayd,fairplaydeviceidentityd,akd,corebrightnessd` 已生效。
-     - **XNU `pipe2`（`#148`）修复已在实机验证通过（On hardware）**：实机运行 `os.pipe()` 返回合法描述符 `(3, 4)` 并正常读写 `b'ok'`，`subprocess.check_output` 正常返回 `popen_ok`（彻底修复 `cd46-oc` 上 `os.pipe()` 返回 `(0, 0)` 引发 `[Errno 9] Bad file descriptor` 的问题）。
-     - **Music 桥接与零管道边车组件已就位**：实机核对 `/usr/lib/libunixnu_music_bridge.dylib`（`9562bbf5…`）、`/private/var/ngpu/bin/unixnu-music-sidecar`（`ffdb65e1…`）与 `/Library/LaunchAgents/org.unixnu.music-sidecar.plist`（`0c22df15…`）哈希全部一致；当前停在 `loginwindow` 等待用户登录桌面并在原生 `Music.app` 中手测有声播放与播放页动态模糊封面背景。
-     - **用户登录后实测（On hardware）**：Music 能出声了，但 ① 桌面残留一个关不掉的 `980×600` 空白"Music"窗口；② 每首歌只响前 30 秒。两项根因已坐实并在 `cd48` 修复（见下方 `cd48` 条目与问题跟踪表 P11、P12）；平板上那个残留窗口属于 `talagentd`（`pid=808`），要等下次重启或 `killall talagentd`（需用户同意）才会消失。
-   - **最新待上机镜像 `cd48`**（溯源 `UniXNU/out/provenance/cd48.json`、`cd48-images.json`，**Not run on hardware**）：
-     - 主镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd48-oc.img`**：SHA-256 `0b5d5cc3…`，载荷 `38765dd8…`。
-     - 60 Hz 对照 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd48-oc-60hz.img`**：SHA-256 `e5a14180…`，载荷 `24f24d14…`。
+   - **平板当前正在跑 `cd48-oc`**（2026-11-27 22:19:02 从内存启动，启动前槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `3807 mV`、镜像哈希 `0b5d5cc3…` 核对一致；22:19:59 引导观察期结束，22:20:37 SSH 连通，**On hardware**）：
+     - 基础与图形：`hw.memsize = 10141614080`、`WindowServer` `runs = 1` 无退出、`kern.progressmeterenable = 0`、`vm.cs_native4k_stats` `bad=0 err=0 refused=0`、`kern.memorystatus_level = 73`、`kern.unixnu_fairplay_diag` `unsupported_uses=0`（内建 `vmm-hide=adid,fairplayd,fairplaydeviceidentityd,akd,corebrightnessd`）、`kern.unixnu_aks_diag` `overflow_calls=0`；`gpu-build.json` 核实为 `component=622cae3e…`、`runtime=4380e97a…`。
+     - **`cd48` Music 桥接与边车文件哈希实机核对一致**：`/usr/lib/libunixnu_music_bridge.dylib`（`b81e91ae…`）、`/private/var/ngpu/bin/unixnu-music-sidecar`（`0d055893…`）与 `/Library/LaunchAgents/org.unixnu.music-sidecar.plist`（`0c22df15…`）全部匹配；当前停在 `loginwindow` 等用户登录桌面验收 P11（无 `talagentd` 残留 Music 窗口、边车父进程为 `launchd`）与 P12（`storefront=us`、`preview_only=false`、播过 30 秒仍有声音）。
+   - **最新镜像 `cd48`**（溯源 `UniXNU/out/provenance/cd48.json`、`cd48-images.json`）：
+     - 主镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd48-oc.img`**：SHA-256 `0b5d5cc3…`，载荷 `38765dd8…`（**On hardware 运行中**）。
+     - 60 Hz 对照 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd48-oc-60hz.img`**：SHA-256 `e5a14180…`，载荷 `24f24d14…`（**Not run on hardware**）。
      - 内核与 `cd47` 相同（`e30d4097`），只换了载荷里的 Music 桥接 dylib（CDHash `4022e23b…`）和边车脚本。
-   - **本地镜像文件**（溯源 `UniXNU/out/provenance/cd47.json`、`cd47-images.json`）：
-     - 主镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd47-oc.img`**：SHA-256 `6efdacce…`，载荷 `c2dfaaac…`（**On hardware 运行中**）。
+   - **上一版镜像 `cd47`**（溯源 `UniXNU/out/provenance/cd47.json`、`cd47-images.json`）：
+     - 主镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd47-oc.img`**：SHA-256 `6efdacce…`，载荷 `c2dfaaac…`（2026-11-27 20:48:11 已上机验证 `pipe2` `#148` 修复 `os.pipe()=(3,4)` / `subprocess` 正常且 Music 能出声，并定位出 P11 残留窗口与 P12 只响 30 秒，已由 `cd48-oc` 接替）。
      - P7 合成器 60 Hz 对照镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd47-oc-60hz.img`**：SHA-256 `e7a17c3f…`，载荷 `8eadddf3…`（仅将 `vsync=120` 改为 `vsync=60`，**Not run on hardware**）。
    - **上一版镜像 `cd46`**（溯源 `UniXNU/out/provenance/cd46.json`、`cd46-images.json`）：
      - 主镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd46-oc.img`：SHA-256 `a627f865…`，载荷 `a5094b4b…`（已验退作对照）。
@@ -1033,13 +1031,13 @@
     - 主机单测：`UniXNU` `tests/macos` 57/57、`tests/build` 46/46、`local-tools/tests` 110/110、`test_text_fixup.py` 9/9、`check-unixnu.py` PASS；`metal2vulkan-runtime` 196 项（含 `lazy_marks` 2 项）、`adreno-metal-bridge` 31 项、`build-adreno-metal-bridge.py --target macos27 --check-only` 与 `--target host` PASS；`UniXNU-sheng` `check-fairplay-diag-export-host.py`、`check-boot-watchdog-policy.py`、`check-aks-diag-export-host.py`、`check-log-formats.py` 68 处、`porting-record.py check` 18 区全部 PASS。
     - 完整构建：`./unixnu build kernel payload --os macos-27 --data-ramdisk <output>/runtime/data.dbr` 退出码 `0`（日志 `UniXNU/out/build-logs/cd47-build.log`，OS 映像已自动卸载）。`llvm-objdump --disassemble-symbols=_pipe2` 核实新内核在 `_copyout` 成功后执行 `ldr d0, [sp]; str d0, [x19]` 将两个 32 位 fd 写入 `retval[0..1]`；XNU `__TEXT` 节末偏移仍为 `0x1da540`、距 `0x1db000` 上限余 **`2,752 B`**；`gpu-build.json` 为 `component=622cae3e…`、`runtime=4380e97a…`；内核 `kernel.macho` SHA-256 `e30d4097…`（只读备份 `kernel.macho.cd47-e30d4097`），基础载荷 `f47b23a0…`（只读备份 `payload.cd47-base.img`，种子仍 `39f9ad3f`）。
     - 两份 v4 内存启动镜像（均经 `bootimg-contents.py --payload` 核对一致，溯源 `cd47.json`、`cd47-images.json`）：
-      1. **`UniXNU/out/flash/boot-v4-payload.bigwin-cd47-oc.img`**（`6efdacce11ac8b8379013654570390a99cfb2c4cf0070b02bd0a49d02e5e649d`，载荷 `c2dfaaac…`，参数：`--arg enable-jobs=com.openssh.sshd --arg gpu-owned-coherent=1`，**On hardware 运行中**）。
+      1. **`UniXNU/out/flash/boot-v4-payload.bigwin-cd47-oc.img`**（`6efdacce11ac8b8379013654570390a99cfb2c4cf0070b02bd0a49d02e5e649d`，载荷 `c2dfaaac…`，参数：`--arg enable-jobs=com.openssh.sshd --arg gpu-owned-coherent=1`，已由 `cd48-oc` 接替）。
       2. **`UniXNU/out/flash/boot-v4-payload.bigwin-cd47-oc-60hz.img`**（`e7a17c3fd5f5ad69fe0ec09741ed939167b15ac15bd0f0d72f539523e7ec2828`，载荷 `8eadddf3…`，参数：同上并 `--replace-arg vsync=60`，**Not run on hardware**）。
   - **`cd47-oc` 上机启动核验（2026-11-27 20:48:11 启动，On hardware）**：
     - 启动前核对：槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `3848 mV`、镜像哈希 `6efdacce…`；引导程序静默 45 s，20:49:08 SSH 连通。
     - 基础与插件：`hw.memsize = 10141614080`、`kern.progressmeterenable = 0`、`vm.cs_native4k_stats` `bad=0 err=0 refused=0`、`kern.memorystatus_level = 71`；`WindowServer` `runs = 1` 未退出；`gpu-build.json` 核实为 `component=622cae3e…`、`runtime=4380e97a…`；`kern.unixnu_fairplay_diag` 核实 `vmm_hide=adid,fairplayd,fairplaydeviceidentityd,akd,corebrightnessd`（已无 `Music`）。
-    - **`pipe2`（`#148`）与边车产物实机确认**：实机运行 `os.pipe()` 返回 `(3, 4)` 并成功读写 `b'ok'`，`subprocess.check_output(["/bin/echo", "popen_ok"])` 返回 `popen_ok`；`/usr/lib/libunixnu_music_bridge.dylib`（`9562bbf5…`）、`/private/var/ngpu/bin/unixnu-music-sidecar`（`ffdb65e1…`）与 `org.unixnu.music-sidecar.plist`（`0c22df15…`）哈希全部匹配，停在 `loginwindow` 待用户登录桌面点播实测。
-- **`cd48`：`cd47-oc` 实机暴露的"残留 Music 窗口"与"只响 30 秒"两项根因与修复（2026-11-27 21:00–22:10，Not run on hardware）**：
+    - **`pipe2`（`#148`）与边车产物实机确认**：实机运行 `os.pipe()` 返回 `(3, 4)` 并成功读写 `b'ok'`，`subprocess.check_output(["/bin/echo", "popen_ok"])` 返回 `popen_ok`；`/usr/lib/libunixnu_music_bridge.dylib`（`9562bbf5…`）、`/private/var/ngpu/bin/unixnu-music-sidecar`（`ffdb65e1…`）与 `org.unixnu.music-sidecar.plist`（`0c22df15…`）哈希全部匹配，登录后确认能出声，并暴露 P11 残留窗口与 P12 只响 30 秒。
+- **`cd48`：`cd47-oc` 实机暴露的"残留 Music 窗口"与"只响 30 秒"两项根因与修复（2026-11-27 21:00–22:21，已启动至 `loginwindow`，On hardware）**：
   - **取证方式**（只读，没改平板）：SSH `screencapture` 截图、JXA 调 `CGWindowListCopyWindowInfo` 列窗口归属、`log show` 查 `talagentd`/`launchservicesd`/`loginwindow`、反汇编主机 `talagentd`，以及经 CDP 只读查询边车无头 Chrome 里的 MusicKit 状态。
   - **残留窗口根因（已确认）**：
     1. 截图里关不掉的 `980×600` 空白窗口 `wid=22` 属于 `talagentd`（`pid=808`，登录时恢复上次窗口的占位窗口），不属于 `Music.app`，所以退出 Music 它也不消失。
@@ -1057,7 +1055,11 @@
     2. `unixnu_music_sidecar.py`：MusicKit 已授权后读 `storefrontCountryCode`，路由地区不一致就跳到 `/<地区>/search`（每个 Chrome 会话一次），把地区缓存到 `storefront` 文件，下次直接用它作启动地址；每次 `setQueue` 前设 `mk.previewOnly = false`；`/v1/state` 增加 `storefront`、`preview_only`；Chrome 也只拿白名单环境变量。
   - **主机验证（当回合实跑）**：新增 `test_sidecar_starts_outside_music_job_with_scrubbed_env`（ASan+UBSan，假 `launchctl` 记录参数和环境；无 LaunchAgent 时启动完成前不起子进程）、`test_child_env_drops_launchservices_identity`、`test_storefront_alignment_lifts_preview_only`、`test_storefront_alignment_waits_for_authorization`。`tests/macos` 61、`tests/build` 46、`local-tools/tests` 110、`check-unixnu.py` 全部通过。
   - **构建**：`./unixnu build kernel payload --os macos-27 …` 退出码 0（`UniXNU/out/build-logs/cd48-build.log`，21:52–21:57，OS 映像已卸载）。内核 `e30d4097` 与 `cd47` 相同（备份沿用 `kernel.macho.cd47-e30d4097`）；`runtime/music-bridge.json` 的 CDHash `4022e23b…` 与按 HEAD 重编的结果逐字节一致，dylib 里有 `kickstart`、`gui/%u/org.unixnu.music-sidecar`、`NSApplicationDidFinishLaunchingNotification`；`gpu-build.json` 仍为 `622cae3e…`/`4380e97a…`。基础载荷 `21f721e4…`（`payload.cd48-base.img`）。镜像 `cd48-oc`（`0b5d5cc381fd25156cee21dd2ed2d77e50a2f85b860f797e43d34b2a517d61fe`）、`cd48-oc-60hz`（`e5a1418077e991603af4415346fbd8e6852ca785dcd95a81338d459d3a4fcb29`），均经 `bootimg-contents.py --payload` 核对。
-  - **上机要看**：登录后桌面没有残留空白窗口（`CGWindowList` 里没有 `talagentd` 的 "Music" 窗口）；边车 `/v1/state` 的 `storefront` 为 `us`、`preview_only` 为 `false`、`duration` 等于整首时长；放一首歌超过 30 秒仍有声音；`ps` 里边车的父进程是 `launchd`、不是 Music。
+  - **`cd48-oc` 上机启动核验（2026-11-27 22:19:02 启动，On hardware）**：
+    - 启动前核对：槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `3807 mV`、镜像哈希 `0b5d5cc3…`；引导程序静默 45 s（22:19:59 结束），22:20:37 SSH 连通。
+    - 基础与插件：`hw.memsize = 10141614080`、`kern.progressmeterenable = 0`、`vm.cs_native4k_stats` `bad=0 err=0 refused=0`、`kern.memorystatus_level = 73`、`kern.unixnu_fairplay_diag` `unsupported_uses=0`、`kern.unixnu_aks_diag` `overflow_calls=0`；`WindowServer` `runs = 1` 未退出；`gpu-build.json` 核实为 `component=622cae3e…`、`runtime=4380e97a…`。
+    - **`cd48` 产物实机确认**：`/usr/lib/libunixnu_music_bridge.dylib`（`b81e91ae…`）、`/private/var/ngpu/bin/unixnu-music-sidecar`（`0d055893…`）与 `/Library/LaunchAgents/org.unixnu.music-sidecar.plist`（`0c22df15…`）哈希全部匹配；当前停在 `loginwindow` 等用户登录桌面。
+  - **登录后待验**：登录后桌面没有残留空白窗口（`CGWindowList` 里没有 `talagentd` 的 "Music" 窗口）；边车 `/v1/state` 的 `storefront` 为 `us`、`preview_only` 为 `false`、`duration` 等于整首时长；放一首歌超过 30 秒仍有声音；`ps` 里边车的父进程是 `launchd`、不是 Music。
 - **为什么超内存上限没用 swap（2026-11-27，`cd44` 上取证，On hardware）**：超的是每进程的 footprint 预算，压缩或换出的页仍算在里面，swap 本来就帮不上；超出的是 GPU 驱动映射、驻留的 IOKit 内存，不能压缩也不能换出；整机还没到要 swap 的程度：`vm_compressor_mode` 4（压缩加 swap）、最多 5 个 swap 文件，压缩器 13,633/169,622 段，可用页约 1.7 GB（`memorystatus_level` 17%），`swapouts=0`、`vm.swapusage` 0，7 天日志里没建过 swap 文件。`vm.swapfileprefix` 是 `/System/Volumes/VM/swapfile`，落在 Data 卷上（可写，剩 192 GiB），`dynamic_pager` 跑过一次、退出码 0。真需要时能不能建出 swap 文件：理论上可以，没触发过，未验证。`hw.memsize` 10,141,614,080（9.44 GiB），页大小 4 KiB。
 - **问题处理与问题记录（2026-11-27 13:05 补充根因定位与分级方案）**：这两天的问题（P1–P9）汇总在 [`docs/issues/2026-11-27-issue-tracker.md`](docs/issues/2026-11-27-issue-tracker.md)，已完成未定位项的源码级对账并写入该文档：① **P5** 每图形进程 63–81.5 MB `IOKit` 常驻内存已逐字节对账到 `metal2vulkan-runtime` 四个池（`arrays.rs` 28 MB bindless 描述符池、`staging.rs` 16 MB 上传环、`memory.rs` 16 MB×2 `Shared` 池首块与备用整块、`ring.rs` 2 MB×2 参数环）叠加 `Adreno740` `prepare()` 全量 wire（另有 16–32 MB `Private` 隐藏锁页）；② **P4** 照片滚动不刷新定位到 `Tungsten` 设 `presentsWithTransaction=YES` 走 `waitUntilScheduled` + `[drawable present]`，绕过了 `presentDrawable:` 的完成回调，无内核 `IOSurface` 栅栏下 `waitUntilScheduled` 提前放行未画完的帧；③ **P7** 定位到 `ReportMemoryException` + `vsync=120` 合成节拍与 `fb-gpu=1` `NBWaitInFlight` + P5 内存压缩抖动三层叠加；④ **P8** 绿块定位到全零 NV12 转 RGB 恒为纯绿（HLS 动态背景视频走 `QcomIris/VtHost.cpp` 空缓冲与静态图 `'&8f0'` 压缩格式两条链路）；⑤ **`cd45` 补丁代码审查通过**，待启动 `cd45-music` 上机实测。
 - **`cd40` A1+ 代码审查（2026-11-27，Claude，没参与实现）**：[`docs/superpowers/specs/2026-11-27-keybag-a1plus-code-review.md`](docs/superpowers/specs/2026-11-27-keybag-a1plus-code-review.md)。没有挡上机的代码错误；macOS 默认开启在编出的 `KeyStoreProbe.o` 里核实，两个主机测试重跑通过。**设计缺口**：`authorization_la`/`_lacont`/`screensaver_la` 等 PAM 链要求 `pam_aks`，它跑 `lastatus <uid>`，状态须为 0 或 7；`cd39` 上实测 `lastatus 501` 为 `501:3`、退出码 1，A1+ 不改变这一点。如果目标对话框用的是这类链，A1+ 修不好；上机看 `Verifying user … using PAM service:` 日志确认。另有风险：别的进程（如 `securityd`）按用户句柄查到 `NotFound`，上机看 `kern.unixnu_aks_diag` 的调用方 pid、试钥匙串。三个只影响诊断的小问题留到下次改内核时修。
