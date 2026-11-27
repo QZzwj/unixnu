@@ -23,9 +23,9 @@
 
 ## 3. 设计约束与关键不变量
 
-1. **全系统着色器缓存（`SystemLayer` / `runtime_cache`）一致性**：
-   - `crates/metal2vulkan/src/lower/access/handle.rs:1058` 在 SPIR-V 中将 Tier 2 参数缓冲里的纹理句柄掩码为 `IDENTITY_TEXTURES - 1`。因此 `WindowServer` 与普通客户端进程必须使用相同的 `IDENTITY_TEXTURES`，才能 100% 共享预编译着色器缓存，且保证任意垃圾句柄掩码后绝不越过 `VkDescriptorSetLayout` 边界。
-   - 在 9.44 GiB 可用内存的平板上，将全系统 `IDENTITY_TEXTURES` 与 `floor::TEXTURES` 统一从 `65,536` 调为 **`8,192`**（`2^13`，单进程可同时存活 8,191 张纹理，释放后立即归还复用），`floor::LEVEL_ELEMENTS` 调为 **`4,096`**（256 组 16 级 mipmap 存储视图），`SAMPLER_VARIANTS` 调为 **`1,000`**。单进程描述符池从 **28.0 MB** 直降至约 **2.8 MB**（初始化 `fill()` 写脏量同步缩减约 90%），同时同步更新 `tests/floor.rs`、`tests/arrays.rs`、`tests/null_descriptor.rs` 中的硬编码数值，保证 `cargo test` 全绿。
+1. **全系统着色器缓存（`SystemLayer` / `runtime_cache`）与运行时契约（`floor` / `one_path`）一致性**：
+   - `metal2vulkan-runtime` 的单测 `the_readme_states_the_floor` / `the_floor_profile_states_exactly_the_floor` 强制要求 `floor.rs` 全局常量（`TEXTURES = 65,536`、`LEVEL_ELEMENTS = 65,536`、`SAMPLER_ELEMENTS = 8,000`）与 `README.md` 及 `profiles/vk12-bare.json` 一字不差；同时 `one_path` 静态守卫禁止运行时内部读环境变量。
+   - 因此保持 `link.rs` 的 `IDENTITY_TEXTURES = 65,536` 与 `floor.rs` 全局常量完全不变（`WindowServer` 与客户端 100% 共享着色器缓存，默认 `compact_pools = false` 行为与上游逐字节一致）；在 `arrays.rs` 的 `Arrays::new_sized(..., compact)` 与 `Grants::with_sizes` 中按设备实例动态缩容：当 `options.compact_pools == true` 时，Set 1 描述符池采用 `COMPACT_TEXTURES = 4,096`、`COMPACT_LEVEL_ELEMENTS = 2,048`、`COMPACT_SAMPLER_ELEMENTS = 4,500`，使客户端单进程描述符池从 **28.0 MB** 直降至约 **1.65 MB**（初始化 `fill_sized()` 写脏量同步缩减约 94%），桥侧 `NativeMetalBridge.rs` 通过新增的 `Device::index_range(class)` 按实际容量（`1..4,096`）授权索引池。
 2. **保留 `WindowServer` 高吞吐池，仅对非合成器客户端启用紧凑池（`DeviceOptions::compact_pools`）**：
    - 在 `metal2vulkan_runtime::DeviceOptions` 新增 `pub compact_pools: bool`（默认 `false`，保持合成器与现有单元测试默认行为不变）。
    - 前端在 `native_bridge_metal_open` 中对 `!nativeIsRenderServer() && !getenv("NATIVE_METAL_FULL_POOLS")` 置 `nmb_device_set_compact_pools(true)`：
@@ -43,16 +43,15 @@
 
 ## 4. 任务拆分与验证步骤
 
-### Task 1：`metal2vulkan` 补丁（描述符规模收口 + `compact_pools` + `wait_until_gpu_completed`）
+### Task 1：`metal2vulkan` 补丁（实例级紧凑描述符池 + `compact_pools` + `wait_until_gpu_completed`）
 - **改动文件**（打包为 `UniXNU/drivers/AdrenoMetal/bridge/patches/runtime-compact-client-pools-and-gpu-wait.patch`，并在 `UniXNU/scripts/build-adreno-metal-bridge.py` 的 `PATCHES` 注册）：
-  - `crates/metal2vulkan/src/pipeline/link.rs`：`IDENTITY_TEXTURES` `65_536 -> 8_192`。
-  - `crates/metal2vulkan-runtime/src/floor.rs`：`TEXTURES` `65_536 -> 8_192`、`LEVEL_ELEMENTS` `65_536 -> 4_096`、`SAMPLER_VARIANTS` `4_000 -> 1_000`。
-  - `crates/metal2vulkan-runtime/src/device.rs`：`DeviceOptions` 增加 `pub compact_pools: bool`，透传给 `Pool::new`、`Work::new`、`Ring::new` 与 `memory::stock`。
+  - `crates/metal2vulkan-runtime/src/arrays.rs` & `texture.rs`：`Arrays::new_sized(..., compact)` 与 `Grants::with_sizes` 在 `compact=true` 时采用 `(4_096, 2_048, 4_500)` 描述符数组规模，`write_second` / `second_resource_id` 按实例 `arrays.textures` 偏移。
+  - `crates/metal2vulkan-runtime/src/device.rs`：`DeviceOptions` 增加 `pub compact_pools: bool`，新增 `Device::index_range(class)`，透传给 `Arrays::new_sized`、`Pool::new`、`Work::new`、`Ring::new` 与 `memory::stock`。
   - `crates/metal2vulkan-runtime/src/memory.rs`：`Pool` 持有 `unit_len` 与 `compact`；紧凑模式下 `unit_len = 2 MiB`，`stock()` 跳过预造，`run()` 不维持空闲 `whole` 备用块。
   - `crates/metal2vulkan-runtime/src/staging.rs` & `submit.rs`：`Work` 持有 `staging_len`（默认 `16 MiB`，紧凑模式 `2 MiB`），紧凑模式下 `Pool::new` 不预置 `asked[StagingRegion]`，首次 `stage()` 按需创建。
   - `crates/metal2vulkan-runtime/src/ring.rs`：`Ring` 按 `compact` 选择块长（`2 MiB` vs `512 KiB`）与 `spare`（`32` vs `2`）。
   - `crates/metal2vulkan-runtime/src/command.rs` & `submit.rs`：记录 `submitted_value` 并实现 `CommandBuffer::wait_until_gpu_completed(&self)`。
-  - `crates/metal2vulkan-runtime/src/tests/{floor.rs,arrays.rs,null_descriptor.rs}`：将写死的 `65_536`/`8000` 对齐常量表达式，新增 `compact_pools` 与 `wait_until_gpu_completed` 单元测试。
+  - `crates/metal2vulkan-runtime/src/tests/arrays.rs`：新增 `compact_grants_bound_textures_by_compact_capacity` 单元测试。
 
 ### Task 2：`AdrenoMetal` 桥与前端同步及主机回归测试
 - **改动文件**：

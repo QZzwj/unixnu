@@ -109,20 +109,25 @@ PLIST
 #!/bin/sh
 CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 DATA_DIR="$HOME/Library/Application Support/AppleMusicWebApp"
+APP_URL="${APPLE_MUSIC_WEB_URL:-https://beta.music.apple.com/}"
 for pwa in \
     "$HOME/Applications/Chrome Apps.localized/Apple Music.app" \
     "$HOME/Applications/Chrome Apps.localized/Music.app"
 do
     if [ -d "$pwa" ]; then
-        exec /usr/bin/open -a "$pwa"
+        exec /usr/bin/open -a "$pwa" --args --ignore-gpu-blocklist --use-angle=metal
     fi
 done
 mkdir -p "$DATA_DIR"
 nohup "$CHROME_BIN" \
     --user-data-dir="$DATA_DIR" \
-    --app="https://music.apple.com/" \
+    --app="$APP_URL" \
+    --ignore-gpu-blocklist \
+    --use-angle=metal \
+    --enable-gpu-rasterization \
     --no-first-run \
     --no-default-browser-check \
+    --window-size=1280,820 \
     >/dev/null 2>&1 &
 exit 0
 LAUNCHER
