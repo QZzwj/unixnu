@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-27 22:58
+更新时间：2026-11-28 00:0x
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -16,10 +16,23 @@
        - P12 已修好：加密整曲取到 Widevine 许可证并放过 30 秒。
        - 但用户点歌**整首没声音**（P13）：边车在 CDP 超时或异常时杀掉 Chrome，正在加载的 `load_play` 丢了，也没人重发。
        - 手动播放时**歌词上下横跳**（P14）：MusicKit 的时钟只有整秒，桥接按 0.22 s 阈值反复拉回。
-       - 两项根因都已定位，**代码没改**，等用户定修法。
+       - 两项根因都已定位，已在 `cd49` 修复（见下一条，**Not run on hardware**）。
        - 取证时在平板上点播了 3 次《aLIEz》（每次结束都发了 `stop`），还 SIGTERM 过一次边车的 Chrome（`1425`，边车随后自己起了 `2202`）。
-   - **最新镜像 `cd48`**（溯源 `UniXNU/out/provenance/cd48.json`、`cd48-images.json`）：
-     - 主镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd48-oc.img`**：SHA-256 `0b5d5cc3…`，载荷 `38765dd8…`（**On hardware 运行中**）。
+   - **最新镜像 `cd49`（修 P13 点歌整首无声、P14 歌词横跳；2026-11-27 23:33–23:52 构建，Not run on hardware）**：
+     - 溯源 `UniXNU/out/provenance/cd49.json`、`cd49-images.json`；构建日志 `UniXNU/out/build-logs/cd49-build.log`（构建时的 HEAD 是 `f88c76d`）。
+     - 主镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd49-oc.img`**：SHA-256 `39e92727bbbb309b015102c124eb1e3020c7f58081836b7d3bb81b52352f0a67`，载荷 `9321b95a…`。参数同 `cd48-oc`：`--arg enable-jobs=com.openssh.sshd --arg gpu-owned-coherent=1`。
+     - 60 Hz 对照 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd49-oc-60hz.img`**：SHA-256 `3e53239168f5b13dce94b8a12c29fb122d787f486696a630cceb4658113b6c28`，载荷 `c268e42c…`。
+     - 内核与 `cd47`/`cd48` 相同（`e30d4097`，备份沿用 `kernel.macho.cd47-e30d4097`）。基础载荷 `b21e8252…`（只读备份 `payload.cd49-base.img`）。Data 种子仍是 `39f9ad3f`，固件段仍是 `e8c690a1`。
+     - 载荷里 Music 桥接的 CDHash 为 `b1b5abce…`（dylib `4e197032…`）、边车 `7d3cf5ab…`，都和按 `f88c76d` 重编的结果逐字节一致；LaunchAgent `0c22df15…` 没变。
+     - 改动和审查经过见下方 `cd49` 条目。
+     - **上机要看**：
+       - 刚登录时连点几首，每首都有声音。
+       - 歌词不再横跳。
+       - 暂停、拖动、切歌后与 Music 同步。
+       - 边车日志 `~/Library/Application Support/UniXNUMusicSidecar/sidecar.log` 里没有 `teardown`，有 `load ok`；`/v1/state` 的 `last_error` 为空。
+       - 顺带核对 `gpu-build.json` 仍为 `622cae3e…`/`4380e97a…`。
+   - **上一版镜像 `cd48`**（溯源 `UniXNU/out/provenance/cd48.json`、`cd48-images.json`）：
+     - 主镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd48-oc.img`**：SHA-256 `0b5d5cc3…`，载荷 `38765dd8…`（On hardware，平板上还在跑；暴露了 P13、P14）。
      - 60 Hz 对照 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd48-oc-60hz.img`**：SHA-256 `e5a14180…`，载荷 `24f24d14…`（**Not run on hardware**）。
      - 内核与 `cd47` 相同（`e30d4097`），只换了载荷里的 Music 桥接 dylib（CDHash `4022e23b…`）和边车脚本。
    - **上一版镜像 `cd47`**（溯源 `UniXNU/out/provenance/cd47.json`、`cd47-images.json`）：
@@ -1085,6 +1098,46 @@
       - 桥接每 250 ms 比一次，差超过 0.22 s 就把本地时钟拉到边车时间。
       - 主机模拟：60 s 内校准 218 次，其中向后 158 次。
     - **探针脚本**：`scripts/tablet-music-sidecar-probe.py`（会出声）、`scripts/tablet-music-clock-probe.py`（只读）、`scripts/music-clock-sync-sim.py`（主机）。
+- **`cd49`：修 P13（点歌整首无声）和 P14（歌词横跳）（2026-11-27 23:0x–2026-11-28 00:0x，Not run on hardware）**：
+  - **起因**：用户要求"两个一起修，构建 cd49"。计划见 [`docs/superpowers/plans/2026-11-27-music-sidecar-reliability-and-lyric-clock.md`](docs/superpowers/plans/2026-11-27-music-sidecar-reliability-and-lyric-clock.md)。
+  - **查重**：
+    - `UniXNU` 全部分支 `git log --all -S` 查 `currentPlaybackTime`、`unixnu-music-sidecar`、`__unixnuLoad`，只有我们自己的 `11bc021`、`7179e43`。
+    - `gh search prs --owner UniXNU` 查 `MusicKit currentPlaybackTime`、`music sidecar`、`Widevine`，都是 0。
+    - 查过，没有。
+  - **`UniXNU` 本地 `main` 的提交**：
+    1. `e45fab8`：边车报媒体元素的小数时钟，以及取样时刻 `time_sampled_at`。
+    2. `11b213e`：CDP 单次超时或异常只断开 WebSocket、重连回同一个页面，连续 5 次轮询失败才重启 Chrome。`setQueue` 改成异步发起，结果从 `window.__unixnuLoad` 读。冷启动等文档提交，不再导航回根地址。加了日志 `sidecar.log`，`last_error` 不被轮询清掉。
+    3. `f05676b`：页面丢了曲目以后，`play`/`seek` 按估算位置重放。
+    4. `6386185`：桥接按取样时刻外推，差 0.6 s 以上才校准，校准后给 1 s 宽限。边车曲目对不上超过 10 s 就重发 `load_play`。
+    5. `d0c0d04`、`f88c76d`：第 1 轮审查的修复。轮询脚本漏了 `load` 字段（只有假页面有）；拆毁之后由工作线程拉起并重放；加载中报 `loading`、同曲 `load_play` 不重启加载；加载中的暂停、拖动交给页面；Chrome 不可用时命令意图不丢；按 Chrome 校正估算位置；取样时刻改由页面给；工作线程不会被异常打死；桥接在主线程复核重发条件。
+    6. `3dca595`：第 2 轮审查的修复，**不在 `cd49` 里**，下一版带上。
+       - 加载收尾时到达的暂停、拖动也能生效；`stop` 能取消进行中的加载；被新加载取代的旧加载什么都不做（在 node 里用假 MusicKit 跑真脚本验证过，旧脚本在同一场景下仍在播放）。
+       - 恢复要求 30 s 内有桥接联络、且已登录：Music 退出后不会再拉起 Chrome，也不会反复弹登录窗。
+       - 桥接失联时暂停隐藏页面；空闲拆毁不算想播放；超过曲长不重放。
+       - 会话反复丢失时退避，只在加载成功后才清零。
+       - 发起加载超时、但页面已经开始加载时，由轮询接手。
+  - **主机验证（当回合实跑）**：
+    - `f88c76d`：`tests/macos` 77、`tests/build` 46、`local-tools/tests` 110，`check-unixnu.py` PASS。
+    - `3dca595`：边车和桥接测试共 32 项，在 Python 3.13 和平板用的 CLT Python 3.9.6 上都通过。
+    - 变异检查：
+      - 阈值改回 0.22 s，时钟仿真在整秒时钟下 60 s 内校准 46 次，测试失败。
+      - 用 `d0c0d04` 的旧加载脚本跑"加载收尾时暂停"的场景，最后仍在播放，测试失败。
+  - **两轮独立审查**：子代理只读审查。
+    - 第 1 轮：阻断 2 项、其他 7 项。
+    - 第 2 轮：没有阻断，应修 6 项、小问题 3 项。
+    - 每条都对照代码核对过才改。
+  - **构建**：
+    - 23:33:28–23:38:53，`./unixnu build kernel payload --os macos-27 --data-ramdisk <output>/runtime/data.dbr`，退出码 0，日志里没有 error 或 warning，不需要 sudo。OS 映像只读挂在会话 scratchpad 下，构建完已卸载。
+    - 更早一次构建（23:17–23:22）用的是第 1 轮审查前的代码，作废，日志留作 `cd49-build.pre-review.log`。
+  - **同一工作树里另有会话在改 GPU**：
+    - 23:47 起，`UniXNU` 工作树里出现了别的会话未提交的 GPU 改动：
+      - `drivers/AdrenoMetal`、`drivers/Adreno740` 的工作区文件；
+      - `scripts/build-adreno-metal-bridge.py`（回移 steelbrain `e42fc0cc`、`3668435c`、`a473ab8c`）；
+      - `patches/mesa/turnip-skip-invisible-tiles-and-clip-render-area.patch`。
+    - 这些都不是本会话改的，我没有动。
+    - 它们出现在构建结束（23:38:53）之后，所以 `cd49` 不含它们，证据有两条：内核与 `cd47` 逐字节相同；载荷里的边车哈希等于 `f88c76d` 已提交的版本。
+    - `cd49.json` 和 `cd49-images.json` 是事后记录的，"未提交文件"一栏会列出它们（以及当时还没提交的 `3dca595` 两个文件），以本条说明为准。
+    - 因为这些改动还没提交，`3dca595` 没有重新构建进 `cd49`。等那边的 GPU 改动提交或撤走、工作树干净了，再构建下一版。
 - **为什么超内存上限没用 swap（2026-11-27，`cd44` 上取证，On hardware）**：超的是每进程的 footprint 预算，压缩或换出的页仍算在里面，swap 本来就帮不上；超出的是 GPU 驱动映射、驻留的 IOKit 内存，不能压缩也不能换出；整机还没到要 swap 的程度：`vm_compressor_mode` 4（压缩加 swap）、最多 5 个 swap 文件，压缩器 13,633/169,622 段，可用页约 1.7 GB（`memorystatus_level` 17%），`swapouts=0`、`vm.swapusage` 0，7 天日志里没建过 swap 文件。`vm.swapfileprefix` 是 `/System/Volumes/VM/swapfile`，落在 Data 卷上（可写，剩 192 GiB），`dynamic_pager` 跑过一次、退出码 0。真需要时能不能建出 swap 文件：理论上可以，没触发过，未验证。`hw.memsize` 10,141,614,080（9.44 GiB），页大小 4 KiB。
 - **问题处理与问题记录（2026-11-27 13:05 补充根因定位与分级方案）**：这两天的问题（P1–P9）汇总在 [`docs/issues/2026-11-27-issue-tracker.md`](docs/issues/2026-11-27-issue-tracker.md)，已完成未定位项的源码级对账并写入该文档：① **P5** 每图形进程 63–81.5 MB `IOKit` 常驻内存已逐字节对账到 `metal2vulkan-runtime` 四个池（`arrays.rs` 28 MB bindless 描述符池、`staging.rs` 16 MB 上传环、`memory.rs` 16 MB×2 `Shared` 池首块与备用整块、`ring.rs` 2 MB×2 参数环）叠加 `Adreno740` `prepare()` 全量 wire（另有 16–32 MB `Private` 隐藏锁页）；② **P4** 照片滚动不刷新定位到 `Tungsten` 设 `presentsWithTransaction=YES` 走 `waitUntilScheduled` + `[drawable present]`，绕过了 `presentDrawable:` 的完成回调，无内核 `IOSurface` 栅栏下 `waitUntilScheduled` 提前放行未画完的帧；③ **P7** 定位到 `ReportMemoryException` + `vsync=120` 合成节拍与 `fb-gpu=1` `NBWaitInFlight` + P5 内存压缩抖动三层叠加；④ **P8** 绿块定位到全零 NV12 转 RGB 恒为纯绿（HLS 动态背景视频走 `QcomIris/VtHost.cpp` 空缓冲与静态图 `'&8f0'` 压缩格式两条链路）；⑤ **`cd45` 补丁代码审查通过**，待启动 `cd45-music` 上机实测。
 - **`cd40` A1+ 代码审查（2026-11-27，Claude，没参与实现）**：[`docs/superpowers/specs/2026-11-27-keybag-a1plus-code-review.md`](docs/superpowers/specs/2026-11-27-keybag-a1plus-code-review.md)。没有挡上机的代码错误；macOS 默认开启在编出的 `KeyStoreProbe.o` 里核实，两个主机测试重跑通过。**设计缺口**：`authorization_la`/`_lacont`/`screensaver_la` 等 PAM 链要求 `pam_aks`，它跑 `lastatus <uid>`，状态须为 0 或 7；`cd39` 上实测 `lastatus 501` 为 `501:3`、退出码 1，A1+ 不改变这一点。如果目标对话框用的是这类链，A1+ 修不好；上机看 `Verifying user … using PAM service:` 日志确认。另有风险：别的进程（如 `securityd`）按用户句柄查到 `NotFound`，上机看 `kern.unixnu_aks_diag` 的调用方 pid、试钥匙串。三个只影响诊断的小问题留到下次改内核时修。
