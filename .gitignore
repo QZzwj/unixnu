@@ -11,6 +11,7 @@
 /out/
 /data/
 /local/
+/video/
 unixnu.local.toml
 *.img
 *.dbr
