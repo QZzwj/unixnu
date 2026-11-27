@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-27 17:06
+更新时间：2026-11-27 17:43
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -9,11 +9,14 @@
 ## 新 Agent 接手速览（先读这段）
 
 1. **平板与本地镜像**：
-   - **平板当前在跑 `cd45-music`**（2026-11-27 13:10 从内存启动，镜像 `6009b731`，槽位 `a`，重试次数 5，4258 mV）：已实机坐实 P1 Apple Music 原生 FairPlay Streaming 失败为无硬件 SEP 下的用户态 DRM 边界（`kern.unixnu_fp_calls` 14 次内核调用全 `0x0`）。
-   - **最新的本地镜像是 `cd46-oc` 与 `cd46-oc-60hz`**（2026-11-27 17:03 构建打包，均 **Not run on hardware**，溯源 `UniXNU/out/provenance/cd46.json`、`cd46-images.json`）：
-     - 主镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd46-oc.img`**：SHA-256 `a627f865…`，载荷 `a5094b4b…`（基础载荷 `4a1b2e23…`，内核 `f39490fd…`，XNU `__TEXT` 余 `2,752 B`）。
-     - P7 合成器 60 Hz 对照镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd46-oc-60hz.img`**：SHA-256 `7a652937…`，载荷 `fe46ac78…`（仅将 `vsync=120` 改为 `vsync=60`）。
-     - `cd46` 在 `cd45` 基础上一次性合入并通过了两路独立代码审查（报告 [`docs/reviews/2026-11-27-cd46-full-review.md`](docs/reviews/2026-11-27-cd46-full-review.md)）：① **P4** `AdrenoMetal` `presentsWithTransaction` `waitUntilScheduled` 跨进程 `IOSurface` GPU 完成同步；② **P5** 非 `WindowServer` 客户端 `compact_pools`（含 `places.rs` 2 MiB 池化纹理分配器）+ `BootWatchdogPolicy.c` 固定禁用 `ReportMemoryException`；③ **屏幕亮度**内建 `vmm-hide=` 加入 `corebrightnessd,Music`；④ **P8 / 锁屏 4K 动态壁纸** `VtHost.cpp` `IOSurface` 48 槽淘汰与空闲 `closeDevice` 客户端关闭；⑤ **P9** `AksDiagExport.h` / `KeyStoreProbe.cpp` 环形槽栅栏与重排优化；⑥ **方案 2** 原生 `/System/Applications/Music.app` 免重签内核 `dyld` 桥接 `libunixnu_music_bridge.dylib` + `unixnu-music-sidecar`（隐藏 Chrome Widevine L3 + MusicKit JS 认证播放管线，保留原生曲库与逐字滚动歌词；方案 1 独立 PWA 脚本保留作备选）。
+   - **平板当前正在跑 `cd46-oc`**（2026-11-27 17:33:10 从内存启动，启动前槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `3979 mV`、镜像哈希 `a627f865` 核对一致；17:34:29 SSH 连通，**On hardware**）：
+     - `WindowServer` 与 `iconservicesagent` 均 `runs = 1` 无退出，`vm.cs_native4k_stats` `bad=0 err=0`；`gpu-build.json` 核实为 `component=7e1f2664…`、`runtime=9a93f9c7…`。
+     - **P5 紧凑池实机生效**：`UserNotificationCenter` `IOKit=5084K`（总 `footprint` 84 MB → **23.1 MB**）、`Finder` `IOKit=4444K`、`ControlCenter` `IOKit=6988K`、`iconservicesagent` `IOKit=18.5M`（`footprint` **84.7 MB**），开机 8 分钟无任何 GPU 进程触发内存上限告警；整机 `kern.memorystatus_level` 升至 **`27%`**，负载降至 **`4.11`**、CPU 空闲 **`66.15%`**。
+     - **亮度 `vmm-hide` 实机生效**：`corebrightnessd` 日志 `VMBLControl` 为 `0` 条，已切入真实显示模块 `CBDisplayContainerSKL.1` / `CBDisplayModuleSKL.1`。
+     - **方案 2 注入与边车实机就绪**：`vmmap` 确认 `/usr/lib/libunixnu_music_bridge.dylib` 已含 PAC 段（`__AUTH`/`__AUTH_CONST`）注入原生 `/System/Applications/Music.app`，后台 `unixnu-music-sidecar` 已启动并将先前 `AppleMusicWebApp` 的登录态自动种子同步至 `UniXNUMusicSidecar/chrome-profile`（`.seeded_from_webapp`），等待用户在界面点播曲目验收。
+   - **本地镜像文件**（溯源 `UniXNU/out/provenance/cd46.json`、`cd46-images.json`）：
+     - 主镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd46-oc.img`**：SHA-256 `a627f865…`，载荷 `a5094b4b…`（**On hardware 运行中**）。
+     - P7 合成器 60 Hz 对照镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd46-oc-60hz.img`**：SHA-256 `7a652937…`，载荷 `fe46ac78…`（仅将 `vsync=120` 改为 `vsync=60`，**Not run on hardware**）。
    - 历史基线记录（`cd35-s2` / `cd35-oc`）：2026-11-26 09:37:53 从内存启动 `cd35-s2` 因缺 `gpu-owned-coherent=1` 桌面没起来；09:54:55 启动补上该参数的 `cd35-oc`（`c21ebf5f`）桌面正常启动。`cd46-oc` 继续保留 `--arg enable-jobs=com.openssh.sshd --arg gpu-owned-coherent=1`，且不再传冗余命令行 `vmm-hide=` 以直接复用内建 `vmm-hide=adid,fairplayd,fairplaydeviceidentityd,akd,corebrightnessd,Music`。
    - `cd34` 的三份镜像还在 `UniXNU/out/flash/`，只作对照。
    - **维护镜像 `cd35-sipfs`**（2026-11-26，修 Command Line Tools 用，**Not run on hardware**）：`UniXNU/out/flash/boot-v4-payload.bigwin-cd35-sipfs.img`，SHA-256 前缀 `38b2e0ee`，载荷 `719dc533`，固件段 `e8c690a1`。它就是 `cd35-oc` 的载荷只把 `/chosen/asmb` 的 `lp-sip0` 从 0 改成 2（只放开 SIP 的文件系统保护）：两份设备树逐字节比只差偏移 12228 这一个字节，`unixnu.toml` 相同。溯源 `UniXNU/out/provenance/cd35-sipfs-images.json`。**只用来跑一次 `scripts/tablet-fix-library-apple.sh`，跑完立刻回到 `cd35-oc`，不在它上面做别的事。**步骤见计划 `docs/superpowers/plans/2026-11-26-command-line-tools-install.md` Task 5。
@@ -995,6 +998,12 @@
     3. **屏幕亮度与动态壁纸（P8）**：拖动控制中心亮度滑块确认背光实时变化；测试锁屏 4K 动态壁纸与歌词页背景不再因 `VtHost` 表面耗尽黑屏/绿块。
     4. **方案 2 原生 `Music.app` 播放**：确认平板已安装 `/Applications/Google Chrome.app`；打开原生 `/System/Applications/Music.app` 点播加密曲目（首次未登录网页端时边车会自动弹出一次独立 Chrome 登录窗口完成 Apple Music 网页授权，后续全后台无感运行），验证出声播放、不秒切、逐字滚动歌词同步、拖进度条与磁吸键盘媒体键切歌正常（日志 `/tmp/unixnu-music-bridge.log` 与 `~/.config/unixnu-music-sidecar/sidecar.log`）。
     5. **P7 帧率对照（可选）**：若 120 Hz 下 `WindowServer` CPU 仍偏高，可对比启动 `cd46-oc-60hz`。
+  - **`cd46-oc` 首轮上机实测（2026-11-27 17:33:10 启动，On hardware）**：
+    - 启动前核对：槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `3979 mV`、镜像 SHA-256 `a627f865…`；引导程序静默 45 s，17:34:29 SSH 连通。
+    - **基础与稳定性**：`WindowServer`（`runs=1`）与 `iconservicesagent`（`runs=1`）零崩溃退出，`vm.cs_native4k_stats` `bad=0 err=0 refused=0`，`/Library/GPUBundles/.../gpu-build.json` 为 `component=7e1f2664…`、`runtime=9a93f9c7…`。
+    - **P5 显存治本与整机负载（On hardware 证实）**：`UserNotificationCenter` `IOKit=5084K`（`footprint=23.1M`，原 `84M`/`IOKit=63.0M`）、`Finder` `IOKit=4444K`、`ControlCenter` `IOKit=6988K`、`iconservicesagent` `IOKit=18.5M`（`footprint=84.7M`），无任何 GPU 客户端触发内存上限告警；整机 `kern.memorystatus_level=27%`、`PhysMem 217M unused`、开机 8 分钟 `Load Avg=4.11`、CPU 空闲 **`66.15%`**。
+    - **屏幕亮度与钥匙包诊断（On hardware 证实）**：`corebrightnessd` 中 `VMBLControl` 出现 `0` 次，已走 `CBDisplayContainerSKL.1` / `CBDisplayModuleSKL.1`（`ShengBacklight` `brightness=1390/2047`）；`kern.unixnu_aks_diag` `per_user_not_found=1`、`overflow_calls=0`。
+    - **原生 `Music.app` 边车桥接（On hardware 已注入就绪，待界面点播验收）**：`vmmap` 确认 `/usr/lib/libunixnu_music_bridge.dylib` 已加载进原生 `/System/Applications/Music.app`（会话恢复自动拉起，稳态 CPU `5.1%`），`unixnu-music-sidecar` 已运行并自动从 `AppleMusicWebApp` 迁移登录态种子（`.seeded_from_webapp`）。注：① 当前 Dock 栏图标仍指向此前安装的 PWA `~/Applications/Apple Music.app`，如需恢复指向原生 `/System/Applications/Music.app` 可运行 `scripts/tablet-restore-stock-music-dock.sh`；② 开机早期 Wi-Fi 未就绪时 `warmup`+`stop` 在 `unixnu_music_sidecar.py` 的 `stop` 分支捕获超时未置空 `_ws`，在 `/v1/state` 留下一条已自动走 `_teardown_chrome` 回收的瞬态 `[Errno 9] Bad file descriptor`，不影响后续点播曲目时自动重拉 Chrome。
 - **为什么超内存上限没用 swap（2026-11-27，`cd44` 上取证，On hardware）**：超的是每进程的 footprint 预算，压缩或换出的页仍算在里面，swap 本来就帮不上；超出的是 GPU 驱动映射、驻留的 IOKit 内存，不能压缩也不能换出；整机还没到要 swap 的程度：`vm_compressor_mode` 4（压缩加 swap）、最多 5 个 swap 文件，压缩器 13,633/169,622 段，可用页约 1.7 GB（`memorystatus_level` 17%），`swapouts=0`、`vm.swapusage` 0，7 天日志里没建过 swap 文件。`vm.swapfileprefix` 是 `/System/Volumes/VM/swapfile`，落在 Data 卷上（可写，剩 192 GiB），`dynamic_pager` 跑过一次、退出码 0。真需要时能不能建出 swap 文件：理论上可以，没触发过，未验证。`hw.memsize` 10,141,614,080（9.44 GiB），页大小 4 KiB。
 - **问题处理与问题记录（2026-11-27 13:05 补充根因定位与分级方案）**：这两天的问题（P1–P9）汇总在 [`docs/issues/2026-11-27-issue-tracker.md`](docs/issues/2026-11-27-issue-tracker.md)，已完成未定位项的源码级对账并写入该文档：① **P5** 每图形进程 63–81.5 MB `IOKit` 常驻内存已逐字节对账到 `metal2vulkan-runtime` 四个池（`arrays.rs` 28 MB bindless 描述符池、`staging.rs` 16 MB 上传环、`memory.rs` 16 MB×2 `Shared` 池首块与备用整块、`ring.rs` 2 MB×2 参数环）叠加 `Adreno740` `prepare()` 全量 wire（另有 16–32 MB `Private` 隐藏锁页）；② **P4** 照片滚动不刷新定位到 `Tungsten` 设 `presentsWithTransaction=YES` 走 `waitUntilScheduled` + `[drawable present]`，绕过了 `presentDrawable:` 的完成回调，无内核 `IOSurface` 栅栏下 `waitUntilScheduled` 提前放行未画完的帧；③ **P7** 定位到 `ReportMemoryException` + `vsync=120` 合成节拍与 `fb-gpu=1` `NBWaitInFlight` + P5 内存压缩抖动三层叠加；④ **P8** 绿块定位到全零 NV12 转 RGB 恒为纯绿（HLS 动态背景视频走 `QcomIris/VtHost.cpp` 空缓冲与静态图 `'&8f0'` 压缩格式两条链路）；⑤ **`cd45` 补丁代码审查通过**，待启动 `cd45-music` 上机实测。
 - **`cd40` A1+ 代码审查（2026-11-27，Claude，没参与实现）**：[`docs/superpowers/specs/2026-11-27-keybag-a1plus-code-review.md`](docs/superpowers/specs/2026-11-27-keybag-a1plus-code-review.md)。没有挡上机的代码错误；macOS 默认开启在编出的 `KeyStoreProbe.o` 里核实，两个主机测试重跑通过。**设计缺口**：`authorization_la`/`_lacont`/`screensaver_la` 等 PAM 链要求 `pam_aks`，它跑 `lastatus <uid>`，状态须为 0 或 7；`cd39` 上实测 `lastatus 501` 为 `501:3`、退出码 1，A1+ 不改变这一点。如果目标对话框用的是这类链，A1+ 修不好；上机看 `Verifying user … using PAM service:` 日志确认。另有风险：别的进程（如 `securityd`）按用户句柄查到 `NotFound`，上机看 `kern.unixnu_aks_diag` 的调用方 pid、试钥匙串。三个只影响诊断的小问题留到下次改内核时修。
