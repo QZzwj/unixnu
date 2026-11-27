@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-28 00:5x（`cd50-oc` 已上机）
+更新时间：2026-11-28 01:1x（`cd50-oc` 在机上运行；`cd51-perf-oc` CPU/GPU/WindowServer/Swap 优化镜像已构建，Not run on hardware）
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -43,6 +43,20 @@
        - 手动播放时**歌词上下横跳**（P14）：MusicKit 的时钟只有整秒，桥接按 0.22 s 阈值反复拉回。
        - 两项根因都已定位，已在 `cd49` 修复（见下一条，**Not run on hardware**）。
        - 取证时在平板上点播了 3 次《aLIEz》（每次结束都发了 `stop`），还 SIGTERM 过一次边车的 Chrome（`1425`，边车随后自己起了 `2202`）。
+   - **最新性能与 Swap 整合镜像 `cd51-perf-oc`（P6 Swap 解除阻塞 + P7 CPU/GPU/WindowServer/Touch 全栈优化，基于 `cd50` `dc90168` 叠加；2026-11-28 01:07–01:09 构建，Not run on hardware，等用户当次明确同意后再 `fastboot boot`）**：
+     - 溯源 `UniXNU/out/provenance/cd51-perf.json`、`cd51-perf-images.json`；构建日志 `UniXNU/out/build-logs/cd51-perf-build.log`（`./unixnu build kernel payload --os macos-27`，退出码 0，OS 映像已卸载）。
+     - 主镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd51-perf-oc.img`**：`210907136` 字节，SHA-256 `07a6851040f6ef23eb5736df3b86cd98f24a80780aaa4acd4b0ed4119667eb1d`（`bootimg-contents.py --payload` 核对一致）；变体载荷 `payload.cd51-perf-oc.img` SHA-256 `9161d7e7f3691b16aa891c2e45d166dcb19e48d31de8eaef861a5b749975473e`（只读基础备份 `payload.cd51-perf-base.img`），内核参数包含 `enable-jobs=com.openssh.sshd gpu-owned-coherent=1 vsync=120 ca-free-wakeup=1 log=1 vm_compression_limit=655360`，去掉 `vsync-fixed=1` 与 `log-gpu=1`。
+     - 构建指纹：内核 `kernel.macho` SHA-256 `5c2d52cee59d516d2261218d69c9cd1fbfd184b68336dadf90b7fb35d81e7815`（只读备份 `kernel.macho.cd51-perf-5c2d52ce`；`mapping_complete=true`、`missing={}`、`stubbed={}`、`adreno_abi_sha256` 匹配 `NativeAdrenoABI.h` `e7ab9596…`）；XNU 段余量 `__TEXT` `0x1da548`（距 `0x1db000` 余 `2,744 B`）、`__DATA` `0x284000`（`__data+__lock_grp` `0x480e0` 距 `0x4c000` 余 `16,160 B`，`__bss` `0x2827c8` 距 `0x284000` 余 `6,200 B`）；内核符号 `_native_adreno_maint_all`、`_native_adreno_register_fence_listener`、`_native_legacy_panel_off` 均已就位；`gpu-build.json` 为 `component=34eab5542a574974606139d5e7fc7af06f926dc2`、`runtime=4bde6c72c9092ddf5b8753749ee5236e`、`turnip_uuid=3ad3e2311abf34ebbbb620fd96ca5ebc`。
+     - **6 仓库 14 个提交（全部为用户身份、零 AI 署名、9 个本机根卷策略文件未动）**：
+       - `UniXNU/drivers/Adreno740`（`local/owned-map-on-2962e28`）：`3f3a1a4e`（按需导入缓存维护 `mode=1/2/3`，`mode=2` DPU 扫出免 CPU 刷缓存，保留 `gpu-maint-all=1` 回退、`NativeAdrenoAbiMaxBuffers=160`）、`b31df529`（无锁 fence 退休回调钩子 `_native_adreno_register_fence_listener`）、`09eaa877`（`wait()` 返回前先退休更早已完成 job，避免时间线缓存跳过早期 `mode=3` acquire）。
+       - `UniXNU/drivers/GopFramebuffer`（`main`）：`34c7f030`（GPU fence 事件驱动直扫翻转并导出 `_native_legacy_panel_off`）、`2424a169`（`startDirect` 失败清 `latchTimer`、保持 `fenceObservedWord` 单调递增）。
+       - `UniXNU/drivers/AdrenoMetal`（`local/hdr-argument-encoder-on-9a002b7`）：`34eab554`（前端按用途/读回/seed 变化分类 `IOSurface` 导入模式，保留 `NATIVE_METAL_RW_IMPORTS=1` 回退；事件驱动缓存落盘与 `metal2vulkan` runtime-v2 唤醒/性能回移）。
+       - `UniXNU-sheng/drivers/ShengHidInput`（`main`）：`45423f49`（空闲零触点快路径跳过多余通知，保留 Tip-Up 抬指事件）。
+       - `UniXNU-sheng`（`main`）：`52401e9c`（`TouchProbe` 抑制 120 Hz 空发并弱引用 `native_legacy_panel_off` 息屏停 SPI DMA 读帧、推进 `ShengHidInput` 指针）、`17d5af2f`（空闲 GPU DCVS 降频轮询 16→100 ms、稳态 BootLog 2→30 s、`board.toml` 去 `vsync-fixed=1`/`log-gpu=1` 且 `vm_compression_limit=655360`）、`b7b7090a`（`GpuPowerProbe.cpp` 将 `gSubmit`/`gClient` 改为堆分配，从 `__DATA,__data` 回收 `17,960 B` 避免预链接撞 `com.apple.kec.Libm __DATA` `0x284000` 上限）。
+       - `UniXNU`（`main`）：`495da76f`（P6 `macos-jetsam-swap-policy.patch` 在 `CONFIG_JETSAM && XNU_TARGET_OS_OSX` 下按在核压缩池水线触发 `c_seg_swapout_enqueue()` 而非提前 jetsam 杀进程，保留 swap 耗尽 OOM 保护）、`82b0a806`（Turnip 28 补丁含按需导入/图块剪裁/时间线缓存 + `metal2vulkan-runtime` 补丁）、`018058bb`（推进 `Adreno740`/`GopFramebuffer`/`AdrenoMetal` 子模块指针）、`cd131da7`（更新 `local-tools/tests/test_window_layout.py` 适配 `vm_compression_limit=655360`）。
+     - **出处与参考**：借鉴并适配上游未合并 PR `UniXNU/Adreno740#31`、`UniXNU/UniXNU#306`、`UniXNU/AdrenoMetal#66`，回移 `steelbrain/metal2vulkan`（`e42fc0cc53`、`3668435cfb`、`a473ab8c92`），并参考 `brunostjohn/ios-on-switch-lmao` 的架构思路（`SwitchCompletionFlip`、有向 `IOSurface` 一致性维护、空闲触控门控）。
+     - **主机验证（全通过；未上机 / Not run on hardware）**：`Adreno740` ASan+UBSan 8/8；`GopFramebuffer` `check-fence-wait.py`/`check-console-handoff.py`/`Test/request-state.c`；`metal2vulkan-runtime` `cargo +1.98.0 test` 196 passed + 2 doc-tests；`adreno-metal-bridge` `cargo test --lib` 32 passed + `build-adreno-metal-bridge.py --target macos27 --check-only`（53 root imports）；Turnip hostsim（对接 `Adreno740` `09eaa877`）`vulkan_smoke` + `deferred_bo` 8/8 + `check-turnip-pipeline-cache-host.py` + `plugin_smoke` + `validate_recorded_patches`（28 补丁）；`UniXNU` `tests/macos` 84/84、`tests/build` 46/46、`local-tools/tests` 110/110、`check-unixnu.py`、`tests/codesign/test_text_fixup.py` 9/9；`UniXNU-sheng` 8 项主机检查（含 `check-touch-lid-host.py` 323 项、`check-touch-diag-export-host.py` 100 项、`check-boot-log-host.py`、`check-log-formats.py` 68 处）。
+     - **上机要看**：桌面/WindowServer/kernel_task 空闲与 120 Hz 滚动 CPU 占比、无撕裂/无花屏（异常可用 `gpu-maint-all=1` 或 `NATIVE_METAL_RW_IMPORTS=1` 对照）、息屏后触控 SPI/唤醒与亮屏恢复及抬指正常、重内存压力下 `vm.swapusage` 触发 `/System/Volumes/VM/swapfile*` 换出且无提前 jetsam 误杀，并同步复核 `cd50` 的 Music 修复。
    - **最新镜像 `cd50`（修 `cd49` 上机暴露的歌词校准循环和第一次点歌无声；2026-11-28 00:20–00:44 构建，Not run on hardware）**：
      - 溯源 `UniXNU/out/provenance/cd50.json`、`cd50-images.json`；构建日志 `UniXNU/out/build-logs/cd50-build.log`，前两次失败的尝试留作 `cd50-build.attempt1/2.log`。
      - 主镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd50-oc.img`**：SHA-256 `c32a724ce642ed221a942f1537be1234344819010e24209a0fa954b51fffcc32`，载荷 `d91ccbb5…`，参数同 `cd49-oc`。

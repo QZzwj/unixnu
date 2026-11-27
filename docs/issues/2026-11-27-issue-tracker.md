@@ -13,8 +13,8 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 | P3 | 照片一打开就闪退 | **已修复**（`cd43` 起） | `cd43`/`cd44` 上验证 |
 | P4 | 照片滚动不刷新，切换页面才刷新 | **已上机待手测**（`cd46-oc` 起已加载新插件，`cd48-oc` 保留） | `cd48-oc` 上运行中 |
 | P5 | `ReportMemoryException` 占用大量 CPU / 每进程多背 63–81 MB GPU 内存 | **已修复（On hardware）**：客户端 `IOKit` 降至 4.3–6.8 MB，GPU 进程零超限 | `cd46-oc` 上验证 |
-| P6 | 进程超内存上限后没有用 swap | 结论 | — |
-| P7 | 开机后整体很卡，`WindowServer` 长时间 85–100% | **明显缓解（On hardware）**：8 分钟负载降至 `4.11`、CPU 空闲 `66.15%`（另有 `60hz` 对照） | `cd46-oc` 上验证 |
+| P6 | 进程超内存上限后没有用 swap | **已处理待验（Not run on hardware）**：单进程预算结论不变；已修复 `CONFIG_JETSAM` 阻塞整机压缩池换出路径并收紧在核压缩上限至 2.5 GiB | `cd51-perf-oc`（待上机） |
+| P7 | 开机后整体很卡，`WindowServer` 长时间 85–100% | **已处理待验（Not run on hardware）**：`cd46-oc` 已缓解；`cd51-perf-oc` 补齐按需 `IOSurface` 缓存维护、fence 驱动直扫翻转、Turnip 图块剪裁、空闲/息屏触控与 DCVS/BootLog 节流、`m2v` 唤醒回移 | `cd51-perf-oc`（待上机） |
 | P8 | Music 歌词页绿块、偶发杂音（含锁屏 4K 动态壁纸黑屏） | **已上机待手测**（`VtHost.cpp` 修复已入 `cd46-oc`～`cd48-oc`） | `cd48-oc` 上运行中 |
 | P9 | 软件钥匙包 A1+ 的遗留项 | **已修复（On hardware）**：`kern.unixnu_aks_diag` `overflow_calls=0` 正常输出 | `cd46-oc` 上验证 |
 | P10 | Music 播放页动态模糊封面背景 1 秒内变纯黑 | **已上机待手测**（实机 A/B 验证 `nan=0`，`cd47-oc`/`cd48-oc` 已加载新插件 `622cae3e`） | `cd48-oc` 上运行中 |
@@ -104,6 +104,9 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
      - 7 天日志里一次都没有创建过 swap 文件。
   4. **真需要时 swap 文件能不能建出来**：路径 `/System/Volumes/VM/swapfile*` 落在 Data 卷上（与 `/System/Volumes/Data` 同一设备，可写，剩 192 GiB），`dynamic_pager` 开机跑过一次、正常退出。**理论上可以，但从没真正触发过，未验证。**
 - **附带事实**：内核看到的内存 `hw.memsize` 是 9.44 GiB（12 GiB 机器里内核管理的窗口），页大小 4 KiB。
+- **整机 Swap 路径阻塞修复（已编入 `cd51-perf-oc`，Not run on hardware）**：
+  - 进一步查实 XNU `vm_compressor.c` 在本机 `CONFIG_JETSAM` 构建配置下会在压缩器压力达到阈值时优先走 jetsam 杀进程而非触发 `c_seg_swapout_enqueue()`，且 `vm_compression_limit=1572864`（6 GiB）高于 9.44 GiB 窗口下的合理在核水线。
+  - **处理**：`UniXNU` `495da76f` 新增 `macos-jetsam-swap-policy.patch`，在 `CONFIG_JETSAM && XNU_TARGET_OS_OSX` 下按在核压缩池水线（`vm_compressor_incore_pool_high()`）允许入队换出，同时保留 swap 耗尽时的 OOM jetsam 保护；`UniXNU-sheng` `17d5af2f` 将 macOS `vm_compression_limit` 收紧至 `655360`（2.5 GiB）。已在 `cd51-perf-oc`（`07a68510`）完成内核编译、预链接与 `local-tools/tests` 110/110 回归，待上机验证高内存压力下的 `vm.swapusage`。
 
 ## P7 开机后整体很卡
 
@@ -113,7 +116,12 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
   1. **开机后台风暴（阶段性）**：`ReportMemoryException`（62% CPU，`cd45` 已禁）及钥匙包恢复后 `cloudd`/`nsurlsessiond`/`mds_stores` 同步。
   2. **120 Hz 固定节拍合成 + `fb-gpu=1` 同步等待搬运（持续性）**：`UniXNU-sheng/board.toml:267` 设 `vsync=120 vsync-fixed=1`（8.33 ms 周期唤醒合成器），在多层图形翻译栈下单帧 CPU 编码耗时使 120 Hz 常驻吃掉近一个大核；当帧未走 DPU 直扫而退回 `NativeMetalBridgePhase.h:94-140` 的 `fb-gpu=1` 线程时，每帧同步调用 `NBWaitInFlight` 等待全部在途命令缓冲完成再做一次全屏拷贝。
   3. **物理内存吃紧与旧版运行时唤醒**：P5 锁死大量物理页加剧内核压缩器负担；当前 `metal2vulkan` pin（`87a869f`）尚未包含上游 `e42fc0cc`/`3668435c` 的提交/等待线程按需唤醒优化。
-- **处理与验证状态（已编入 `cd46-oc` / `cd46-oc-60hz`，Not run on hardware）**：① `cd46-oc` 已合入 P5 客户端紧凑池释放整机物理页并彻底禁用 `ReportMemoryException`；② 已同步用 `make-payload-variant.py --replace-arg vsync=60` 打出对照镜像 `boot-v4-payload.bigwin-cd46-oc-60hz.img`（`7a652937`）供实机 A/B 对比；③ 中期再视 60/120 Hz 实测评估拣选 `metal2vulkan` 线程按需唤醒与 `UniXNU#306`。
+- **处理与验证状态**：
+  - `cd46-oc`（On hardware）：合入 P5 客户端紧凑池释放物理页并彻底消除 GPU 引发的 `ReportMemoryException` 风暴，8 分钟平均负载降至 `4.11`、CPU 空闲 `66.15%`。
+  - **`cd51-perf-oc` 全栈降载优化（已编入 `boot-v4-payload.bigwin-cd51-perf-oc.img` `07a68510`，Not run on hardware）**：
+    - GPU 缓存维护与合成链路：`Adreno740` `3f3a1a4e`/`b31df529`/`09eaa877` + `GopFramebuffer` `34c7f030`/`2424a169` + `AdrenoMetal` `34eab554` + `UniXNU` `82b0a806`/`018058bb` 实现按需 `IOSurface` 导入模式（`1` 只读、`2` DPU 扫出写免 CPU 缓存维护、`3` 读写，保留 `gpu-maint-all=1` / `NATIVE_METAL_RW_IMPORTS=1` 回退）、无锁 fence 驱动直扫翻转、Turnip 图块/剪裁优化与时间线缓存、事件驱动管线缓存发布，以及回移 `steelbrain/metal2vulkan`（`e42fc0cc53`、`3668435cfb`、`a473ab8c92`）线程唤醒优化（参考 `UniXNU/Adreno740#31`、`UniXNU/UniXNU#306`、`UniXNU/AdrenoMetal#66` 及 `brunostjohn/ios-on-switch-lmao` 架构思路）。
+    - 触控与板级轮询节流：`ShengHidInput` `45423f49` + `UniXNU-sheng` `52401e9c`/`17d5af2f`/`b7b7090a` 抑制 120 Hz 空闲零触点发包并息屏停 SPI 读帧（`_native_legacy_panel_off`）、空闲 GPU DCVS 降至 100 ms、稳态 BootLog 降至 30 s、`board.toml` 去 `vsync-fixed=1`/`log-gpu=1`，并将 `GpuPowerProbe` `gSubmit`/`gClient` 改为堆分配守住预链接 `__DATA` `0x284000` 上限。
+    - 全量主机单测、hostsim、预链接与镜像校验均通过（详见 `HANDOFF.md` `cd51-perf-oc` 条目），待用户当次同意后 `fastboot boot` 上机实测。
 
 ## P8 Music 歌词页绿块、偶发杂音（旧问题）
 
@@ -235,7 +243,8 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 | `cd48-oc`（`0b5d5cc3`） | 内核同 `cd47`；Music 桥接经 `launchctl kickstart` 启动边车、白名单环境变量（P11），边车对齐订阅地区、解除 `previewOnly`（P12） | **是（正在运行：P12 整曲 Widevine 已通；暴露 P13 点歌整首无声、P14 歌词横跳）** |
 | `cd48-oc-60hz`（`e5a14180`） | 同 `cd48-oc`，`vsync=60` | 否（Not run on hardware） |
 | `cd49-oc`（`39e92727`） | 内核同 `cd47`；边车 CDP 失败只重连、异步加载、丢失重放和重发（P13），媒体元素时钟加 0.6 s 滞回（P14） | 是（Chrome 不再被杀；暴露第一次点歌无声和校准循环） |
-| `cd50-oc`（`c32a724c`） | 在 `cd49` 上加：加载期间的命令不丢、播放状态核对（P13），校准阈值 1 s、宽限 2 s、带学习的提前 seek（P14）；在干净工作树里构建，不含另一个会话的改动 | 否（Not run on hardware） |
+| `cd50-oc`（`c32a724c`） | 在 `cd49` 上加：加载期间的命令不丢、播放状态核对（P13），校准阈值 1 s、宽限 2 s、带学习的提前 seek（P14）；在干净工作树里构建，不含另一个会话的改动 | 是（2026-11-28 00:51 启动，待登录后验收） |
+| `cd51-perf-oc`（`07a68510`） | 基于 `cd50` 叠加 P6 Swap 解阻（`CONFIG_JETSAM` 换出 + 2.5 GiB 在核压缩上限）与 P7 全栈优化（按需 `IOSurface` 缓存维护、`mode=2` 扫出免刷、fence 驱动直扫翻转、Turnip 图块剪裁/时间线缓存、空闲/息屏触控与 DCVS/BootLog 节流、`m2v` 唤醒回移、`GpuPowerProbe` 堆分配保 `__DATA` 余量） | 否（Not run on hardware） |
 | `cd50-oc-60hz`（`841834fa`） | 同 `cd50-oc`，`vsync=60` | 否（Not run on hardware） |
 | `cd49-oc-60hz`（`3e532391`） | 同 `cd49-oc`，`vsync=60` | 否（Not run on hardware） |
 | `cd47-oc-60hz`（`e7a17c3f`） | 同 `cd47-oc`，仅将 `vsync=120` 替换为 `vsync=60` 作 P7 合成器负载对照 | 否（Not run on hardware） |
