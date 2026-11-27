@@ -8,7 +8,7 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 
 | 编号 | 问题 | 状态 | 最近的镜像 |
 |---|---|---|---|
-| P1 | Apple Music 一直切歌、没声音 | FairPlay 属硬件 SEP 边界；方案 2 已在 `cd47-oc` 实机出声，`cd48-oc` 已启动至 `loginwindow` 待验整首播放（见 P11/P12） | `cd48-oc` 上运行中 |
+| P1 | Apple Music 一直切歌、没声音 | FairPlay 属硬件 SEP 边界；方案 2 的整曲 Widevine 链路已在 `cd48-oc` 实机跑通，但用户点歌仍会整首无声（P13）、歌词横跳（P14） | `cd48-oc` 上运行中 |
 | P2 | iCloud / 隐私与安全性密码框不认正确密码 | **已修复**（`cd42` 起） | `cd42-music` 上验证 |
 | P3 | 照片一打开就闪退 | **已修复**（`cd43` 起） | `cd43`/`cd44` 上验证 |
 | P4 | 照片滚动不刷新，切换页面才刷新 | **已上机待手测**（`cd46-oc` 起已加载新插件，`cd48-oc` 保留） | `cd48-oc` 上运行中 |
@@ -18,8 +18,10 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 | P8 | Music 歌词页绿块、偶发杂音（含锁屏 4K 动态壁纸黑屏） | **已上机待手测**（`VtHost.cpp` 修复已入 `cd46-oc`～`cd48-oc`） | `cd48-oc` 上运行中 |
 | P9 | 软件钥匙包 A1+ 的遗留项 | **已修复（On hardware）**：`kern.unixnu_aks_diag` `overflow_calls=0` 正常输出 | `cd46-oc` 上验证 |
 | P10 | Music 播放页动态模糊封面背景 1 秒内变纯黑 | **已上机待手测**（实机 A/B 验证 `nan=0`，`cd47-oc`/`cd48-oc` 已加载新插件 `622cae3e`） | `cd48-oc` 上运行中 |
-| P11 | 关掉 Music 后桌面残留一个空白 "Music" 窗口 | **已上机待手测**：`cd48-oc` 已启动至 `loginwindow` 且桥接/边车哈希核对一致，待登录验桌面无残留窗口 | `cd48-oc` 上运行中 |
-| P12 | 歌曲只响前 30 秒 | **已上机待手测**：`cd48-oc` 已启动至 `loginwindow` 且新版边车哈希核对一致，待登录验完整曲目播过 30 秒 | `cd48-oc` 上运行中 |
+| P11 | 关掉 Music 后桌面残留一个空白 "Music" 窗口 | **部分验证（On hardware）**：边车父进程为 `launchd`（`runs = 1`）；桌面有无残留窗口未查 | `cd48-oc` 上运行中 |
+| P12 | 歌曲只响前 30 秒 | **已修复（On hardware）**：`storefront=us`、`preview_only=false`，加密整曲取到 Widevine 许可证并放过 30 秒（最长 48 s） | `cd48-oc` 上验证 |
+| P13 | `cd48-oc` 点歌后整首没声音 | **根因已定位，未改**：边车在 CDP 超时/异常时杀掉 Chrome，正在加载的 `load_play` 丢失且没人重发 | `cd48-oc` 上运行中 |
+| P14 | 歌词滚动上下横跳，翻回已放完的行 | **根因已确认，未改**：MusicKit `currentPlaybackTime` 只有整秒，桥接按 0.22 s 阈值反复拉回本地时钟 | `cd48-oc` 上运行中 |
 
 ---
 
@@ -147,6 +149,42 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 - **证据**：边车 `/v1/state` `duration: 30.0`；Chrome 实际播放 `audio-ssl.itunes.apple.com/.../AudioPreview221/...plus.aac.p.m4a`（30.000181 s）；Widevine `requestMediaKeySystemAccess` 正常；`/v1/me/account` 为 `{"active": true, "storefront": "us"}`；页面在 `https://beta.music.apple.com/cn/home`；`mk.previewOnly === true`。
 - **根因（已确认）**：网页播放器 `setPreviewOnlyBasedOnSF` 在路由地区（`cn`，大陆 IP 重定向）与账号订阅地区（`us`）不一致时设 `previewOnly = true`，所有曲目只给试听。Music.app 的静音时钟按整首走，所以只有声音停。
 - **处理与状态（`UniXNU` `7fb154b`，已随 `cd48-oc` 上机启动至 `loginwindow`，待登录桌面验收）**：授权后跳到 `/<storefrontCountryCode>/search` 并缓存地区作下次启动地址；每次 `setQueue` 前设 `previewOnly = false`；`/v1/state` 报告 `storefront`、`preview_only`。顺带避开 `/cn/home` 的 14 个自动播放视频（渲染进程 85–110% CPU）。2026-11-27 22:19:02 启动 `cd48-oc` 后已实机核对 `/private/var/ngpu/bin/unixnu-music-sidecar`（`0d055893…`）就位，待登录确认 `/v1/state` `storefront=us`、`preview_only=false` 且整首播过 30 秒仍有声音。
+- **上机结果（2026-11-27 晚，On hardware，经 CDP 受控点播，见 P13 取证）**：`storefront` 文件为 `us`，页面在 `/us/search`，`mk.previewOnly=false`。点《aLIEz》后依次是 `webPlayback` 200 → 加密整曲 `…rmhq.aac.wa.mp4`（不再是 `AudioPreview` 试听）→ `widevineCert` 200 → `acquireWebPlaybackLicense` 200；`<audio>` 挂上 `MediaKeys`，`playbackState=2`，时钟一直走到 48 s，Chrome 起了 `audio.mojom.AudioService`，`coreaudiod` 在同一时段 `StartIO`/`StopIO`。**之前 P12 证据里写的"Widevine 正常"只验过 `requestMediaKeySystemAccess`，这次才是第一次在平板上真正走通整曲解密。**扬声器有没有声音是间接证据（AudioService + `StartIO`），请用户耳听确认。
+
+## P13 `cd48-oc` 点歌后整首没声音
+
+- **现象**（用户，`cd48-oc`，登录后头几次点歌）：Music 的进度条、歌词照走，扬声器完全没声音。`cd47-oc` 至少能响 30 秒试听。
+- **取证**（2026-11-27 晚，平板时钟 PST，先只读，再做了 3 次受控点播；探针脚本 [`scripts/tablet-music-sidecar-probe.py`](../../scripts/tablet-music-sidecar-probe.py)、[`scripts/tablet-music-clock-probe.py`](../../scripts/tablet-music-clock-probe.py)）：
+  - 06:24 登录，边车由 launchd 拉起（父进程 1，`launchctl print` `runs = 1`、未退出）。
+  - 用户点歌的时刻（桥接生成静音 WAV 的时刻）是 06:25:25 和 06:29:34。06:24–06:31 边车先后起了 **5 个 Chrome**：`959`（06:25:26–06:25:45）、`1018`（06:25:45–06:26:22）、`1206`（06:27:36–06:28:02，这段时间没点歌）、`1310`（06:28:23–06:29:41）、`1425`（06:30:10 起）。没有崩溃报告、没有 crashpad 转储、没有 Chrome 的沙箱拒绝、没有 jetsam 记录，都是边车自己关掉的。
+  - 06:31 的现场：边车 `/v1/state` 是 `adam_id=1536128950`、`now_playing_id=""`、`playback_state=none`、`error=null`；`1425` 页面里 MusicKit 队列为空、`window.__unixnuHooked=false`，也就是 `load_play` 的脚本从没在这个 Chrome 里跑过。Music.app 这边桥接已加载、在放静音 WAV。
+  - 06:31:56 的 5 分钟负载是 14.43（登录后 Spotlight、CacheDelete 同时段各有一份崩溃报告）；06:45 `kern.memorystatus_level` 为 25。
+  - 注意：`launchservicesd` 的 `QUITTING` 对 `Browser.close` 和 SIGTERM 都会记（实测 SIGTERM 的 `1425` 也记了），不能用它区分是哪条拆毁路径。
+- **排除**（On hardware）：Widevine 整曲、地区、音频输出都正常，见 P12 上机结果。经边车自己的 HTTP `load_play` 再试两次：热 Chrome 6.9 s 出声，冷启动（先 SIGTERM 掉 Chrome）23.4 s 出声，都放过 30 秒、没被拆毁（当时负载约 3）。
+- **根因**（机制已确认；5 次拆毁各自的触发调用没留下记录）：
+  1. 边车的任何 CDP 调用超时或 JS 异常都会 `_teardown_chrome()` 杀掉 Chrome：`_poll_once` 3 s、`_wait_musickit` 每次 4 s（只捕获 `RuntimeError`，`TimeoutError` 直接冒出去）、`_align_storefront` 4/6/20 s、`_exec_load_play` 15 s、`stop` 4 s。
+  2. 杀掉后，正在执行的 `load_play` 就丢了：重建 Chrome 不重放 `_desired_adam_id`；桥接认为这首已激活，之后只发 `play`/`pause`/`seek`/`volume`，不会再发 `load_play`（`MusicBridge.mm` 的 `notifyPlayerRate`；`pollSidecarAndSyncClock` 只对齐时钟）。于是新 Chrome 队列为空，`play` 什么也放不出来，整首静音。
+  3. `cd48` 把这段关键路径拉长了：
+     - 整曲要多走 Widevine 证书、许可证和 CDM 进程启动。空闲时直接 `setQueue` 实测 11.8 s 才完成，离 15 s 上限只差 3 s。`cd47` 放的是不加密的试听，不需要这几步。
+     - 冷启动要加载三次整页：启动地址 `/us/search`；`_ensure_chrome` 连上时 `location.href` 还不是 music.apple.com，就导航回 `self.app_url`（根地址，不是 `_launch_url()`）；`_align_storefront` 再导航到 `/us/search`。实测冷启动约 10 s 后才开始 `setQueue`。
+  4. 用户点歌时正是登录后的高负载期，推断就是这些超时被触发了。具体是哪一个查不到：边车不写日志，`_poll_once` 每成功一次就把 `error` 覆盖成 `null`。
+- **修法**（待用户定，未改代码）：
+  1. 重建 Chrome 后自动重放 `_desired_adam_id`；桥接在 `now_playing_id` 持续对不上时重发 `load_play`。
+  2. 超时分级：轮询超时不立即杀 Chrome（连续失败几次再杀）；`setQueue` 改成异步发起、再轮询结果，不用一个 15 s 的 `await`。
+  3. 冷启动只加载一次：回退导航用 `_launch_url()`，等首个文档提交后再判断地址。
+  4. 边车写日志（每次拆毁记原因），`error` 不被轮询清空。
+
+## P14 歌词滚动上下横跳，翻回已放完的歌词
+
+- **现象**（用户，`cd48-oc`，手动在 Music 里播放）：逐字歌词上下来回跳，会翻回已经唱过的行。
+- **证据**（On hardware，[`scripts/tablet-music-clock-probe.py`](../../scripts/tablet-music-clock-probe.py)）：MusicKit 的 `currentPlaybackTime` 只有整秒（四舍五入）。同一时刻 `<audio>.currentTime` 为 0.96、3.12、11.31、45.51、40.65，MusicKit 对应报 1、3、11、46、41。边车 `MUSICKIT_POLL_JS` 直接把它当 `current_time`，快照本身还有 0–0.27 s 的滞后。
+- **根因（已确认）**：桥接 `pollSidecarAndSyncClock` 每 250 ms 比一次，本地静音播放器和 `current_time` 差 0.22 s 以上，就 `seekToTime` 到边车时间（`MusicBridge.mm:999`）。整秒时钟本身就有 ±0.5 s 的误差，比阈值大，所以一直来回校准。歌词跟着本地播放器走，一跨行就被拉回上一行。
+- **主机模拟**（[`scripts/music-clock-sync-sim.py`](../../scripts/music-clock-sync-sim.py)，按桥接的规则加实测的整秒与快照滞后，60 s）：整秒时钟强制校准 218 次，其中向后 158 次；改用小数时钟只有 11 次。Music.app 里实际校准了多少次没在机上直接记录。
+- **主机测试为什么没抓住**：`tests/macos/test_music_sidecar.py` 的假 MusicKit 用的是小数时间（12.5、88.2）。
+- **修法**（待用户定，未改代码）：
+  1. `MUSICKIT_POLL_JS` 改取媒体元素的 `currentTime`，或用 `currentPlaybackProgress × duration`，并带上采样时刻；桥接按快照年龄外推。
+  2. 阈值加滞回：例如差 0.6 s 以上才校准，校准后给 1 s 宽限。
+  3. 假 MusicKit 改成整秒时钟，补回归测试。
 
 ## 附：关联待办（来自 `HANDOFF.md`）
 
@@ -166,6 +204,6 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 | `cd46-oc`（`a627f865`） | P4 照片事务呈现同步、P5 客户端紧凑池、P8/壁纸 `VtHost` 表面回收、P9 A1+ 原子加固、亮度 `corebrightnessd` `vmm-hide`、方案 2 原生 `Music.app` 边车桥接 + 独立审查全部修复 | 是（P5/P9/`corebrightnessd`/Music 不秒切与歌词同步已验，暴露 `pipe2` 无声与 P10 模糊黑底） |
 | `cd46-oc-60hz`（`7a652937`） | 同 `cd46-oc`，仅将 `vsync=120` 替换为 `vsync=60` 作 P7 合成器负载对照 | 否（Not run on hardware） |
 | `cd47-oc`（`6efdacce`） | 在 `cd46-oc` 基础上修复 XNU `pipe2`（`#148`）返回寄存器 + 边车零管道加固（解决无声）与 `metal2vulkan-runtime` 延迟堆别名屏障（解决 P10 播放页模糊背景黑屏），清理内建 `vmm-hide` 冗余 `Music` | 是（已验退：能出声；暴露 P11 残留窗口与 P12 只响 30 秒） |
-| `cd48-oc`（`0b5d5cc3`） | 内核同 `cd47`；Music 桥接经 `launchctl kickstart` 启动边车、白名单环境变量（P11），边车对齐订阅地区、解除 `previewOnly`（P12） | **是（正在运行，22:19 启动至 `loginwindow`，新版桥接/边车哈希核对一致，待登录手测 P11/P12）** |
+| `cd48-oc`（`0b5d5cc3`） | 内核同 `cd47`；Music 桥接经 `launchctl kickstart` 启动边车、白名单环境变量（P11），边车对齐订阅地区、解除 `previewOnly`（P12） | **是（正在运行：P12 整曲 Widevine 已通；暴露 P13 点歌整首无声、P14 歌词横跳）** |
 | `cd48-oc-60hz`（`e5a14180`） | 同 `cd48-oc`，`vsync=60` | 否（Not run on hardware） |
 | `cd47-oc-60hz`（`e7a17c3f`） | 同 `cd47-oc`，仅将 `vsync=120` 替换为 `vsync=60` 作 P7 合成器负载对照 | 否（Not run on hardware） |
