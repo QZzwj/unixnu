@@ -8,11 +8,11 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 
 | 编号 | 问题 | 状态 | 最近的镜像 |
 |---|---|---|---|
-| P1 | Apple Music 一直切歌、没声音 | 进行中（`cd45` 补丁审查通过，待上机定性） | `cd45-music`（待上机） |
+| P1 | Apple Music 一直切歌、没声音 | **结论**（`cd45` 实机坐实为无硬件 SEP 的 DRM 边界） | `cd45-music` 上验证 |
 | P2 | iCloud / 隐私与安全性密码框不认正确密码 | **已修复**（`cd42` 起） | `cd42-music` 上验证 |
 | P3 | 照片一打开就闪退 | **已修复**（`cd43` 起） | `cd43`/`cd44` 上验证 |
 | P4 | 照片滚动不刷新，切换页面才刷新 | **根因已定位**，待修 `AdrenoMetal` | — |
-| P5 | `ReportMemoryException` 占用大量 CPU / 每进程多背 63–81 MB GPU 内存 | 治标：已处理待验（`cd45`）；治本：**根因已定位**，待修运行时池粒度 | `cd45-music`（待上机） |
+| P5 | `ReportMemoryException` 占用大量 CPU / 每进程多背 63–81 MB GPU 内存 | 治标：`cd45` 实测被命令行同名参数覆盖；治本：**根因已定位**，计划已定待修 | `cd45-music` 上验证 |
 | P6 | 进程超内存上限后没有用 swap | 结论 | — |
 | P7 | 开机后整体很卡，`WindowServer` 长时间 85–100% | **根因已定位**（三层叠加），分段处理 | `cd45-music`（待上机） |
 | P8 | Music 歌词页绿块、偶发杂音 | **根因已定位**（两条同源路径），待修 | — |
@@ -34,10 +34,11 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
   3. 加内核诊断 `kern.unixnu_dt_miss`，记下设备树里"查了但不存在"的属性（`cd42`）。查出 FairPlay 要的是三个：`/product` 的 `product-id`、根节点的 `serial-number`、`/chosen` 的 `unique-device-id`。
   4. 用户选"只给 FairPlay"：这三个属性只在 FairPlayIOKit 来查时才回答，序列号和设备编号按芯片号派生，不进仓库；用户态看不到（`system_profiler` 显示 `Unavailable`），设备树里也没有（`cd43`、`cd44`）。
   5. **`cd44` 上内核 `-42651` 降到 0 次，但 SPC 仍报 `-42966`。** 时序：Music 进程里的 FairPlay 先用应用证书建会话，430 ms 后成功；接着生成 SPC 的调用 16 ms 就失败了。这段时间内核和各 FairPlay 守护进程都没有日志。
-- **根因**：进行中。`cd44` 已消除全部设备树缺失（`-42651` 归零），仅剩两条分支待 `cd45` 上机一锤定音：① 某个 `FairPlayIOKitUserClient` 内核选择器返回错误（含易失内存 `IODTNVRAM` 重启清空与 `/private/var/db/fpsd` 持久化状态失步，或缺少硬件 GID `0x8a1`）；② 内核选择器全部返回 `0`（或 16 ms 内零内核调用），即用户态检测到缺少硬件 SEP 签发的设备身份证书链（BAA / UCRT，日志已确认 `SecKeyCreateRandomKey -26275`、`BAA failed`）而本地拒绝生成可持久化流媒体（`persistable = YES`）SPC。
-- **`cd45` 补丁代码审查（已确认通过）**：核对 XNU `IOUserClient.cpp` 与 `cd45` 内核符号确认，`FairPlayIOKitUserClient` 重写的是 `getTargetAndMethodForIndex`（选择器 `1..40`），用户态所有 `IOConnectCall*Method` 必经 `IOUserClient::callExternalMethod`，钩子不会漏记；`FpCallExport.h` 与 `BootDiagExport.c`（`8dc1ac7`）的 `seq=0` 失效标记、`RELEASE`/`ACQUIRE` 栅栏与按 `span` 循环边界均正确。上机读 `kern.unixnu_fp_calls` 时需看全局 `seq` 增量（含 `fairplayd`、`adid`、`fairplaydeviceidentityd` 的 `pid`），并同步检查内核是否有 `FairPlayIOKitUserClient::initWithTask` 权限拒绝日志。
-- **下一步**：启动 `cd45-music` 播一首加密歌并抓 `kern.unixnu_fp_calls`。若有内核选择器报错则定点排查（含备份清理 `/private/var/db/fpsd` 测试）；若内核零报错且清缓存照旧，即命中无硬件 SEP 的客观物理边界，按设计文档止损线收口（解释了为何无 DRM 前导片段或非受保护曲目能响、受保护曲目秒切）。
-- **风险**：即使本地 SPC 能生成，苹果服务器也可能拒绝这台无 SEP 硬件证明的机器。
+  6. **`cd45-music` 实机定性（2026-11-27 13:10–13:23，On hardware）**：
+     - 登录桌面、打开 Music、完成订阅钥匙同步（`FairPlayImportSubscriptionResponse() - Success`、`hasOnlinePlaybackKeys: YES, leaseState: active`）并点播曲目触发切歌的全过程里，`kern.unixnu_fp_calls` 共记录到 **14 次内核调用**（`adid` `sel=26`×4、`fairplayd` `sel=22,23,21`、`pid=1217` `sel=1,6,18,18`、`fairplaydeviceidentityd` `sel=26`×3），**14 次返回值全部为 `rc=0x0`（零失败）**；内核 `-42651` 仍为 `0`、`SoftwareAES` 被拒为 `0`。
+     - 在播放加密曲目（如 `Rice Field`）报 `ICError -7101`（`-42966`）→ `MPCEnginePlayerError 16` 静默切歌的窗口内，`kern.unixnu_fp_calls` 的 `seq` 保持 `14` 不变——`Music` 进程一次内核接口都未调用，就在用户态内部直接拒绝生成 SPC；而少数无加密/含明文前导段的曲目可播到 `28.07 s`。
+- **根因（已确认结论：无 Apple SEP 硬件下的 FairPlay Streaming DRM 边界）**：内核 `FairPlayIOKit` 与本地包裹键链路已全部跑通（14/14 成功），但 Apple Music 原生客户端在为受保护流媒体请求内容密钥（SPC）时，在用户态校验硬件安全隔区（SEP）签发的设备身份凭据（BAA / UCRT，本机高通 SM8550 无 SEP，`SecKeyCreateRandomKey -26275`、`BAA failed`），不满足硬件 DRM 要求故直接本地返回 `-42966`。
+- **收口与替代方式**：属客观硬件 DRM 物理边界，不再向闭源 DRM 投入（不伪造或冒用真机硬件身份）。听 Apple Music 可改用浏览器访问网页版 `music.apple.com` 或播放本地无 DRM 音频。
 
 ## P2 iCloud / 隐私与安全性密码框不认正确密码 —— 已修复
 
@@ -76,8 +77,8 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
   2. **苹果给小进程定的内存软上限按真 Mac 用量设定**（`DockHelper`/`com.apple.dock.extra`/`LocalAuthenticationRemoteService` 15 MB，`UserNotificationCenter` 50 MB，`iconservicesagent` 150 MB），背上 63–81.5 MB GPU 固定税即超限；内核发非致命 `EXC_RESOURCE` 通知。
   3. **每超一次，`ReportCrashService` 拉起 `ReportMemoryException` 扫描数千个 VM 区域写完整报告**，每次满负荷 30–64 秒。
 - **处理与解决方案**：
-  - **治标（`cd45`，待上机验证）**：内置启动参数禁掉 `com.apple.ReportMemoryException`（`UniXNU-sheng` `8dc1ac7`），止住 62% CPU 报告风暴。
-  - **治本（下一步实施）**：在 `metal2vulkan-runtime` 中对普通客户端/小进程采用紧凑池配置（`WindowServer` 保留大档位或按需增长）：① `arrays.rs` 客户端 `TEXTURES` 从 `65,536` 缩至 `8,192`–`16,384`（28 MB 降至 3.5–7 MB）；② `memory.rs` `ALLOCATION_LEN` 从 `16 MiB` 降至 `2`–`4 MiB` 并关闭小进程 `State::whole` 备用整块预留（大对象原本直走 `Dedicated`）；③ `staging.rs` `REGION_LEN` 从 `16 MiB` 降至 `2 MiB`（超长拷贝自动走临时 `Staging::Own`）；④ `ring.rs` `BLOCK` 从 `2 MiB` 降至 `512 KiB`。单进程常驻 GPU 内存可从 **81.5 MB 降至约 9–13 MB**，整机释放 **1.5–2.2 GiB** 物理内存。
+  - **治标（`cd45` 实测发现覆盖漏口）**：`cd45` 将 `ReportMemoryException` 写进了 `BootWatchdogPolicy.c:68` 的内建 `PE_builtin_boot_args` `disable-jobs=`，但 `cd45-music` 命令行已带 `disable-jobs=com.apple.CSCSupportd,com.apple.mdmclient.daemon.runatboot`，`PE_parse_boot_argn` 命令行优先直接覆盖了内建 `disable-jobs=`（实测 `/var/db/com.apple.xpc.launchd/disabled.plist` 未含 `ReportMemoryException`，登录后仍跑了 1 次）。若保留常驻禁用，需在 `BootWatchdogPolicy.c` 固定追加或写进载荷命令行。
+  - **治本（计划 [`docs/superpowers/plans/2026-11-27-gpu-memory-and-present-sync.md`](../superpowers/plans/2026-11-27-gpu-memory-and-present-sync.md)）**：在 `metal2vulkan` 统一将 `IDENTITY_TEXTURES`/`TEXTURES` 调至 `8,192`（描述符池 28 MB → ~2.8 MB），并对非 `WindowServer` 客户端开启 `DeviceOptions::compact_pools`（`Pool` 单元 2 MiB 且不预造备用整块、2 MiB `Staging` 懒分配、512 KiB 参数环），单进程常驻 GPU 内存可从 **81.5 MB 降至约 3.3–7.3 MB**，整机释放 **1.5–2.2 GiB** 物理内存。
 
 ## P6 进程超内存上限后没有用 swap —— 结论
 
@@ -128,4 +129,4 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 | `cd42-music`（`862c7da1`） | 设备树缺失记录、A1+、带 `product-id` | 是（照片闪退） |
 | `cd43-music`（`e91bc781`） | 只给 FairPlay 的 `serial-number`/`unique-device-id`，去掉 `product-id` | 是 |
 | `cd44-music`（`435862f6`） | 再加只给 FairPlay 的 `product-id` | 是（`-42651` 为 0） |
-| `cd45-music`（`6009b731`） | FairPlay 调用记录 `kern.unixnu_fp_calls`、禁掉 `ReportMemoryException` | 否 |
+| `cd45-music`（`6009b731`） | FairPlay 调用记录 `kern.unixnu_fp_calls`、内建禁 `ReportMemoryException`（被命令行 `disable-jobs` 覆盖） | 是（14 次内核调用全 `0x0`，坐实 P1 为无 SEP DRM 边界） |
