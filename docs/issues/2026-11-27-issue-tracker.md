@@ -14,7 +14,7 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 | P4 | 照片滚动不刷新，切换页面才刷新 | **已上机待手测**（`cd46-oc` 起已加载新插件，`cd48-oc` 保留） | `cd48-oc` 上运行中 |
 | P5 | `ReportMemoryException` 占用大量 CPU / 每进程多背 63–81 MB GPU 内存 | **已修复（On hardware）**：客户端 `IOKit` 降至 4.3–6.8 MB，GPU 进程零超限 | `cd46-oc` 上验证 |
 | P6 | 进程超内存上限后没有用 swap | **已处理待验（Not run on hardware）**：单进程预算结论不变；已修复 `CONFIG_JETSAM` 阻塞整机压缩池换出路径并收紧在核压缩上限至 2.5 GiB | `cd51-perf-oc`（待上机） |
-| P7 | 开机后整体很卡，`WindowServer` 长时间 85–100% | **已处理待验（Not run on hardware）**：`cd46-oc` 已缓解；`cd51-perf-oc` 补齐按需 `IOSurface` 缓存维护、fence 驱动直扫翻转、Turnip 图块剪裁、空闲/息屏触控与 DCVS/BootLog 节流、`m2v` 唤醒回移 | `cd51-perf-oc`（待上机） |
+| P7 | 开机后整体很卡，`WindowServer` 长时间 85–100% | **已集成 `NativeMetal` 默认后端 + `m2v` 热点优化回退（均 Not run on hardware）**：`cd53-oc` 在机运行缓解；本地已集成上游 `UniXNU/NativeMetal`（`ed1ac63e`，零 `m2v`/零 `Turnip`，`NativeAdrenoMetal.bundle` CDHash `0c41f743…`）为 `macos27` 默认后端，并保留 `--gpu-backend m2v`（含 `AdrenoMetal` `5b715628` 热点优化）回退 | 待外置盘接回构建 `cd54` 上机 |
 | P8 | Music 歌词页绿块、偶发杂音（含锁屏 4K 动态壁纸黑屏） | **已上机待手测**（`VtHost.cpp` 修复已入 `cd46-oc`～`cd48-oc`） | `cd48-oc` 上运行中 |
 | P9 | 软件钥匙包 A1+ 的遗留项 | **已修复（On hardware）**：`kern.unixnu_aks_diag` `overflow_calls=0` 正常输出 | `cd46-oc` 上验证 |
 | P10 | Music 播放页动态模糊封面背景 1 秒内变纯黑 | **已上机待手测**（实机 A/B 验证 `nan=0`，`cd47-oc`/`cd48-oc` 已加载新插件 `622cae3e`） | `cd48-oc` 上运行中 |
@@ -123,6 +123,10 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
     - GPU 缓存维护与合成链路：`Adreno740` `3f3a1a4e`/`b31df529`/`09eaa877` + `GopFramebuffer` `34c7f030`/`2424a169` + `AdrenoMetal` `34eab554` + `UniXNU` `82b0a806`/`018058bb` 实现按需 `IOSurface` 导入模式（`1` 只读、`2` DPU 扫出写免 CPU 缓存维护、`3` 读写，保留 `gpu-maint-all=1` / `NATIVE_METAL_RW_IMPORTS=1` 回退）、无锁 fence 驱动直扫翻转、Turnip 图块/剪裁优化与时间线缓存、事件驱动管线缓存发布，以及回移 `steelbrain/metal2vulkan`（`e42fc0cc53`、`3668435cfb`、`a473ab8c92`）线程唤醒优化（参考 `UniXNU/Adreno740#31`、`UniXNU/UniXNU#306`、`UniXNU/AdrenoMetal#66` 及 `brunostjohn/ios-on-switch-lmao` 架构思路）。
     - 触控与板级轮询节流：`ShengHidInput` `45423f49` + `UniXNU-sheng` `52401e9c`/`17d5af2f`/`b7b7090a` 抑制 120 Hz 空闲零触点发包并息屏停 SPI 读帧（`_native_legacy_panel_off`）、空闲 GPU DCVS 降至 100 ms、稳态 BootLog 降至 30 s、`board.toml` 去 `vsync-fixed=1`/`log-gpu=1`，并将 `GpuPowerProbe` `gSubmit`/`gClient` 改为堆分配守住预链接 `__DATA` `0x284000` 上限。
     - 全量主机单测、hostsim、预链接与镜像校验均通过（详见 `HANDOFF.md` `cd51-perf-oc` 条目），待用户当次同意后 `fastboot boot` 上机实测。
+  - **上游原生 `UniXNU/NativeMetal` 集成为 `macos27` 默认后端 + `m2v` 一键回退（2026-11-28 17:0x，本机已实编验证 `arm64e` `NativeAdrenoMetal.bundle`，外置盘 `/Volumes/12873` 未接故未打包完整启动镜像，Not run on hardware）**：
+    - 克隆 `UniXNU/NativeMetal`（分支 `feat/a740-bringup` `ed1ac63e`，零 `metal2vulkan`、零 `Turnip`，AIR→NIR→ir3 直编 + 原生 A740 PM4）至工作区第 5 仓 `NativeMetal/`，彻底绕开 `WindowServer` 内的 `metal2vulkan → Vulkan(Turnip)` 双层翻译开销。
+    - `Adreno740` `5b96edd3` 实现 `NativeAdrenoMethodSubmit` `3104` B（128 缓冲，`NativeMetal`）与 `3872` B（160 缓冲，`m2v`）双尺寸兼容（`arm64e` 内核目标零 `___chkstk_darwin`）；`UniXNU` `5385306f`、`9d2934ee`、`a8e56708` 与 `UniXNU-sheng` `6a02696f` 补齐持久 Data 卷 `m2v <-> NativeMetal` 切换清理（内核自动清除并 `unlink1` 残留 `SF_RESTRICTED` `libvulkan_freedreno.dylib`、禁用桩中和残留 `ShaderCache.register` LaunchAgent、清理 `/Applications/Shader Cache.app` 悬空符号链接）并接入 `--gpu-backend {native,m2v}` / `UNIXNU_GPU_BACKEND` 开关（`macos27` 默认 `native`；加 `--gpu-backend m2v` 或 `UNIXNU_GPU_BACKEND=m2v` 即可切回含 `AdrenoMetal` `5b715628` 热点优化的 `m2v` 栈对照）。
+    - 本机实编 `UniXNU/build/native-metal-plugin-macos27/NativeAdrenoMetal.bundle` 通过严格 4K 签名与零 `m2v`/零 `Turnip` 符号审计（CDHash `0c41f7431fbbf56cf3d12cb093db2944e78a8563`，签名后可执行文件 SHA-256 `ef9b756f516f8eae195a7d5832fe47a0c842271527b814abd65765309efa24be`），待外置构建盘接回后打包完整镜像上机实测 A/B。
 
 ## P8 Music 歌词页绿块、偶发杂音（旧问题）
 

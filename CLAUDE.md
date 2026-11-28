@@ -7,7 +7,7 @@
 ## 布局
 
 - 本仓库是工作区这一层：`HANDOFF.md`、`scripts/`、本文件，以后的计划和设计放 `docs/superpowers/`。
-- `UniXNU/`、`UniXNU-sheng/`、`UniXNU-sm8550-common/`、`uefi-sheng/` 是四个独立的 git 仓库，被本仓库忽略。远端：`upstream` 是 UniXNU 官方，`origin` 是 `zus12873` 的 fork。
+- `UniXNU/`、`UniXNU-sheng/`、`UniXNU-sm8550-common/`、`uefi-sheng/`、`NativeMetal/` 是五个独立的 git 仓库，被本仓库忽略。远端：`upstream` 是 UniXNU 官方，`origin` 是 `zus12873` 的 fork（`NativeMetal/` 在建个人 fork 前 `origin` 与 `upstream` 均指向 `https://github.com/UniXNU/NativeMetal.git`）。
 - 改上游的代码之前，先读对应仓库的 `AGENTS.md` 和 `UniXNU/CONTRIBUTING.md`、`UniXNU/docs/contributing/repository.md`。
 
 ## 提交
@@ -20,14 +20,14 @@
 
 ## 分支
 
-- 工作在 `main` 上推进（用户 2026-11-17 的要求）。本仓库就是 `main`；四个检出里是跟随上游默认分支的那个本地分支（`main`，固件仓库是 `sheng`）。
+- 工作在 `main` 上推进（用户 2026-11-17 的要求）。本仓库就是 `main`；五个检出里跟随上游活跃分支（`UniXNU`/`UniXNU-sheng`/`UniXNU-sm8550-common` 为 `main`，固件仓库 `uefi-sheng` 为 `sheng`，原生图形仓库 `NativeMetal` 为 `feat/a740-bringup`，尽量保持零本地提交以便直接 `git fetch upstream && git rebase`）。
 - 检出里的本地 `main` ＝ `upstream/main` ＋ 还没进上游的提交（等合并的修复、只属于这台 12 GiB 机器的设置）。上游前进后 `git fetch upstream`，再 `git rebase --autostash upstream/main` 把这几个提交重放上去；已经被上游收了的提交用上游的版本，重放时丢掉。本地 `main` 不推到 fork 的 `main`。
 - 给上游的 PR 需要单独的分支：从最新的 `upstream/main` 开 `fix/…`、`feat/…`、`docs/…`，只带这一项改动，在 `<仓库>-pr-<主题>` 工作树里做（本仓库已忽略这类目录）。说明里不写本地的分支名和镜像名（`cd17` 之类）。
 - 只属于这台机器的内容不提 PR：`board.toml` 的 12 GiB 设置、9 GiB 窗口相关的补丁和子模块指针、本机的镜像工具、本仓库里的文档。
 
 ## 开始新的开发之前
 
-先查别人有没有做过同一件事（上游 `UniXNU/*` 的 `main`、功能分支和 PR，`CrossDarwin/*`，`rponeawa/*`，以及图形翻译层 `steelbrain/metal2vulkan` 的 `development`/`master`、PR/issue 和 `rponeawa/metal2vulkan`）：`git fetch --all` 后用 `git log --all -S '<关键词>'`，再用 `gh search prs --owner UniXNU '<关键词>'`（图形相关同步查 `--repo steelbrain/metal2vulkan`）。查到了就用别人的并写明出处；没查到，在 `HANDOFF.md` 当条里写"查过，没有"和查过的范围。说"某项已经在上游"之前按内容核对，作者常把几个提交压成一个再收。
+先查别人有没有做过同一件事（上游 `UniXNU/*` 的 `main`、功能分支和 PR——含 `UniXNU/NativeMetal` 的 `feat/a740-bringup` 与 `main`；`CrossDarwin/*`；`rponeawa/*`；以及图形翻译层 `steelbrain/metal2vulkan` 的 `development`/`master`、PR/issue 和 `rponeawa/metal2vulkan`）：每次同步或开发 GPU 相关改动前，同步 fetch 并检查 `UniXNU/NativeMetal` 的 `feat/a740-bringup` 与 `main` 分支新提交；`git fetch --all` 后用 `git log --all -S '<关键词>'`，再用 `gh search prs --owner UniXNU '<关键词>'`（图形相关同步查 `--repo UniXNU/NativeMetal` 与 `--repo steelbrain/metal2vulkan`）。查到了就用别人的并写明出处；没查到，在 `HANDOFF.md` 当条里写"查过，没有"和查过的范围。说"某项已经在上游"之前按内容核对，作者常把几个提交压成一个再收。
 
 ## 验证
 
@@ -45,7 +45,7 @@
 
 ## 运行
 
-- `./unixnu` 都在 `UniXNU/` 下运行，每条带 `--os macos-27`，漏了会按 iPadOS 构建。
+- `./unixnu` 都在 `UniXNU/` 下运行，每条带 `--os macos-27`，漏了会按 iPadOS 构建。`macos-27` 默认使用上游 `NativeMetal`（`gpu_backend = "native"`）；如需回退 `m2v`（`AdrenoMetal` + `Turnip` + `Shader Cache.app`），传 `--gpu-backend m2v` 或设环境变量 `UNIXNU_GPU_BACKEND=m2v`。
 - 沙箱里写不了 `.git/config`（`git init`、`clone`、`remote`、`submodule update`、`commit` 都会碰到）、挂载不了磁盘映像、写不了 `/Volumes/UniXNUBuild`，这些要关沙箱运行。
 - 构建输出在外置盘的磁盘映像上，重启或拔盘后先 `hdiutil attach /Volumes/12873/UniXNU-build.sparsebundle`，否则找不到输出目录。
 - 要 `sudo` 的命令（制作 Data 种子）由用户在自己的终端里运行。

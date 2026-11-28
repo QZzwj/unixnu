@@ -4,6 +4,7 @@
 /UniXNU-sheng/
 /UniXNU-sm8550-common/
 /uefi-sheng/
+/NativeMetal/
 /UniXNU_macOS/
 /*-pr-*/
 # Clean build checkouts (git worktrees at a commit, without another session's uncommitted work).
