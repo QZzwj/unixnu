@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-29 01:0x（平板当前正在跑 `cd55-m2v-oc` [`82b2b014…`，On hardware]；已构建审计完毕双镜像 **`cd56-oc` [`4d0aaebc…`，Not run on hardware]** 与 **`cd56-m2v-oc` [`e3d47a10…`，Not run on hardware]**；并完成用户批准的 `Music.app` 架构级瘦身重构 **`UniXNU` `5659aef0` [零 Python 边车、零回环 HTTP IPC、零 `beta.music.apple.com` SPA/`MusicKit.js`——进程内 C++17 `MusicEmeController` + CDP `Fetch.fulfillRequest` 注入 ~165 行纯原生 W3C EME+MSE 微播放器 + 退出 `<0.25s` 同步收割 Chrome 进程组，本机 ASan/UBSan + 真 Chrome 158 全通过，Not run on hardware，上机前只需复用 `cd56` 内核重打一次 payload]**）
+更新时间：2026-11-29 03:3x（平板当前正在跑 **`cd56-oc`** [`4d0aaebc…`，On hardware，NativeMetal 渲染问题已取证]；已构建 **`cd58-oc`** [`651b60b1…`，Not run on hardware]：在 `cd56-oc` 上只换 GPU 驱动——NativeMetal `6d9c619`（A740 关闭 8 bpp 单平面 UBWC）+ `88001b9`（CoreImage SPI 拼接图走 Request 14），等用户当次同意后 `fastboot boot`；另有上一会话未入记录的 `cd57-oc` / `cd57-m2v-oc`（UniXNU `5659aef` Music 进程内 EME 引擎 + NativeMetal `36ca77e`，01:42/01:45 打包，Not run on hardware）。更早一段：2026-11-29 01:0x（平板当前正在跑 `cd55-m2v-oc` [`82b2b014…`，On hardware]；已构建审计完毕双镜像 **`cd56-oc` [`4d0aaebc…`，Not run on hardware]** 与 **`cd56-m2v-oc` [`e3d47a10…`，Not run on hardware]**；并完成用户批准的 `Music.app` 架构级瘦身重构 **`UniXNU` `5659aef0` [零 Python 边车、零回环 HTTP IPC、零 `beta.music.apple.com` SPA/`MusicKit.js`——进程内 C++17 `MusicEmeController` + CDP `Fetch.fulfillRequest` 注入 ~165 行纯原生 W3C EME+MSE 微播放器 + 退出 `<0.25s` 同步收割 Chrome 进程组，本机 ASan/UBSan + 真 Chrome 158 全通过，Not run on hardware，上机前只需复用 `cd56` 内核重打一次 payload]**）
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -1988,3 +1988,23 @@
 - **应用内 A/B（新开第二个 Activity Monitor 实例，带驱动环境变量）**：`FORCE_SYSMEM=1`、`DISABLE_DISK_CACHE=1` 时工具栏恢复白底+标题、胶囊圆角正确，`DISABLE_UBWC=1` 仍黑；但受冷热时序影响，不能单独作为结论。
 - **按用户要求**（"无法定位就用 agy 4 carbon high 定位并出方案，Claude 复审+落地"）：已用 `gemini-4-carbon-high` 在 `NativeMetal/` 公开源码上做只读分析，简报只含本节的摘要、不含平板日志/截图/苹果着色器反汇编；结论待复审。
 - **JXA 线束要点**（macOS 27.3 实测）：CG 对象要用 `ObjC.bindFunction(..., ['id', ...])` 创建；`CATransaction begin/commit/flush`、`CARenderer render/endFrame` 在 JXA 里是 `undefined`，须 `objc_msgSend` 直发；CA 属性一律用 KVC；图层要在显式提交并 flush 的事务里挂到 renderer；像素经缓冲区背书纹理的 `MTLBuffer.contents` 读回（`getBytes` 拿到的是临时副本，读出全 0）。线束只经 SSH 标准输入下发，平板上只在 `/private/tmp/nm-*` 留输出。
+
+### 2026-11-29 03:0x–03:3x agy（gemini-4-carbon-high）复审、两处 NativeMetal 修复与 `cd58-oc` 构建（Not run on hardware）
+
+- **按用户目标交给 agy 定位**：只读分析 `NativeMetal/` 公开源码（`agy-task.sh --mode auto --sandbox --model gemini-4-carbon-high`，第一次 plan 模式因无头权限被拒零输出）。**隐私问题**：agy 自行用 `llvm-dis` 反汇编了本机 `/System` 下 QuartzCore / RenderBox 的 `default.metallib`，即苹果系统文件内容随会话发给了 Google——简报没有要求，但违反"不发外部服务"规则，已向用户如实报告；以后的简报须明令禁止读仓库外文件。
+- **复审结论（每条都在平板上用 `scripts/nm-ca-harness/agy_checks.js`、`mask_formats.js` 核实，On hardware）**：
+  - 驳回：跨命令缓冲区缓存丢失（E3 20/20 GMEM/SYSMEM 全对）；`makeAliasable` 提前回收（Metal 语义下属应用责任）；`clamp_to_zero` alpha=1（GMEM 越界采样为 0,0,0,0）。
+  - 仅 API 误用时成立：`setColorStoreAction:` 等为空实现——合法的 `Unknown→Store` 正确（E1），`DontCare→Store` 才丢存储；`Unknown→MultisampleResolve` 是真缺口，留待后续。
+  - 代码属实、效果未证：GMEM 收尾 `CACHE_INVALIDATE7` 在 `CP_WAIT_MEM_WRITES` 之前；`isFramebufferReadSupported` 返回 `NO` 且注释已过时（FB-fetch 已接通且微测正确）。
+  - **确认并已修**：① **8 bpp 单平面 UBWC**：私有 A8Unorm/R8Unorm 纹理采样全 0（16/64 px 均复现；R8Snorm、RG8、所有 16 位格式正确；`NATIVE_METAL_DISABLE_UBWC=1` 时正确；同一命令缓冲区里先采样 UBWC R8 还会污染随后的线性 R8 采样）。钉住的 Mesa `85fda3b` 对 A740（`__info22`，`a7xx_base`+`a7xx_gen2`）`has_8bpp_ubwc = false`，Turnip/freedreno 从不压缩 8 bpp 单平面格式。② **CoreImage 拼接内核全部编译失败**：所有 `CIContext` 渲染输出全 0（`ci_filters.js`）；CoreImage 用私有节点（`BUILTIN`、解引用 `BUFFER_ADDR`、`EARLY_RETURN`）且以 `newFunctionWithName:constantValues:` 取函数，非 nil 的常量快照让 `allHaveWrappedBitcode` 为假，Request 14 被挡、返回平铺器错误（`ci_stitch_gate.js` 在平板上逐字复现该报错；同一图用普通取函数则 Request 14 + 后端编译出 `kernel` 并建成计算管线）。CoreImage 三个 stitchable 库 1030 个函数全部不声明函数常量。
+- **修复（`NativeMetal` `feat/a740-bringup`，本地提交，零 AI 署名，未推送）**：
+  - `6d9c619 fix(pm4,plan)`：`ubwc_a740.cpp` 与 `metal-plan/src/layout.rs` 的 `base_cpp_ubwc` 去掉 A8/R8 UNORM/UINT/SINT；改两处 C++ 测试、加 Rust 测试 `a740_has_no_8bpp_single_plane_ubwc`（先红后绿）。
+  - `88001b9 fix(objc)`：`newLibraryWithStitchedDescriptor:error:` 只在声明的函数常量集合未知或非空时才把常量快照当作不可用；加 ObjC 主机测试 `test_coreimage_spi_stitched_kernel_with_constant_values`（用 CoreImage 自己的 `_ci_early_out` + 私有节点 + kernel 属性，先红后绿；主机测试包不含 air-to-nir，故以 KVC 设出设备端会得到的状态，端到端要上机看）。
+  - 主机验证（当回合）：`tools/run_cpp_tests.py` 全过（pm4 ASan/UBSan、compiler_shim、全部 ObjC 运行时测试含新增项）；`cargo +1.98.0 test --workspace --exclude runner-tablet` 65 项全过（`runner-tablet` 在 HEAD 上即有 11 个 Linux 专属编译错误，与本次无关）；`verify_schemas.py` PASS。
+- **`cd58-oc` 构建（Not run on hardware）**：为只换驱动，UniXNU 临时 `--detach` 到 `cd56` 的 `2d9813e`（与 HEAD `5659aef` 只差 Music 桥），`UNIXNU_BOOT_MENU_THEME=oc-like NATIVE_METAL_DIR=<工作区>/NativeMetal ./unixnu build payload --os macos-27`（OS 镜像先只读挂 `/tmp/unixnu-os-26C5035r`，否则在外置盘里挂载报 Permission denied；构建后已卸载），然后回到 `main`。
+  - 驱动包：`driver_rev 88001b96…`、`release`、`air_cache_entries 296`（同一 `93ddbf27…` 种子包）、CDHash **`4c81f48b9dd06f6876013b4458189deff369d944`**（在 `kernel.macho.trustcache` 内；解压 `kernel.macho.gpuaddon` 核到 `88001b9`）。内核仍为 `e35dbf9c…`。
+  - 变体：`make-payload-variant.py payload.cd58-base.img payload.cd58-oc.img --arg enable-jobs=com.openssh.sshd --arg gpu-owned-coherent=1`（与 `cd56-oc` 完全相同的两项，已从 `cd56-base/oc` 的 `unixnu.toml` 逐字节比对得出）。
+  - 镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd58-oc.img`**：`210907136` 字节，SHA-256 `651b60b117d22934b896cc2eb61375f0b32e8beb8430b5a1e5067950f131ef0d`；载荷 `payload.cd58-oc.img` `61e753d1…`；固件段仍 `e8c690a1…`；溯源 `UniXNU/out/provenance/cd58-oc-image.json`（core `2d9813e8`）；日志 `UniXNU/out/build-logs/cd58-build.log`。
+  - 与 `cd56-oc` 逐文件比对：只有 `kernel.macho.gpuaddon`、`kernel.macho.trustcache` 和 `kernel.macho.adt`（仅 `/chosen/random-seed` 每次构建随机）不同，`unixnu.toml` 逐字节相同。
+- **上机要看（需用户当次同意 `fastboot boot`）**：① `mask_formats.js FMTS=wide` 默认配置下 A8/R8 私有纹理采样正确；② `ci_filters.js` 各滤镜中心像素非 0、`iconservicesagent` 不再刷 `unsupported node type`、Dock/通知图标不再是空白方块；③ 桌面截图核对圆形按钮/胶囊/窗口圆角、工具栏玻璃、登录界面背景；④ `ca_scenes.js`（`CAShapeLayer` 填充与 `masksToBounds` 裁剪在离屏线束里仍不生效，原因未明，是否 JXA 桥接所致未证实）。
+- **仍未定位**：菱形/斜切圆角与黑色玻璃是否全部由上述两处引起，要上机才知道；若仍在，下一步按上面"代码属实、效果未证"两条（`isFramebufferReadSupported`、GMEM 收尾顺序）逐一做 A/B。
