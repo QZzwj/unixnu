@@ -14,15 +14,15 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 | P4 | 照片滚动不刷新，切换页面才刷新 | **已上机待手测**（`cd46-oc` 起已加载新插件，`cd48-oc` 保留） | `cd48-oc` 上运行中 |
 | P5 | `ReportMemoryException` 占用大量 CPU / 每进程多背 63–81 MB GPU 内存 | **已修复（On hardware）**：客户端 `IOKit` 降至 4.3–6.8 MB，GPU 进程零超限 | `cd46-oc` 上验证 |
 | P6 | 进程超内存上限后没有用 swap | **已处理待验（Not run on hardware）**：单进程预算结论不变；已修复 `CONFIG_JETSAM` 阻塞整机压缩池换出路径并收紧在核压缩上限至 2.5 GiB | `cd51-perf-oc`（待上机） |
-| P7 | 开机后整体很卡，`WindowServer` 长时间 85–100% | **已集成 `NativeMetal` 默认后端 + `m2v` 热点优化回退（均 Not run on hardware）**：`cd53-oc` 在机运行缓解；本地已集成上游 `UniXNU/NativeMetal`（`ed1ac63e`，零 `m2v`/零 `Turnip`，`NativeAdrenoMetal.bundle` CDHash `0c41f743…`）为 `macos27` 默认后端，并保留 `--gpu-backend m2v`（含 `AdrenoMetal` `5b715628` 热点优化）回退 | 待外置盘接回构建 `cd54` 上机 |
+| P7 | 开机后整体很卡，`WindowServer` 长时间 85–100% | **已处理待验（Not run on hardware）**：`cd53-nofw` 实机 A/B 证实去 `ca-free-wakeup=1` 将 `WindowServer` 均耗由 `121%` 降至 `87%`；已构建默认 `NativeMetal`（`cd54-oc` `a518f5b9`）与 `m2v` 热点优化回退（`cd54-m2v-oc` `ddb52e88`，含 `AdrenoMetal` `5b715628`）双镜像 | `cd54-oc` / `cd54-m2v-oc`（待上机） |
 | P8 | Music 歌词页绿块、偶发杂音（含锁屏 4K 动态壁纸黑屏） | **已上机待手测**（`VtHost.cpp` 修复已入 `cd46-oc`～`cd48-oc`） | `cd48-oc` 上运行中 |
 | P9 | 软件钥匙包 A1+ 的遗留项 | **已修复（On hardware）**：`kern.unixnu_aks_diag` `overflow_calls=0` 正常输出 | `cd46-oc` 上验证 |
 | P10 | Music 播放页动态模糊封面背景 1 秒内变纯黑 | **已上机待手测**（实机 A/B 验证 `nan=0`，`cd47-oc`/`cd48-oc` 已加载新插件 `622cae3e`） | `cd48-oc` 上运行中 |
 | P11 | 关掉 Music 后桌面残留一个空白 "Music" 窗口 | **部分验证（On hardware）**：边车父进程为 `launchd`（`runs = 1`）；桌面有无残留窗口未查 | `cd48-oc` 上运行中 |
 | P12 | 歌曲只响前 30 秒 | **已修复（On hardware）**：`storefront=us`、`preview_only=false`，加密整曲取到 Widevine 许可证并放过 30 秒（最长 48 s） | `cd48-oc` 上验证 |
-| P13 | `cd48-oc` 点歌后整首没声音（含 `cd50` 冷启/闪图标/重开幽灵自播） | **边车已在 `cd50-oc` 热验，桥接 dylib 待上机（`cd52-oc` 登录后复位未及验收）**：`8e43501` 修冷启 8 s 等待、35 s attach 超时、缓冲期 `seekToTime` 钳制、`setQueue(startPlaying:false)` 防幽灵播与 `client_pid` 即时停播 | `cd52-oc`（待 `cd53-oc` 复验） |
-| P14 | 歌词滚动上下横跳 / `cd50-oc` 歌词比人声快半拍 | **已处理待验（`cd52-oc` 登录后复位未及验收）**：`cd50-oc` 消除横跳但 `1.0 s` 阈值遗漏约 `0.85 s` 起播滞后；`8e43501` 增加起播后单次 `0.18 s` 对齐 + 稳态 `0.45 s`/`6 s` 冷却 | `cd52-oc`（待 `cd53-oc` 复验） |
-| P15 | `cd52-oc` 进桌面后约 9 秒硬复位退回 fastboot | **已处理待验（Not run on hardware）**：`Adreno740` `9c067b56` 原地 `Job::clear()` 将 `submit()+release()` 栈帧由 `8,672 B` 降至 **`624 B`**（零 `chkstk`）；`UniXNU-sheng` `9984bcfd` 堆化 `GpuPowerProbe` 提交暂存（零 `chkstk`）、`4ba79946` 恢复 `BootLog` `2 s` 落盘 | `cd53-oc`（`82f7181b`，待上机；当前运行 `cd50-oc`） |
+| P13 | `cd48-oc` 点歌后整首没声音（含 `cd50` 冷启/闪图标/重开幽灵自播与 `cd53` 封面误停） | **已处理待验（Not run on hardware）**：`cd53` 定位会话恢复点播 1.7–3 s 无声源自外部动态封面 `AVPlayer` 覆盖 `observedPlayer` 并误发 `stop`/静音；`6f11859` 已修复，`ff3e84e` 将无头 Chrome 缩至 `64×64`/禁图解码 | `cd54-oc` / `cd54-m2v-oc`（待上机） |
+| P14 | 歌词滚动上下横跳 / `cd50-oc` 歌词比人声快半拍 | **已处理待验（`cd53` 起待手测确认）**：`cd50-oc` 消除横跳但 `1.0 s` 阈值遗漏约 `0.85 s` 起播滞后；`8e43501` 增加起播后单次 `0.18 s` 对齐 + 稳态 `0.45 s`/`6 s` 冷却 | `cd54-oc` / `cd54-m2v-oc`（待上机） |
+| P15 | `cd52-oc` 进桌面后约 9 秒硬复位退回 fastboot | **已修复（On hardware）**：`cd53-oc`、`cd53-nofw`、`cd53-nofw-60hz` 均在登录后连续稳定运行 `10–12.5 min` 无硬复位；`cd54` 双 ABI 内核继续通过 `llvm-objdump` 零 `chkstk` 栈门禁 | `cd53-oc` 上验证（`cd54-oc` 保留） |
 
 ---
 
@@ -123,10 +123,25 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
     - GPU 缓存维护与合成链路：`Adreno740` `3f3a1a4e`/`b31df529`/`09eaa877` + `GopFramebuffer` `34c7f030`/`2424a169` + `AdrenoMetal` `34eab554` + `UniXNU` `82b0a806`/`018058bb` 实现按需 `IOSurface` 导入模式（`1` 只读、`2` DPU 扫出写免 CPU 缓存维护、`3` 读写，保留 `gpu-maint-all=1` / `NATIVE_METAL_RW_IMPORTS=1` 回退）、无锁 fence 驱动直扫翻转、Turnip 图块/剪裁优化与时间线缓存、事件驱动管线缓存发布，以及回移 `steelbrain/metal2vulkan`（`e42fc0cc53`、`3668435cfb`、`a473ab8c92`）线程唤醒优化（参考 `UniXNU/Adreno740#31`、`UniXNU/UniXNU#306`、`UniXNU/AdrenoMetal#66` 及 `brunostjohn/ios-on-switch-lmao` 架构思路）。
     - 触控与板级轮询节流：`ShengHidInput` `45423f49` + `UniXNU-sheng` `52401e9c`/`17d5af2f`/`b7b7090a` 抑制 120 Hz 空闲零触点发包并息屏停 SPI 读帧（`_native_legacy_panel_off`）、空闲 GPU DCVS 降至 100 ms、稳态 BootLog 降至 30 s、`board.toml` 去 `vsync-fixed=1`/`log-gpu=1`，并将 `GpuPowerProbe` `gSubmit`/`gClient` 改为堆分配守住预链接 `__DATA` `0x284000` 上限。
     - 全量主机单测、hostsim、预链接与镜像校验均通过（详见 `HANDOFF.md` `cd51-perf-oc` 条目），待用户当次同意后 `fastboot boot` 上机实测。
-  - **上游原生 `UniXNU/NativeMetal` 集成为 `macos27` 默认后端 + `m2v` 一键回退（2026-11-28 17:0x，本机已实编验证 `arm64e` `NativeAdrenoMetal.bundle`，外置盘 `/Volumes/12873` 未接故未打包完整启动镜像，Not run on hardware）**：
+  - **`cd53-oc` vs `cd53-nofw` vs `cd53-nofw-60hz` 3 路硬件 A/B 实测与热点采样（2026-11-28 11:42–12:35，On hardware）**：
+    - 相同桌面 + Music 播放负载下实测：
+
+    | 指标 | `cd53-oc`（`120 Hz` + `free-wakeup`） | `cd53-nofw`（`120 Hz` 无 `free-wakeup`） | `cd53-nofw-60hz`（`60 Hz` 无 `free-wakeup`） |
+    |---|---:|---:|---:|
+    | 开机均耗 `WindowServer` CPU | `121%`（12.5 m） | **`87%`**（10.0 m） | **`85%`**（10.5 m） |
+    | 主线程 `thr[0]` / `native-metal-encode` | `89–100%` / `21–25%` | **`65.0%`** / **`11.6%`** | `67.5%` / `12.5%` |
+    | 系统空闲 / 1m 负载 | `65–71%` / `3.9–4.3` | `70–78%` / `3.04` | `73.8–75.4%` / `2.99–3.44` |
+    | `IOMFBDisplayRefresh` / 换帧 | VRR `24–120 Hz` | VRR `24–120 Hz` | 固定 `60 Hz` / `57.0–57.5 swaps/s` |
+    | 稳态 fence/sync 超时 / `[adreno recovery]` | 持续 / `2` 次 | **`0`** / `1` 次 | **`0`** / **`0`** 次 |
+
+    - 符号化 `/tmp/ws.sample.txt` 定位 `m2v` 前端 3 处热点：`familyForCaller` `31/148`（`20.9%`，`dladdr` 线性扫描）、`surfaceBuffer` `13+`（`~9%`，`CFGetRetainCount<=1` 反复重导入 SMMU）、`-[NBCommandBuffer own:]` `5+` + 无条件 Mach 陷入。上游查重（`AdrenoMetal` 全分支及 `UniXNU/*`/`CrossDarwin/*`/`steelbrain/metal2vulkan`）查 `familyForCaller`/`pruneHeldImports`/`surfaceBuffer`/`_recentOwned`/`diagOn()` 均为 0 条（查过，没有）。
+    - `UniXNU-sheng` `c51842b7` 移除 `ca-free-wakeup=1` 保留 `vsync=120`；`AdrenoMetal` `5b715628` 完成上述 3 处前端热点优化（256 槽无锁 PAC PC 缓存、渲染服务 2 s / 64 MiB 导入宽限期、`NBCommandBuffer` 4 槽 MRU + `diagOn()` 门控）。
+  - **上游原生 `UniXNU/NativeMetal` 默认后端 + `m2v` 热点优化回退双镜像已构建完成（2026-11-28 18:09–18:19，Not run on hardware）**：
     - 克隆 `UniXNU/NativeMetal`（分支 `feat/a740-bringup` `ed1ac63e`，零 `metal2vulkan`、零 `Turnip`，AIR→NIR→ir3 直编 + 原生 A740 PM4）至工作区第 5 仓 `NativeMetal/`，彻底绕开 `WindowServer` 内的 `metal2vulkan → Vulkan(Turnip)` 双层翻译开销。
-    - `Adreno740` `5b96edd3` 实现 `NativeAdrenoMethodSubmit` `3104` B（128 缓冲，`NativeMetal`）与 `3872` B（160 缓冲，`m2v`）双尺寸兼容（`arm64e` 内核目标零 `___chkstk_darwin`）；`UniXNU` `5385306f`、`9d2934ee`、`a8e56708` 与 `UniXNU-sheng` `6a02696f` 补齐持久 Data 卷 `m2v <-> NativeMetal` 切换清理（内核自动清除并 `unlink1` 残留 `SF_RESTRICTED` `libvulkan_freedreno.dylib`、禁用桩中和残留 `ShaderCache.register` LaunchAgent、清理 `/Applications/Shader Cache.app` 悬空符号链接）并接入 `--gpu-backend {native,m2v}` / `UNIXNU_GPU_BACKEND` 开关（`macos27` 默认 `native`；加 `--gpu-backend m2v` 或 `UNIXNU_GPU_BACKEND=m2v` 即可切回含 `AdrenoMetal` `5b715628` 热点优化的 `m2v` 栈对照）。
-    - 本机实编 `UniXNU/build/native-metal-plugin-macos27/NativeAdrenoMetal.bundle` 通过严格 4K 签名与零 `m2v`/零 `Turnip` 符号审计（CDHash `0c41f7431fbbf56cf3d12cb093db2944e78a8563`，签名后可执行文件 SHA-256 `ef9b756f516f8eae195a7d5832fe47a0c842271527b814abd65765309efa24be`），待外置构建盘接回后打包完整镜像上机实测 A/B。
+    - `Adreno740` `5b96edd3` 实现 `NativeAdrenoMethodSubmit` `3104` B（128 缓冲，`NativeMetal`）与 `3872` B（160 缓冲，`m2v`）双尺寸兼容（`cd54` 实编 `NativeAdrenoSubmit.o`/`NativeAdrenoUserClient.o`/`GpuPowerProbe.o`/`BootLog.o` 均 0 `___chkstk_darwin`）；`UniXNU` `5385306f`、`9d2934ee`、`a8e56708` 与 `UniXNU-sheng` `6a02696f` 补齐持久 Data 卷 `m2v <-> NativeMetal` 切换清理并接入 `--gpu-backend {native,m2v}` 开关。
+    - **共享双 ABI 内核 `2fea90bd…` 下已产出并审计两份完整镜像（均 Not run on hardware）**：
+      1. **`cd54-oc`**（`NativeMetal` 默认，`boot-v4-payload.bigwin-cd54-oc.img` SHA-256 `a518f5b90d1d8b79a55eaf02140d42c4d34a79557e6642125f78baf707d7244e`，载荷 `1d80202e…`）：`NativeAdrenoMetal` CDHash `0eb0a80eeeae40faeb76f4908af943739c0cceac` 在 trustcache 内，`gpu-build.json` 为 `native_adreno740`/`NativeAdrenoMetalV2`/`ed1ac63e…`，零 `libvulkan`/`m2v` 项，`ShaderCache.register.plist` 禁用桩 `RunAtLoad=False`。
+      2. **`cd54-m2v-oc`**（`m2v` 回退，`boot-v4-payload.bigwin-cd54-m2v-oc.img` SHA-256 `ddb52e8838ef3d9e3da2ace97408ec34986a8f808b9d8b1d1837464c58825b8f`，载荷 `bdf01e5c…`）：`AdrenoMetal` `5b715628`（`NativeAdrenoMetal` CDHash `3c76208b…`、`libvulkan_freedreno.dylib` CDHash `d6ff6132…`、`ShaderCache` CDHash `a8e497d1…` 均在 trustcache 内）。
 
 ## P8 Music 歌词页绿块、偶发杂音（旧问题）
 
@@ -231,7 +246,7 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
   - `cd50-oc` 登录后实测暴露 4 个关联问题：① 登录后 `warmup` 在 2 s 重试内丢失、首次点歌冷拉 Chrome 超 `15 s` 失败并连闪两次 Dock 图标；② 静音 WAV 立即走字但 Chrome 冷启动无声；③ 退出重开 Music 等待加载期间，旧进程卡在 `_ensure_chrome()` 14 s 后遗留的 `load_play(play=True)` 经 `setQueue({startPlaying: true})` 与 `superseded` 漏停分支自行出声；④ 歌词不再上下跳，但因 `mk.play()` 启动固定滞后约 `0.85 s` 小于 `1.0 s` 阈值，整首歌提前约 0.85 s 跳下一句，暂停再播累计跨过 `1.0 s` 触发一次 `realign`（`lead=0.500`）后才精准同步。
   - `UniXNU` `8e43501` 修复全部 4 项（桥接 8 s 冷连接、缓冲期 `seekToTime:` 钳制、退出 POSIX 同步停播与 `client_pid`、起播后单次 `0.18 s` 对齐 + 稳态 `0.45 s`/`6 s` 冷却；边车 8 s 自动预热、35 s attach 超时、`_ensure_chrome()` 后重排空队列、`setQueue(startPlaying: false)` + 播后补 seek、`client_pid` 退出 `<2 s` 停播）。在 `cd50-oc` 上实机热测边车并证实：自签 `LSBackgroundOnly` 影子包会破坏 Google `EQHXZ8M8AV` 签名导致钥匙串阻塞与 Widevine VMP 卡死，故保留原版签名 Chrome 靠启动预热 + 会话期常驻避开重复闪图标。新桥接 dylib 与合并镜像随 `cd52-oc` 打包，因 P15 硬复位未及登录后验收，待 `cd53-oc` 复验。
 
-## P15 `cd52-oc` 进桌面后约 9 秒硬复位退回 fastboot —— 已处理待验
+## P15 `cd52-oc` 进桌面后约 9 秒硬复位退回 fastboot —— 已修复（On hardware）
 
 详细取证时间线、反汇编数据与 `cd53-oc` 修复及构建校验记录见 [`docs/superpowers/plans/2026-11-28-cd53-adreno-stack-fix.md`](../superpowers/plans/2026-11-28-cd53-adreno-stack-fix.md)。
 
@@ -245,7 +260,8 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 - **处理与验证状态（已编入 `cd53-oc` `82f7181b…`，Not run on hardware）**：
   - `Adreno740` `9c067b56`（`UniXNU` 子模块指针 `59739a87`）：`NativeAdrenoSubmit.h/.cpp` 新增 `Job::clear()`（`__builtin_memset + priority=-1`，`static_assert(__is_trivially_copyable(Job))`）替换 3 处大结构体值清零。
   - `UniXNU-sheng` `9984bcfd`、`4ba79946`：`GpuPowerProbe.cpp` 新增 RAII `AbiSubmitScratch` 堆分配消除 4 处栈上 `NativeAdrenoAbiSubmit`；`BootLog.c` 恢复 `LogSteadyPeriodMs = LogPeriodMs`（`2000 ms`）。
-  - 主机与 arm64e 硬门禁全过（详见计划文档第 4 节）：实编 `NativeAdrenoSubmit.o` / `GpuPowerProbe.o` / `BootLog.o` 均**零 `___chkstk_darwin`**，`submit()` `448 B`、`release()` `176 B`（嵌套 **`624 B`**，由 `8,672 B` 下降 92.8%）；`Adreno740` ASan+UBSan 10/10、`UniXNU-sheng` 5/5、`UniXNU` `tests/build` 46/46、`local-tools/tests` 110/110、`check-unixnu.py`、`tests/macos` 91/91、`test_text_fixup.py` 9/9 全通过。等用户当次同意后 `fastboot boot` 启动 `cd53-oc` 上机复验。
+  - 主机与 arm64e 硬门禁全过（详见计划文档第 4 节）：实编 `NativeAdrenoSubmit.o` / `GpuPowerProbe.o` / `BootLog.o` 均**零 `___chkstk_darwin`**，`submit()` `448 B`、`release()` `176 B`（嵌套 **`624 B`**，由 `8,672 B` 下降 92.8%）；`Adreno740` ASan+UBSan 10/10、`UniXNU-sheng` 5/5、`UniXNU` `tests/build` 46/46、`local-tools/tests` 110/110、`check-unixnu.py`、`tests/macos` 91/91、`test_text_fixup.py` 9/9 全通过。
+- **硬件复验（2026-11-28 11:42–12:35，On hardware）**：`cd53-oc`（12.5 min）、`cd53-nofw`（10.0 min）、`cd53-nofw-60hz`（10.5 min）登录桌面并持续播放 Music 均未再触发硬复位，P15 确认关闭。后续 `cd54` 双 ABI 内核（`2fea90bd…`）实编 `NativeAdrenoSubmit.o` / `NativeAdrenoUserClient.o` / `GpuPowerProbe.o` / `BootLog.o` 继续保持零 `___chkstk_darwin`。
 
 ## 附：关联待办（来自 `HANDOFF.md`）
 
@@ -268,10 +284,14 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 | `cd48-oc`（`0b5d5cc3`） | 内核同 `cd47`；Music 桥接经 `launchctl kickstart` 启动边车、白名单环境变量（P11），边车对齐订阅地区、解除 `previewOnly`（P12） | **是（正在运行：P12 整曲 Widevine 已通；暴露 P13 点歌整首无声、P14 歌词横跳）** |
 | `cd48-oc-60hz`（`e5a14180`） | 同 `cd48-oc`，`vsync=60` | 否（Not run on hardware） |
 | `cd49-oc`（`39e92727`） | 内核同 `cd47`；边车 CDP 失败只重连、异步加载、丢失重放和重发（P13），媒体元素时钟加 0.6 s 滞回（P14） | 是（Chrome 不再被杀；暴露第一次点歌无声和校准循环） |
-| `cd50-oc`（`c32a724c`） | 在 `cd49` 上加：加载期间的命令不丢、播放状态核对（P13），校准阈值 1 s、宽限 2 s、带学习的提前 seek（P14）；在干净工作树里构建，不含另一个会话的改动 | **是（当前在机上运行：10:47:28 回退启动用于提取 `cd52-oc` 崩溃日志；先前 00:51 实测暴露冷启/闪图标/幽灵播与歌词快半拍）** |
+| `cd50-oc`（`c32a724c`） | 在 `cd49` 上加：加载期间的命令不丢、播放状态核对（P13），校准阈值 1 s、宽限 2 s、带学习的提前 seek（P14）；在干净工作树里构建，不含另一个会话的改动 | 是（10:47:28 回退启动用于提取 `cd52-oc` 崩溃日志；先前 00:51 实测暴露冷启/闪图标/幽灵播与歌词快半拍） |
 | `cd51-perf-oc`（`07a68510`） | 基于 `cd50` 叠加 P6 Swap 解阻（`CONFIG_JETSAM` 换出 + 2.5 GiB 在核压缩上限）与 P7 全栈优化（按需 `IOSurface` 缓存维护、`mode=2` 扫出免刷、fence 驱动直扫翻转、Turnip 图块剪裁/时间线缓存、空闲/息屏触控与 DCVS/BootLog 节流、`m2v` 唤醒回移、`GpuPowerProbe` 堆分配保 `__DATA` 余量） | 否（Not run on hardware，已并入 `cd52-oc`） |
 | `cd52-oc`（`2a6b9880`） | `cd51-perf-oc` 全套 GPU/Swap 优化栈 + `UniXNU` `8e43501` Music 桥接与边车 4 项修复 | **是（10:40:38 启动，开机基线全过且负载 9.82 / WS CPU 3.8%，但 10:43:51 进桌面约 9 s 后硬复位退回 fastboot，见 P15）** |
-| `cd53-oc`（`82f7181b`） | 在 `cd52-oc` 全栈上合入 P15 修复：`Adreno740` `9c067b56` 原地 `Job::clear()`（`submit()+release()` `8,672 → 624 B`、零 `chkstk`）、`UniXNU-sheng` `9984bcfd` `GpuPowerProbe` 堆化暂存（零 `chkstk`）与 `4ba79946` 恢复 `BootLog` `2 s` 落盘 | 否（Not run on hardware，已通过 arm64e 栈门禁与全量主机测试，待用户同意后 `fastboot boot`） |
+| `cd53-oc`（`82f7181b`） | 在 `cd52-oc` 全栈上合入 P15 修复：`Adreno740` `9c067b56` 原地 `Job::clear()`（`submit()+release()` `8,672 → 624 B`、零 `chkstk`）、`UniXNU-sheng` `9984bcfd` `GpuPowerProbe` 堆化暂存（零 `chkstk`）与 `4ba79946` 恢复 `BootLog` `2 s` 落盘 | **是（11:42 启动，P15 未复现，稳定跑满 12.5 m；`WindowServer` 均耗 `121%`，定位 `ca-free-wakeup=1` 与封面 `AVPlayer` 误停）** |
+| `cd53-nofw`（`6e505c98`） | `cd53` 同内核（`40710b43`）仅移除 `ca-free-wakeup=1`（保留 `vsync=120` VRR） | **是（12:03 启动，`WindowServer` 均耗降至 `87%`、稳态超时归 0）** |
+| `cd53-nofw-60hz`（`a625ab66`） | 同 `cd53-nofw` 且 `vsync=60` | **是（12:23 启动，均耗 `85%`、0 `[adreno recovery]`，但失去 `24–120 Hz` VRR）** |
+| `cd54-oc`（`a518f5b9`） | 上游同步（`fdf81ea`/`993f6bd`）+ 双 ABI 内核 `2fea90bd`（P15 栈门禁 0 `chkstk`）+ 默认 **`NativeMetal`**（`ed1ac63e`，CDHash `0eb0a80e…`，零 Vulkan/m2v）+ Music `6f11859`/`ff3e84e` + 去 `ca-free-wakeup=1` + `oc-like` 菜单 | 否（Not run on hardware，待用户同意后 `fastboot boot`） |
+| `cd54-m2v-oc`（`ddb52e88`） | 复用 `cd54-oc` 同一双 ABI 内核 `2fea90bd` 与参数，仅切换 `--gpu-backend m2v`（`AdrenoMetal` `5b715628` 热点优化 + Turnip + `Shader Cache.app`）作回退对照 | 否（Not run on hardware，待用户同意后 `fastboot boot`） |
 | `cd50-oc-60hz`（`841834fa`） | 同 `cd50-oc`，`vsync=60` | 否（Not run on hardware） |
 | `cd49-oc-60hz`（`3e532391`） | 同 `cd49-oc`，`vsync=60` | 否（Not run on hardware） |
 | `cd47-oc-60hz`（`e7a17c3f`） | 同 `cd47-oc`，仅将 `vsync=120` 替换为 `vsync=60` 作 P7 合成器负载对照 | 否（Not run on hardware） |
