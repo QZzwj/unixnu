@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-28 10:4x（`cd52-oc` 已从内存启动并在机上运行，开机前序 SSH 基线核对全过，待用户登录后验收 GPU/Swap 与 Apple Music）
+更新时间：2026-11-28 11:0x（`cd52-oc` 进桌面约 9 s 后硬复位退回 fastboot，已回退启动稳态 `cd50-oc` 提取 `kern.unixnu_prev_log` 并定位 `Adreno740` 内核栈 `8,672 B` 缺陷，问题与 `cd53-oc` 修复方案已落盘待用户确认实施）
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -9,15 +9,20 @@
 ## 新 Agent 接手速览（先读这段）
 
 1. **平板与本地镜像**：
-   - **平板当前正在跑 `cd52-oc`**（2026-11-28 10:40:38 从内存启动，用户当次进 fastboot 同意。启动前：槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `4438 mV`、镜像哈希 `2a6b9880…` 核对一致。引导程序 45 s 内没有收回镜像，SSH 在开机 51 s 后连通。**On hardware**）：
-     - 基础：
+   - **平板当前正在跑 `cd50-oc`**（2026-11-28 10:47:28 回退从内存启动，用户当次同意；用于提取 `cd52-oc` 持久化崩溃日志 `kern.unixnu_prev_log`。启动前槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `4403 mV`、镜像哈希 `c32a724c…` 一致，45 s 引导观察期通过。**On hardware**）。
+   - **刚实机验证并暴露 P15 的 `cd52-oc`**（2026-11-28 10:40:38 从内存启动，用户当次进 fastboot 同意。启动前：槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `4438 mV`、镜像哈希 `2a6b9880…` 核对一致。引导程序 45 s 内没有收回镜像，SSH 在开机 51 s 后连通。**On hardware**）：
+     - 开机前序基础全过：
        - `hw.memsize = 10141614080`、`kern.progressmeterenable = 0`；开机 51 s 时负载 **`9.82`**（`cd50-oc` 同阶段为 `40.45`）、`memorystatus_level = 87`（`cd50-oc` 为 `55`）。
        - `WindowServer` `runs = 1`，从未退出，开机阶段 CPU 仅 **`3.8%`**；无新增崩溃报告；`cs_native4k` `bad 0 err 0 refused 0`；FairPlay `unsupported_uses=0`；AKS `overflow_calls=0`、`per_user_not_found=1`。
        - 启动参数核对与 `cd52-oc` / `cd51-perf-oc` 一致：`enable-jobs=com.openssh.sshd gpu-owned-coherent=1 vsync=120 ca-free-wakeup=1 log=1 vm_compression_limit=655360 ci-mps=0`，不含 `vsync-fixed=1` 与 `log-gpu=1`。
        - `gpu-build.json` 实机核对一致：`component=34eab554…`、`bridge_component=34eab554…`、`runtime=4bde6c72…`、`turnip_uuid=3ad3e231…`。
-     - **`cd52` 的 Music 文件实机核对一致**：dylib `986be271…`、边车 `4f56b01a…`、LaunchAgent `0c22df15…`。
-     - 等用户登录后实机验收（要看的项见下面 `cd52-oc` 条目的"上机要看"）。
-   - **上一次上机的是 `cd50-oc`**（2026-11-28 00:51:46 从内存启动，用户当次进 fastboot 同意。启动前：槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `3905 mV`、镜像哈希 `c32a724c…` 核对一致。引导程序 45 s 内没有收回镜像，SSH 在开机 49 s 后连通。**On hardware**）：
+       - **`cd52` 的 Music 文件实机核对一致**：dylib `986be271…`、边车 `4f56b01a…`、LaunchAgent `0c22df15…`。
+     - **登录后硬复位退回 fastboot（P15，详见 [`docs/superpowers/plans/2026-11-28-cd53-adreno-stack-fix.md`](docs/superpowers/plans/2026-11-28-cd53-adreno-stack-fix.md)）**：
+       - `10:43:00` 键盘壳认证通过、`10:43:51` 用户登录桌面并发拉起多应用约 9 s 后，于 `10:44:00.73` 后硬复位退回 fastboot（槽位 `a`/重试 `5`/`4400 mV` 完好）。
+       - 通过 `cd50-oc` 提取 `kern.unixnu_prev_log`：`BootLog` 头部 `state=2`（非 `state=5`，未跑 `boot_log_panic_flush()`），最后记录 `#slot 90`（`t=181 s`，`18:44:00.45` PST）随即切入 `17d5af2f` 新增的 `30 s` 休眠；统一日志止于 `18:44:00.730`。
+       - 反汇编 `cd52-oc` 实编的 `NativeAdrenoSubmit.o` 确认：`cd51-perf-oc` 的 `3f3a1a4e` 扩大 `Job` 后，`release()`（`job={}`）与 `submit()`（`*job=Job{}`）栈帧暴涨至 **`4,224 B` + `4,448 B` = `8,672 B`**（超 16 KiB `KERNEL_STACK_SIZE` 一半且均首次插入 `___chkstk_darwin` 护栏探测）。
+       - **下一步（待用户确认）**：按 [`2026-11-28-cd53-adreno-stack-fix.md`](docs/superpowers/plans/2026-11-28-cd53-adreno-stack-fix.md) 将 `NativeAdrenoSubmit.cpp` 值清零改为原地 `memset`（栈帧压回 `< 700 B`、零 `chkstk`）、暂将 `BootLog.c` 稳态周期回退为 `2 s`，构建 `cd53-oc` 上机复验。
+   - **上一次长期运行的是 `cd50-oc`**（2026-11-28 00:51:46 从内存启动，用户当次进 fastboot 同意。启动前：槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `3905 mV`、镜像哈希 `c32a724c…` 核对一致。引导程序 45 s 内没有收回镜像，SSH 在开机 49 s 后连通。**On hardware**）：
      - 基础：
        - `hw.memsize = 10141614080`、`kern.progressmeterenable = 0`；开机 49 s 时负载 40.45、`memorystatus_level = 55`。
        - `WindowServer` `runs = 1`，没有退出过；`cs_native4k` `bad 0 err 0 refused 0`；FairPlay `unsupported_uses=0`；AKS `overflow_calls=0`。
