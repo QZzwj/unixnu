@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-28 11:0x（`cd52-oc` 进桌面约 9 s 后硬复位退回 fastboot，已回退启动稳态 `cd50-oc` 提取 `kern.unixnu_prev_log` 并定位 `Adreno740` 内核栈 `8,672 B` 缺陷，问题与 `cd53-oc` 修复方案已落盘待用户确认实施）
+更新时间：2026-11-28 11:3x（`cd50-oc` 在机上运行；最新整合镜像 `cd53-oc` 已完成 P15 `Adreno740`/`GpuPowerProbe` 内核栈修复与 `BootLog` 2 s 恢复并通过 arm64e 栈门禁，Not run on hardware）
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -21,7 +21,7 @@
        - `10:43:00` 键盘壳认证通过、`10:43:51` 用户登录桌面并发拉起多应用约 9 s 后，于 `10:44:00.73` 后硬复位退回 fastboot（槽位 `a`/重试 `5`/`4400 mV` 完好）。
        - 通过 `cd50-oc` 提取 `kern.unixnu_prev_log`：`BootLog` 头部 `state=2`（非 `state=5`，未跑 `boot_log_panic_flush()`），最后记录 `#slot 90`（`t=181 s`，`18:44:00.45` PST）随即切入 `17d5af2f` 新增的 `30 s` 休眠；统一日志止于 `18:44:00.730`。
        - 反汇编 `cd52-oc` 实编的 `NativeAdrenoSubmit.o` 确认：`cd51-perf-oc` 的 `3f3a1a4e` 扩大 `Job` 后，`release()`（`job={}`）与 `submit()`（`*job=Job{}`）栈帧暴涨至 **`4,224 B` + `4,448 B` = `8,672 B`**（超 16 KiB `KERNEL_STACK_SIZE` 一半且均首次插入 `___chkstk_darwin` 护栏探测）。
-       - **下一步（待用户确认）**：按 [`2026-11-28-cd53-adreno-stack-fix.md`](docs/superpowers/plans/2026-11-28-cd53-adreno-stack-fix.md) 将 `NativeAdrenoSubmit.cpp` 值清零改为原地 `memset`（栈帧压回 `< 700 B`、零 `chkstk`）、暂将 `BootLog.c` 稳态周期回退为 `2 s`，构建 `cd53-oc` 上机复验。
+       - **已实施并编入 `cd53-oc`（Not run on hardware）**：已按 [`2026-11-28-cd53-adreno-stack-fix.md`](docs/superpowers/plans/2026-11-28-cd53-adreno-stack-fix.md) 完成 `NativeAdrenoSubmit` 原地清零（`submit()+release()` 栈帧由 `8,672 B` 降至 `624 B`、零 `chkstk`）、`GpuPowerProbe` `NativeAdrenoAbiSubmit` 堆分配（零 `chkstk`）与 `BootLog.c` 稳态 `2 s` 恢复，并构建验证 `cd53-oc`（`82f7181b…`），等用户当次明确同意后 `fastboot boot` 上机复验。
    - **上一次长期运行的是 `cd50-oc`**（2026-11-28 00:51:46 从内存启动，用户当次进 fastboot 同意。启动前：槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `3905 mV`、镜像哈希 `c32a724c…` 核对一致。引导程序 45 s 内没有收回镜像，SSH 在开机 49 s 后连通。**On hardware**）：
      - 基础：
        - `hw.memsize = 10141614080`、`kern.progressmeterenable = 0`；开机 49 s 时负载 40.45、`memorystatus_level = 55`。
@@ -56,7 +56,24 @@
        - 手动播放时**歌词上下横跳**（P14）：MusicKit 的时钟只有整秒，桥接按 0.22 s 阈值反复拉回。
        - 两项根因都已定位，已在 `cd49` 修复（见下一条，**Not run on hardware**）。
        - 取证时在平板上点播了 3 次《aLIEz》（每次结束都发了 `stop`），还 SIGTERM 过一次边车的 Chrome（`1425`，边车随后自己起了 `2202`）。
-   - **最新整合镜像 `cd52-oc`（`cd51-perf-oc` 最新 CPU/GPU/WindowServer/Swap 优化栈 + Music 桥接与边车 4 项修复；2026-11-28 02:40–02:44 构建，10:40:38 已从内存启动 On hardware，开机基线全过、待用户登录后验收）**：
+   - **最新整合镜像 `cd53-oc`（`cd52-oc` 全栈 GPU/CPU/WindowServer/Swap + Music 4 项修复，叠加 P15 `Adreno740`/`GpuPowerProbe` 内核栈修复与 `BootLog` 2 s 恢复；2026-11-28 11:23–11:28 构建，Not run on hardware，等用户当次明确同意后再 `fastboot boot`）**：
+     - 溯源 `UniXNU/out/provenance/cd53.json`、`cd53-images.json`；构建日志 `UniXNU/out/build-logs/cd53-build.log`（`./unixnu build kernel payload --os macos-27 --data-ramdisk .../runtime/data.dbr`，退出码 0，OS 映像已干净卸载）。
+     - 主镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd53-oc.img`**：`210907136` 字节，SHA-256 `82f7181b2cf79f7ad194823f8b16e1f29d50b3055e2c18f999042e76ae90fe5d`（`bootimg-contents.py --payload` 核对一致）；变体载荷 `payload.cd53-oc.img` SHA-256 `816632761706aa81fc27e9f839562d4a0263b09d14bc0a23b16a920f91a69bfa`（只读基础备份 `payload.cd53-base.img` SHA-256 `314abfc2eecff8419a7844bee3877ddad1652f985e362f3eaf17b499052acde2`）；`unixnu.toml` 内核参数与 `cd52-oc` / `cd51-perf-oc` 逐字节一致（含 `enable-jobs=com.openssh.sshd gpu-owned-coherent=1 vsync=120 ca-free-wakeup=1 log=1 vm_compression_limit=655360 ci-mps=0`，不含 `vsync-fixed=1` 与 `log-gpu=1`）。
+     - 构建指纹与 arm64e 栈门禁（全部实抽自本次新构建树与 `boot-v4-payload.bigwin-cd53-oc.img`）：
+       - 内核 `kernel.macho` SHA-256 `40710b43e602ab4e309fb8fd96d35ab189c3d4e515a7e7cfd82e2ba8a44d6483`（只读备份 `kernel.macho.cd53-40710b43`；`mapping_complete=true`、`missing={}`、`stubbed={}`、`adreno_abi_sha256` 匹配 `NativeAdrenoABI.h` `e7ab9596…`）；`data.dbr` 仍为 `39f9ad3f…`，固件段仍为 `e8c690a1…`。
+       - **arm64e 内核栈硬门禁（新构建树实编目标文件，全通过）**：
+         - `NativeAdrenoSubmit.o`：`nm -u | grep chkstk` **空**（`cd52-oc` 含 `___chkstk_darwin`）；`submit(..., Import*, unsigned long)` `4,448 → 448 B`（`< 512 B`）、`release(Job&, bool)` `4,224 → 176 B`（`< 512 B`）、`retireCompleted()` `112 B`，嵌套 `submit()+release()` 由 **`8,672 B` 降至 `624 B`**（全文件最大帧 `snapshot()` `640 B`）。
+         - `GpuPowerProbe.o`：`nm -u | grep chkstk` **空**（`cd52-oc` 含 `___chkstk_darwin`）；`userClientTest()` `4,704 → 832 B`、`wrapperRound()` `4,416 → 544 B`、`ucRound()` `4,288 → 416 B`（全文件最大帧 `gpuDcvsThread` `1,216 B`）。
+         - `BootLog.o`：`nm -u | grep chkstk` **空**。
+       - GPU 载荷（实抽自 `kernel.macho.gpuaddon`）：`gpu-build.json` 与 `cd52-oc` / `cd51-perf-oc` 一致（`component=34eab5542a574974606139d5e7fc7af06f926dc2`、`runtime=4bde6c72c9092ddf5b8753749ee5236e`、`turnip_uuid=3ad3e2311abf34ebbbb620fd96ca5ebc`）。
+       - Music 载荷（实抽自 `kernel.macho.gpuaddon` 并与现编逐字节比对一致）：`libunixnu_music_bridge.dylib` `986be271daf55d5a4d96d8f2f741c31392e17daa1a65a50e847f96820cd2c715`（CDHash `d986c3504cae927f2f39da0e3918b0de67f8362b`，已核实在 `kernel.macho.trustcache` 内）、`unixnu-music-sidecar` `4f56b01affd1430ee947d02ebf0af428bd34fb0ccb1ba1e7f91c4f8ccbb5ff4f`、`org.unixnu.music-sidecar.plist` `0c22df15e1c469a8f2797d106b8e28cf7312b38ec95e9e146e627dde45705e6a`。
+     - **代码（在 `cd52-oc` 基线之上新增 3 仓 4 个提交，用户身份、零 AI 署名、9 个本机根卷策略文件未动）**：
+       - `UniXNU/drivers/Adreno740`（`local/owned-map-on-2962e28`）：`9c067b56`（`NativeAdrenoSubmit.h/.cpp` 新增 `Job::clear()` `__builtin_memset + priority=-1` 与 `static_assert(__is_trivially_copyable(Job))`，替换 `release()` L518/L550 与 `submit()` L805 三处大结构体值清零）。
+       - `UniXNU-sheng`（`main`）：`9984bcfd`（`GpuPowerProbe.cpp` 新增 RAII `AbiSubmitScratch` 用 `IOMallocZeroData`/`IOFreeData` 替代 4 处栈上 `NativeAdrenoAbiSubmit` 局部对象）、`4ba79946`（`BootLog.c` 将 `LogSteadyPeriodMs` 恢复为 `LogPeriodMs` `2000 ms`，消除 `t > 180 s` 后的 30 s 取证盲区）。
+       - `UniXNU`（`main`）：`59739a87`（推进 `drivers/Adreno740` 子模块指针至 `9c067b56`）。
+     - **主机验证（全通过；未上机 / Not run on hardware）**：`Adreno740` ASan+UBSan 10/10（含全 22 字段 `Job::clear()` 等价校验，`sizeof(Job)=4112`）；`UniXNU-sheng` 5/5 主机检查（`check-boot-log-host.py` 151 轮、`check-boot-log-prev-host.py`、`check-log-formats.py` 68 处、`check-boot-watchdog-policy.py`、`check-gpu-power-host.py`）；`UniXNU` `tests/build` 46/46、`local-tools/tests` 110/110、`scripts/check-unixnu.py` PASS、`tests/macos` 91/91、`tests/codesign/test_text_fixup.py` 9/9。
+     - **上机要看**：登录桌面并并发恢复 `Safari`/`Music`/动态壁纸后连续稳定运行 `> 10 分钟` 无硬复位；同步验收 `cd51-perf-oc` CPU/GPU/120 Hz/Swap 优化与 `cd52` Music 4 项修复（若仍异常复位，因 `BootLog` 已恢复 2 s 落盘，可提取 `≤ 2 s` 崩溃前内核日志并按计划第 4 步二分隔离）。
+   - **上一版整合镜像 `cd52-oc`（`cd51-perf-oc` 最新 CPU/GPU/WindowServer/Swap 优化栈 + Music 桥接与边车 4 项修复；2026-11-28 02:40–02:44 构建，10:40:38 上机开机基线全过但登录后约 9 s 硬复位暴露 P15，已被 `cd53-oc` 取代）**：
      - 溯源 `UniXNU/out/provenance/cd52.json`、`cd52-images.json`；构建日志 `UniXNU/out/build-logs/cd52-build.log`（`./unixnu build kernel payload --os macos-27 --data-ramdisk .../runtime/data.dbr`，退出码 0，OS 映像已干净卸载）。
      - 主镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd52-oc.img`**：`210907136` 字节，SHA-256 `2a6b98805965d101c203e51384dc334537850d9994f16a7d113e12f2ebb65cc9`（`bootimg-contents.py --payload` 核对一致）；变体载荷 `payload.cd52-oc.img` SHA-256 `30be10ed29f2b99a7c2f864e39b5bdc43becb364c9a7180bb5f2a0fae5098f2f`（只读基础备份 `payload.cd52-base.img` SHA-256 `b1af5c015c0c4fee18c65d1992688f61baebe36f15fbf0218d71327843689ef4`）；`unixnu.toml` 内核参数与 `cd51-perf-oc` 逐字节一致（含 `enable-jobs=com.openssh.sshd gpu-owned-coherent=1 vsync=120 ca-free-wakeup=1 log=1 vm_compression_limit=655360`，不含 `vsync-fixed=1` 与 `log-gpu=1`）。
      - 构建指纹：

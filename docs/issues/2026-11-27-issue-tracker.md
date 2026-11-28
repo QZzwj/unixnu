@@ -22,7 +22,7 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 | P12 | 歌曲只响前 30 秒 | **已修复（On hardware）**：`storefront=us`、`preview_only=false`，加密整曲取到 Widevine 许可证并放过 30 秒（最长 48 s） | `cd48-oc` 上验证 |
 | P13 | `cd48-oc` 点歌后整首没声音（含 `cd50` 冷启/闪图标/重开幽灵自播） | **边车已在 `cd50-oc` 热验，桥接 dylib 待上机（`cd52-oc` 登录后复位未及验收）**：`8e43501` 修冷启 8 s 等待、35 s attach 超时、缓冲期 `seekToTime` 钳制、`setQueue(startPlaying:false)` 防幽灵播与 `client_pid` 即时停播 | `cd52-oc`（待 `cd53-oc` 复验） |
 | P14 | 歌词滚动上下横跳 / `cd50-oc` 歌词比人声快半拍 | **已处理待验（`cd52-oc` 登录后复位未及验收）**：`cd50-oc` 消除横跳但 `1.0 s` 阈值遗漏约 `0.85 s` 起播滞后；`8e43501` 增加起播后单次 `0.18 s` 对齐 + 稳态 `0.45 s`/`6 s` 冷却 | `cd52-oc`（待 `cd53-oc` 复验） |
-| P15 | `cd52-oc` 进桌面后约 9 秒硬复位退回 fastboot | **进行中（已定位高危内核栈缺陷，方案已落盘待实施）**：`Adreno740` `3f3a1a4e` 扩大 `Job` 后 `submit()`/`release()` 栈帧涨至 **`8,672 B`**（> 16 KiB 内核栈一半并触发 `___chkstk_darwin`）；另 `BootLog` `t>180s` 切 `30 s` 休眠形成取证盲区 | `cd52-oc`（已回退 `cd50-oc` 运行，待构 `cd53-oc`） |
+| P15 | `cd52-oc` 进桌面后约 9 秒硬复位退回 fastboot | **已处理待验（Not run on hardware）**：`Adreno740` `9c067b56` 原地 `Job::clear()` 将 `submit()+release()` 栈帧由 `8,672 B` 降至 **`624 B`**（零 `chkstk`）；`UniXNU-sheng` `9984bcfd` 堆化 `GpuPowerProbe` 提交暂存（零 `chkstk`）、`4ba79946` 恢复 `BootLog` `2 s` 落盘 | `cd53-oc`（`82f7181b`，待上机；当前运行 `cd50-oc`） |
 
 ---
 
@@ -227,9 +227,9 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
   - `cd50-oc` 登录后实测暴露 4 个关联问题：① 登录后 `warmup` 在 2 s 重试内丢失、首次点歌冷拉 Chrome 超 `15 s` 失败并连闪两次 Dock 图标；② 静音 WAV 立即走字但 Chrome 冷启动无声；③ 退出重开 Music 等待加载期间，旧进程卡在 `_ensure_chrome()` 14 s 后遗留的 `load_play(play=True)` 经 `setQueue({startPlaying: true})` 与 `superseded` 漏停分支自行出声；④ 歌词不再上下跳，但因 `mk.play()` 启动固定滞后约 `0.85 s` 小于 `1.0 s` 阈值，整首歌提前约 0.85 s 跳下一句，暂停再播累计跨过 `1.0 s` 触发一次 `realign`（`lead=0.500`）后才精准同步。
   - `UniXNU` `8e43501` 修复全部 4 项（桥接 8 s 冷连接、缓冲期 `seekToTime:` 钳制、退出 POSIX 同步停播与 `client_pid`、起播后单次 `0.18 s` 对齐 + 稳态 `0.45 s`/`6 s` 冷却；边车 8 s 自动预热、35 s attach 超时、`_ensure_chrome()` 后重排空队列、`setQueue(startPlaying: false)` + 播后补 seek、`client_pid` 退出 `<2 s` 停播）。在 `cd50-oc` 上实机热测边车并证实：自签 `LSBackgroundOnly` 影子包会破坏 Google `EQHXZ8M8AV` 签名导致钥匙串阻塞与 Widevine VMP 卡死，故保留原版签名 Chrome 靠启动预热 + 会话期常驻避开重复闪图标。新桥接 dylib 与合并镜像随 `cd52-oc` 打包，因 P15 硬复位未及登录后验收，待 `cd53-oc` 复验。
 
-## P15 `cd52-oc` 进桌面后约 9 秒硬复位退回 fastboot —— 进行中
+## P15 `cd52-oc` 进桌面后约 9 秒硬复位退回 fastboot —— 已处理待验
 
-详细取证时间线、反汇编数据与 `cd53-oc` 修复方案见 [`docs/superpowers/plans/2026-11-28-cd53-adreno-stack-fix.md`](../superpowers/plans/2026-11-28-cd53-adreno-stack-fix.md)。
+详细取证时间线、反汇编数据与 `cd53-oc` 修复及构建校验记录见 [`docs/superpowers/plans/2026-11-28-cd53-adreno-stack-fix.md`](../superpowers/plans/2026-11-28-cd53-adreno-stack-fix.md)。
 
 - **现象（2026-11-28 10:40–10:45，On hardware）**：`cd52-oc`（`2a6b9880…`）开机前序全过（开机 51 s 负载 `9.82`、`WindowServer` CPU `3.8%`、`memorystatus_level = 87`，GPU 与 Music 载荷哈希全匹配），但用户于 `10:43:51` 登录桌面并发拉起多应用约 9 秒后，系统于 `10:44:00.73` 后无预警硬复位退回 fastboot（槽位 `a`、重试次数 `5`、`4400 mV` 均完好）。
 - **证据（`cd50-oc` 下提取 `kern.unixnu_prev_log` + 统一日志）**：
@@ -238,7 +238,10 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 - **根因（已确认高危缺陷；次级候选待修后复验排除）**：
   1. `submit() → retireCompleted() → release()` 嵌套栈占用 `8,672 B` 在登录多客户端并发提交时叠加 syscall/VM/IRQ 栈帧极易踩穿 16 KiB 内核栈保护页触发 EL1 双重异常硬复位；
   2. `BootLog.c`（`17d5af2f`）在 `t > 180 s` 切为 `30 s` 落盘，恰好覆盖 `18:44:01–18:44:30` 造成取证盲区。
-- **下一步**：将 `NativeAdrenoSubmit.cpp` 中 `job = {}` / `*job = Job{}` 改为原地 `memset` 清零（两层栈帧压回 `< 700 B` 并零 `chkstk`），回退 `BootLog.c` `30 s` 稳态延迟为 `2 s`，构建 `cd53-oc` 上机复验。
+- **处理与验证状态（已编入 `cd53-oc` `82f7181b…`，Not run on hardware）**：
+  - `Adreno740` `9c067b56`（`UniXNU` 子模块指针 `59739a87`）：`NativeAdrenoSubmit.h/.cpp` 新增 `Job::clear()`（`__builtin_memset + priority=-1`，`static_assert(__is_trivially_copyable(Job))`）替换 3 处大结构体值清零。
+  - `UniXNU-sheng` `9984bcfd`、`4ba79946`：`GpuPowerProbe.cpp` 新增 RAII `AbiSubmitScratch` 堆分配消除 4 处栈上 `NativeAdrenoAbiSubmit`；`BootLog.c` 恢复 `LogSteadyPeriodMs = LogPeriodMs`（`2000 ms`）。
+  - 主机与 arm64e 硬门禁全过（详见计划文档第 4 节）：实编 `NativeAdrenoSubmit.o` / `GpuPowerProbe.o` / `BootLog.o` 均**零 `___chkstk_darwin`**，`submit()` `448 B`、`release()` `176 B`（嵌套 **`624 B`**，由 `8,672 B` 下降 92.8%）；`Adreno740` ASan+UBSan 10/10、`UniXNU-sheng` 5/5、`UniXNU` `tests/build` 46/46、`local-tools/tests` 110/110、`check-unixnu.py`、`tests/macos` 91/91、`test_text_fixup.py` 9/9 全通过。等用户当次同意后 `fastboot boot` 启动 `cd53-oc` 上机复验。
 
 ## 附：关联待办（来自 `HANDOFF.md`）
 
@@ -264,6 +267,7 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 | `cd50-oc`（`c32a724c`） | 在 `cd49` 上加：加载期间的命令不丢、播放状态核对（P13），校准阈值 1 s、宽限 2 s、带学习的提前 seek（P14）；在干净工作树里构建，不含另一个会话的改动 | **是（当前在机上运行：10:47:28 回退启动用于提取 `cd52-oc` 崩溃日志；先前 00:51 实测暴露冷启/闪图标/幽灵播与歌词快半拍）** |
 | `cd51-perf-oc`（`07a68510`） | 基于 `cd50` 叠加 P6 Swap 解阻（`CONFIG_JETSAM` 换出 + 2.5 GiB 在核压缩上限）与 P7 全栈优化（按需 `IOSurface` 缓存维护、`mode=2` 扫出免刷、fence 驱动直扫翻转、Turnip 图块剪裁/时间线缓存、空闲/息屏触控与 DCVS/BootLog 节流、`m2v` 唤醒回移、`GpuPowerProbe` 堆分配保 `__DATA` 余量） | 否（Not run on hardware，已并入 `cd52-oc`） |
 | `cd52-oc`（`2a6b9880`） | `cd51-perf-oc` 全套 GPU/Swap 优化栈 + `UniXNU` `8e43501` Music 桥接与边车 4 项修复 | **是（10:40:38 启动，开机基线全过且负载 9.82 / WS CPU 3.8%，但 10:43:51 进桌面约 9 s 后硬复位退回 fastboot，见 P15）** |
+| `cd53-oc`（`82f7181b`） | 在 `cd52-oc` 全栈上合入 P15 修复：`Adreno740` `9c067b56` 原地 `Job::clear()`（`submit()+release()` `8,672 → 624 B`、零 `chkstk`）、`UniXNU-sheng` `9984bcfd` `GpuPowerProbe` 堆化暂存（零 `chkstk`）与 `4ba79946` 恢复 `BootLog` `2 s` 落盘 | 否（Not run on hardware，已通过 arm64e 栈门禁与全量主机测试，待用户同意后 `fastboot boot`） |
 | `cd50-oc-60hz`（`841834fa`） | 同 `cd50-oc`，`vsync=60` | 否（Not run on hardware） |
 | `cd49-oc-60hz`（`3e532391`） | 同 `cd49-oc`，`vsync=60` | 否（Not run on hardware） |
 | `cd47-oc-60hz`（`e7a17c3f`） | 同 `cd47-oc`，仅将 `vsync=120` 替换为 `vsync=60` 作 P7 合成器负载对照 | 否（Not run on hardware） |

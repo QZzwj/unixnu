@@ -100,3 +100,45 @@
 2. **如果 `cd53-oc` 仍复现硬复位**：
    - 因 `BootLog` 已恢复 `2 s` 落盘，复现后重进 `cd50-oc` 提取 `kern.unixnu_prev_log` 可立即拿到崩溃前 `≤ 2 s` 的最后内核状态；
    - 同时可立即启动二分隔离：先仅用 `gpu-maint-all=1` 或拆分「`cd50` 稳态内核 + `cd52` Music 载荷」对照镜像，快速把 Music 验证与 `cd51-perf` 剩余内核改动（`GopFramebuffer` `fenceWake` / `TouchProbe` / `Swap`）完全解耦。
+
+---
+
+## 四、 实施进度与 `cd53-oc` 构建校验记录（2026-11-28 11:20–11:29）
+
+状态：**步骤 1–3 已全部完成并构建出 `cd53-oc`（Not run on hardware）**；步骤 4 上机验证待用户当次明确同意后执行 `fastboot boot`。
+
+### 1. 代码提交（全部为用户身份 `huanmeng`、零 AI 署名、未推送、9 个本机根卷策略文件未动）
+
+| 仓库 | 分支 | 提交 | 内容 |
+|---|---|---|---|
+| `UniXNU/drivers/Adreno740` | `local/owned-map-on-2962e28` | `9c067b5647d0947bb85018c2d4dcc82ee7e42adc` | `fix(submit): clear Job in place to keep submit/release off the kernel stack`（`NativeAdrenoSubmit.h/.cpp` 新增 `Job::clear()` `__builtin_memset + priority = -1` 与 `static_assert(__is_trivially_copyable(Job))`，替换 `release()` L518/L550 与 `submit()` L805 值清零） |
+| `UniXNU-sheng` | `main` | `9984bcfde30840d34ec43585fa1d26064c0f63bb` | `fix(gpu): allocate NativeAdrenoAbiSubmit scratch on heap in GpuPowerProbe`（新增 RAII `AbiSubmitScratch` 替换 `ucRound`/`ucStress`/`wrapperRound` 共 4 处栈局部对象） |
+| `UniXNU-sheng` | `main` | `4ba799463df5708d52a0182dd393073409619847` | `fix(log): restore 2s steady-state BootLog sync cadence`（`LogSteadyPeriodMs = LogPeriodMs` `2000 ms`） |
+| `UniXNU` | `main` | `59739a8791f76a3af52963d68d6c857a28a091f9` | `chore(drivers): bump Adreno740 for in-place Job clear` |
+
+### 2. 主机测试与 arm64e 内核栈硬门禁（全通过）
+
+- **单元与主机回归**：
+  - `Adreno740` ASan+UBSan：**10/10 PASS**（含独立 `test_job_clear` 验证 `0xa5` 填充内存 `clear()` 后全部 22 字段与 `new Job{}` 逐项一致，`sizeof(Job) = 4112`）。
+  - `UniXNU-sheng` 主机检查：**5/5 PASS**（`check-boot-log-host.py` 151 轮、`check-boot-log-prev-host.py`、`check-log-formats.py` 68 处、`check-boot-watchdog-policy.py`、`check-gpu-power-host.py`）。
+  - `UniXNU` 全套主机测试：`tests/build` **46/46**、`local-tools/tests` **110/110**、`scripts/check-unixnu.py` **PASS**、`tests/macos` **91/91**、`tests/codesign/test_text_fixup.py` **9/9**。
+- **实编 `cd53` 构建树 arm64e 内核栈硬门禁（`tree/build/...`，`Nov 28 11:27`）**：
+
+| 目标文件 / 函数 | `cd52-oc` 栈帧 | `cd53-oc` 栈帧 | `nm -u \| grep chkstk` |
+|---|---:|---:|---|
+| `NativeAdrenoSubmit.o` 整文件 | 含 `___chkstk_darwin` | max `640 B`（`snapshot`） | **EMPTY**（PASS） |
+| `NativeAdrenoSubmit::submit(..., Import*, unsigned long)` | `4,448 B` | **`448 B`**（`< 512 B`） | 无 |
+| `NativeAdrenoSubmit::release(Job&, bool)` | `4,224 B` | **`176 B`**（`< 512 B`） | 无 |
+| **`submit() + release()` 嵌套合计** | **`8,672 B`** | **`624 B`**（`retireCompleted()` `112 B`） | 无 |
+| `GpuPowerProbe.o` 整文件 | 含 `___chkstk_darwin` | max `1,216 B`（`gpuDcvsThread`） | **EMPTY**（PASS） |
+| `GpuPowerProbe` `userClientTest` / `wrapperRound` / `ucRound` | `4,704` / `4,416` / `4,288 B` | **`832` / `544` / `416 B`** | 无 |
+| `BootLog.o` 整文件 | 无 | — | **EMPTY**（PASS） |
+
+### 3. `cd53-oc` 构建产物与核验指纹（Not run on hardware）
+
+- 构建日志与溯源：`UniXNU/out/build-logs/cd53-build.log`（`./unixnu build kernel payload --os macos-27 --data-ramdisk .../runtime/data.dbr`，`rc=0`，OS DMG `141-22233-021.dmg` 已干净卸载）、`UniXNU/out/provenance/cd53.json`、`UniXNU/out/provenance/cd53-images.json`。
+- 启动镜像：**`UniXNU/out/flash/boot-v4-payload.bigwin-cd53-oc.img`**（`210,907,136 B`），SHA-256 `82f7181b2cf79f7ad194823f8b16e1f29d50b3055e2c18f999042e76ae90fe5d`（`bootimg-contents.py --payload` 核对一致；固件段仍 `e8c690a1…`）。
+- 载荷与内核：
+  - 变体载荷 `payload.cd53-oc.img`：`816632761706aa81fc27e9f839562d4a0263b09d14bc0a23b16a920f91a69bfa`（只读基础备份 `payload.cd53-base.img` `314abfc2eecff8419a7844bee3877ddad1652f985e362f3eaf17b499052acde2`）；`unixnu.toml` 参数与 `cd52-oc` / `cd51-perf-oc` 逐字节一致。
+  - 内核 `kernel.macho`（只读备份 `kernel.macho.cd53-40710b43`）：`40710b43e602ab4e309fb8fd96d35ab189c3d4e515a7e7cfd82e2ba8a44d6483`（`mapping_complete=true`、`missing={}`、`stubbed={}`、`adreno_abi_sha256=e7ab9596…` 匹配 `NativeAdrenoABI.h`；`data.dbr` 仍 `39f9ad3f…`）。
+  - 从镜像内 `kernel.macho.gpuaddon` 与 `kernel.macho.trustcache` 实抽核验一致：`gpu-build.json`（`component=34eab554…`、`runtime=4bde6c72…`、`turnip_uuid=3ad3e231…`）、`libunixnu_music_bridge.dylib`（`986be271…`，CDHash `d986c3504cae927f2f39da0e3918b0de67f8362b` 在 trustcache 内）、`unixnu-music-sidecar`（`4f56b01a…`）、`org.unixnu.music-sidecar.plist`（`0c22df15…`）。
