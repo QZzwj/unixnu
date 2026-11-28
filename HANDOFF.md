@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-28 11:3x（`cd50-oc` 在机上运行；最新整合镜像 `cd53-oc` 已完成 P15 `Adreno740`/`GpuPowerProbe` 内核栈修复与 `BootLog` 2 s 恢复并通过 arm64e 栈门禁，Not run on hardware）
+更新时间：2026-11-28 11:4x（`cd53-oc` 在机上运行，登录桌面 4 min 未复现 P15；上游内存/GPU 无新修复）
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -9,7 +9,11 @@
 ## 新 Agent 接手速览（先读这段）
 
 1. **平板与本地镜像**：
-   - **平板当前正在跑 `cd50-oc`**（2026-11-28 10:47:28 回退从内存启动，用户当次同意；用于提取 `cd52-oc` 持久化崩溃日志 `kern.unixnu_prev_log`。启动前槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `4403 mV`、镜像哈希 `c32a724c…` 一致，45 s 引导观察期通过。**On hardware**）。
+   - **平板当前正在跑 `cd53-oc`**（2026-11-28 11:42:19 从内存启动，用户当次进 fastboot 同意。启动前槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `4370 mV`、镜像哈希 `82f7181b…` 一致，45 s 引导观察期通过，开机 50 s SSH 连通。**On hardware**）：
+     - 开机 50 s：负载 `47.55`（登录会话恢复 Safari/Music/photolibraryd 并发）、`memorystatus_level = 82`、`WindowServer` `runs = 1`、`cs_native4k` `bad 0 err 0 refused 0`、FairPlay `unsupported_uses=0`、AKS `overflow_calls=0`；启动参数与 `cd52-oc` 一致；`gpu-build.json` `34eab554`/`4bde6c72`/`3ad3e231`；Music dylib `986be271`、边车 `4f56b01a`、LaunchAgent `0c22df15` 一致。
+     - **开机 4 min（已登录桌面并点歌）仍在运行，未复现 P15 硬复位**（`cd52-oc` 为进桌面约 9 s 复位）：负载 `16.52`、`memorystatus_level = 63`、swap 0、`WindowServer` 仍 `runs = 1`、无新崩溃报告；边车 `19:43:53 scheduled startup auto-warm`、`19:46:50 load started 1788255157 play=True`。观察到 Chrome `Helper (Aperitif)` 127% 与 `WindowServer` 126% CPU，待长时间观察。
+     - 上游调研（2026-11-28 11:46）：自 11-26 起上游无内存/GPU 驱动修复；`Adreno740#31` 仍 open 且同样有 `*job=Job{}`，P15 无上游修复，保留 `9c067b5`；我们的 `UniXNU#324`、`UniXNU-sheng#149/#150`、`AdrenoMetal#74`、`GopFramebuffer#11`、`XnuPrelink#8` 已被上游合并，下次变基时丢弃本地副本。
+   - **之前在跑 `cd50-oc`**（2026-11-28 10:47:28 回退从内存启动，用户当次同意；用于提取 `cd52-oc` 持久化崩溃日志 `kern.unixnu_prev_log`。启动前槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `4403 mV`、镜像哈希 `c32a724c…` 一致，45 s 引导观察期通过。**On hardware**）。
    - **刚实机验证并暴露 P15 的 `cd52-oc`**（2026-11-28 10:40:38 从内存启动，用户当次进 fastboot 同意。启动前：槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `4438 mV`、镜像哈希 `2a6b9880…` 核对一致。引导程序 45 s 内没有收回镜像，SSH 在开机 51 s 后连通。**On hardware**）：
      - 开机前序基础全过：
        - `hw.memsize = 10141614080`、`kern.progressmeterenable = 0`；开机 51 s 时负载 **`9.82`**（`cd50-oc` 同阶段为 `40.45`）、`memorystatus_level = 87`（`cd50-oc` 为 `55`）。
