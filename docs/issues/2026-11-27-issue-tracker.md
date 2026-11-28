@@ -14,15 +14,15 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 | P4 | 照片滚动不刷新，切换页面才刷新 | **已上机待手测**（`cd46-oc` 起已加载新插件，`cd48-oc` 保留） | `cd48-oc` 上运行中 |
 | P5 | `ReportMemoryException` 占用大量 CPU / 每进程多背 63–81 MB GPU 内存 | **已修复（On hardware）**：客户端 `IOKit` 降至 4.3–6.8 MB，GPU 进程零超限 | `cd46-oc` 上验证 |
 | P6 | 进程超内存上限后没有用 swap | **已处理待验（Not run on hardware）**：单进程预算结论不变；已修复 `CONFIG_JETSAM` 阻塞整机压缩池换出路径并收紧在核压缩上限至 2.5 GiB | `cd51-perf-oc`（待上机） |
-| P7 | 开机后整体很卡，`WindowServer` 长时间 85–100% | **已处理待验（Not run on hardware）**：`cd53-nofw` 实机 A/B 证实去 `ca-free-wakeup=1` 将 `WindowServer` 均耗由 `121%` 降至 `87%`；已构建默认 `NativeMetal`（`cd54-oc` `a518f5b9`）与 `m2v` 热点优化回退（`cd54-m2v-oc` `ddb52e88`，含 `AdrenoMetal` `5b715628`）双镜像 | `cd54-oc` / `cd54-m2v-oc`（待上机） |
+| P7 | 开机后整体很卡，`WindowServer` 长时间 85–100% | **持续优化待验（`cd54-m2v-oc` On hardware；`cd55` 双镜像 Not run on hardware）**：`cd54-m2v-oc` 实机静止桌面降至 **`11.7%`**、`0` `[adreno recovery]`，`cd54-oc` 暴露 `SecurityAgent` 缺选择器黑屏；`cd55` 已修 `NativeMetal` `591c2b8d`（`cd55-oc` `d8883264`）并合入 Switch `m2v` 优化栈 `aa461d29`（录制 CPU `-43.2%`，`cd55-m2v-oc` `82b2b014`） | `cd54-m2v-oc` 运行中；`cd55-oc` / `cd55-m2v-oc`（待上机） |
 | P8 | Music 歌词页绿块、偶发杂音（含锁屏 4K 动态壁纸黑屏） | **已上机待手测**（`VtHost.cpp` 修复已入 `cd46-oc`～`cd48-oc`） | `cd48-oc` 上运行中 |
 | P9 | 软件钥匙包 A1+ 的遗留项 | **已修复（On hardware）**：`kern.unixnu_aks_diag` `overflow_calls=0` 正常输出 | `cd46-oc` 上验证 |
 | P10 | Music 播放页动态模糊封面背景 1 秒内变纯黑 | **已上机待手测**（实机 A/B 验证 `nan=0`，`cd47-oc`/`cd48-oc` 已加载新插件 `622cae3e`） | `cd48-oc` 上运行中 |
 | P11 | 关掉 Music 后桌面残留一个空白 "Music" 窗口 | **部分验证（On hardware）**：边车父进程为 `launchd`（`runs = 1`）；桌面有无残留窗口未查 | `cd48-oc` 上运行中 |
 | P12 | 歌曲只响前 30 秒 | **已修复（On hardware）**：`storefront=us`、`preview_only=false`，加密整曲取到 Widevine 许可证并放过 30 秒（最长 48 s） | `cd48-oc` 上验证 |
-| P13 | `cd48-oc` 点歌后整首没声音（含 `cd50` 冷启/闪图标/重开幽灵自播与 `cd53` 封面误停） | **已处理待验（Not run on hardware）**：`cd53` 定位会话恢复点播 1.7–3 s 无声源自外部动态封面 `AVPlayer` 覆盖 `observedPlayer` 并误发 `stop`/静音；`6f11859` 已修复，`ff3e84e` 将无头 Chrome 缩至 `64×64`/禁图解码 | `cd54-oc` / `cd54-m2v-oc`（待上机） |
-| P14 | 歌词滚动上下横跳 / `cd50-oc` 歌词比人声快半拍 | **已处理待验（`cd53` 起待手测确认）**：`cd50-oc` 消除横跳但 `1.0 s` 阈值遗漏约 `0.85 s` 起播滞后；`8e43501` 增加起播后单次 `0.18 s` 对齐 + 稳态 `0.45 s`/`6 s` 冷却 | `cd54-oc` / `cd54-m2v-oc`（待上机） |
-| P15 | `cd52-oc` 进桌面后约 9 秒硬复位退回 fastboot | **已修复（On hardware）**：`cd53-oc`、`cd53-nofw`、`cd53-nofw-60hz` 均在登录后连续稳定运行 `10–12.5 min` 无硬复位；`cd54` 双 ABI 内核继续通过 `llvm-objdump` 零 `chkstk` 栈门禁 | `cd53-oc` 上验证（`cd54-oc` 保留） |
+| P13 | `cd48-oc` 点歌后整首没声音（含 `cd50` 冷启/闪图标/重开幽灵自播与 `cd53` 封面误停） | **无头 Chrome 降耗已实机确认，封面防误停待点播手测**：`cd54-m2v-oc` 实机 `64×64` Chrome 空闲仅 **`1.1%` CPU**（`authorized=true, preview_only=false`）；`6f11859` 动态封面 `AVPlayer` 隔离已随 `cd54-m2v-oc` 上机待点歌复核 | `cd54-m2v-oc` 运行中（`cd55` 保留） |
+| P14 | 歌词滚动上下横跳 / `cd50-oc` 歌词比人声快半拍 | **已处理待验（`cd53` 起待手测确认）**：`cd50-oc` 消除横跳但 `1.0 s` 阈值遗漏约 `0.85 s` 起播滞后；`8e43501` 增加起播后单次 `0.18 s` 对齐 + 稳态 `0.45 s`/`6 s` 冷却 | `cd54-m2v-oc` 运行中（`cd55` 保留） |
+| P15 | `cd52-oc` 进桌面后约 9 秒硬复位退回 fastboot | **已修复（On hardware）**：`cd53-*` 与 `cd54-m2v-oc`（`16m+`）均稳定运行无硬复位；`cd55` 内核（`d267fca5`）5 个目标文件含 `AppleARMBacklight.o` 继续全 0 `___chkstk_darwin` | `cd53-oc` / `cd54-m2v-oc` 上验证（`cd55` 保留） |
 
 ---
 
@@ -139,9 +139,12 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
   - **上游原生 `UniXNU/NativeMetal` 默认后端 + `m2v` 热点优化回退双镜像已构建完成（2026-11-28 18:09–18:19，Not run on hardware）**：
     - 克隆 `UniXNU/NativeMetal`（分支 `feat/a740-bringup` `ed1ac63e`，零 `metal2vulkan`、零 `Turnip`，AIR→NIR→ir3 直编 + 原生 A740 PM4）至工作区第 5 仓 `NativeMetal/`，彻底绕开 `WindowServer` 内的 `metal2vulkan → Vulkan(Turnip)` 双层翻译开销。
     - `Adreno740` `5b96edd3` 实现 `NativeAdrenoMethodSubmit` `3104` B（128 缓冲，`NativeMetal`）与 `3872` B（160 缓冲，`m2v`）双尺寸兼容（`cd54` 实编 `NativeAdrenoSubmit.o`/`NativeAdrenoUserClient.o`/`GpuPowerProbe.o`/`BootLog.o` 均 0 `___chkstk_darwin`）；`UniXNU` `5385306f`、`9d2934ee`、`a8e56708` 与 `UniXNU-sheng` `6a02696f` 补齐持久 Data 卷 `m2v <-> NativeMetal` 切换清理并接入 `--gpu-backend {native,m2v}` 开关。
-    - **共享双 ABI 内核 `2fea90bd…` 下已产出并审计两份完整镜像（均 Not run on hardware）**：
-      1. **`cd54-oc`**（`NativeMetal` 默认，`boot-v4-payload.bigwin-cd54-oc.img` SHA-256 `a518f5b90d1d8b79a55eaf02140d42c4d34a79557e6642125f78baf707d7244e`，载荷 `1d80202e…`）：`NativeAdrenoMetal` CDHash `0eb0a80eeeae40faeb76f4908af943739c0cceac` 在 trustcache 内，`gpu-build.json` 为 `native_adreno740`/`NativeAdrenoMetalV2`/`ed1ac63e…`，零 `libvulkan`/`m2v` 项，`ShaderCache.register.plist` 禁用桩 `RunAtLoad=False`。
-      2. **`cd54-m2v-oc`**（`m2v` 回退，`boot-v4-payload.bigwin-cd54-m2v-oc.img` SHA-256 `ddb52e8838ef3d9e3da2ace97408ec34986a8f808b9d8b1d1837464c58825b8f`，载荷 `bdf01e5c…`）：`AdrenoMetal` `5b715628`（`NativeAdrenoMetal` CDHash `3c76208b…`、`libvulkan_freedreno.dylib` CDHash `d6ff6132…`、`ShaderCache` CDHash `a8e497d1…` 均在 trustcache 内）。
+    - **`cd54-oc` / `cd54-m2v-oc` 实机结果（2026-11-28 18:30–18:59，On hardware）**：
+      1. **`cd54-oc`（`NativeMetal` `ed1ac63e`，`a518f5b9…`）**：插件与合成器正常激活（`sdr: 131.36` nits），但登录界面 `SecurityAgent` 因 `NMV2MetalDevice` 缺 `isDepth24Stencil8PixelFormatSupported` 连续 `SIGABRT`（16+ `.ips`）触发 `loginwindow` 关闭 `WindowServer` 的黑屏重启循环，并报 4 次 `nil client storage texture from buffer:`（`_MTLDeviceFeatureQueries` 误报 `supportsBufferlessClientStorageTexture=YES` + `bpi < h*bpr` 末行无填充线性纹理被拒）。
+      2. **`cd54-m2v-oc`（`m2v` `5b715628`，`ddb52e88…`，当前运行中）**：正常进桌面稳定运行 **`16 min+`**，**`0` `[adreno recovery]`**（稳态 14 m 零超时），`120 Hz` VRR 下**静止桌面 `WindowServer` 降至 `11.7%`**（`thr[0]` `8.0%`、`thr[14]` encode `0.6%`；16 m 累计 encode 占比由 `13.2%` 降至 `8.6%`），但交互活跃期主线程仍占 `70.1%`（总 `90–100%`）。
+  - **`cd55-oc`（`NativeMetal` 修复版）与 `cd55-m2v-oc`（Switch 优化版 `m2v`）双镜像已构建完成（2026-11-28 20:33–20:45，共享内核 `d267fca5…` 5 文件 0 `chkstk`，均 Not run on hardware）**：
+    - **`NativeMetal` `591c2b8d`（编入 `cd55-oc` `boot-v4-payload.bigwin-cd55-oc.img` SHA-256 `d8883264ab33f77fafb9602700f42fdc47080ba2a5fec92dd0075969bd826c16`，CDHash `97017afea45b84305253266bac5fd9ca506c4837`）**：补齐 `isDepth24Stencil8PixelFormatSupported -> NO`、100% `@protocol(MTLDevice)`/SPI 必选选择器与 21 个 `NMV2*` 类协议选择器，覆写 `supportsBufferlessClientStorageTexture -> NO` 并支持 `newTiledTextureWithBytesNoCopy:` 与紧致末行线性纹理（上游查过 0 条已有修复；Rust 59/59 + `nmv2_objc_runtime_test` 全过）。
+    - **Switch `m2v` 优化栈（`AdrenoMetal` `aa461d29` + `UniXNU` `837be218`，编入 `cd55-m2v-oc` `boot-v4-payload.bigwin-cd55-m2v-oc.img` SHA-256 `82b2b014d08313f2e2f444a444e89482391a5b32e0c780423b5efb13b071c73d`，CDHash `117ed81db0aeb9726efecf38e7367f2d56ee018a`）**：移植自 `brunostjohn/ios-on-switch-lmao`（`4b209041`/`52860597`/`33168dc2`/`2f29f78f`/`59017bfa`/`c0033245`/`fcf8fb9f`/`0ec74620`/`b95bd0c1`；`6047a2d8` 已在 `PIN 87a869f7`）——3 个编译器去重/MPS phi 补丁、非 Dekker 原子序放松、零 ARC `ENCODE_POD`、全量 `os_unfair_lock`（`0` `_objc_sync_*`）、内联无堆提交与 `-O3 -fno-exceptions -fno-rtti -fno-stack-protector -fno-objc-msgsend-selector-stubs`（`0` `personality`/`___stack_chk_fail`），10,000 轮 `record_cost_host` 实测 **`ws_main_thread` 录制 CPU `-43.2%`**（`objc_retain/release` `-62.3%`、`objc_msgSend` `-52.0%`、堆分配 `-55.3%`）。
 
 ## P8 Music 歌词页绿块、偶发杂音（旧问题）
 
@@ -265,7 +268,7 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 
 ## 附：关联待办（来自 `HANDOFF.md`）
 
-- **屏幕亮度滑块无效（`HANDOFF.md` 第 8 条）—— 服务层已验证生效（`cd46-oc`，On hardware），待手测滑块**：`UniXNU-sheng` `740b587`（及 `cd47` 清理冗余 `Music` 后的 `658ca9c`）将 `corebrightnessd` 并入内建 `vmm-hide=` 后，`cd46-oc` 实机 `corebrightnessd` 日志中 **`VMBLControl` 为 `0` 条**，已切换为真实显示控制模块 `CBDisplayContainerSKL.1` / `CBDisplayModuleSKL.1`（`SDR=150.0 nits`，`ShengBacklight` `brightness=1390/2047`）。
+- **屏幕亮度滑块无效 / 中段偏暗（`HANDOFF.md` 第 8 条）—— 滑块已在 `cd54-m2v-oc` 实机生效（On hardware），KTZ8866 指数逆映射曲线已编入 `cd55`（Not run on hardware）**：方案 A（`UniXNU#319` + `UniXNU-sheng#146`）在 `cd54-m2v-oc` 实机接通滑块调节，但暴露 `corebrightnessd` 感知曲线（`50%` = `140` nits）与两颗 KTZ8866 硬件指数调光（`CFG1=0xB3`）双重叠加致中段过暗（线性码 `573/2047`）；`UniXNU-sheng` `e19de86f`/`38d05e71` 已将 `UniXNU-sheng#153` 的定点指数逆映射曲线（`[15, 140, 500]` nits -> `892..2047`，`0/25/50/75/100%` 滑块 -> **`892/1207/1627/1837/2047`**，息屏/合盖 `lid_backlight_dark -> 0`）干净移植至方案 A 并编入 `cd55-oc` / `cd55-m2v-oc` 待上机手测。
 
 ---
 
@@ -290,8 +293,10 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 | `cd53-oc`（`82f7181b`） | 在 `cd52-oc` 全栈上合入 P15 修复：`Adreno740` `9c067b56` 原地 `Job::clear()`（`submit()+release()` `8,672 → 624 B`、零 `chkstk`）、`UniXNU-sheng` `9984bcfd` `GpuPowerProbe` 堆化暂存（零 `chkstk`）与 `4ba79946` 恢复 `BootLog` `2 s` 落盘 | **是（11:42 启动，P15 未复现，稳定跑满 12.5 m；`WindowServer` 均耗 `121%`，定位 `ca-free-wakeup=1` 与封面 `AVPlayer` 误停）** |
 | `cd53-nofw`（`6e505c98`） | `cd53` 同内核（`40710b43`）仅移除 `ca-free-wakeup=1`（保留 `vsync=120` VRR） | **是（12:03 启动，`WindowServer` 均耗降至 `87%`、稳态超时归 0）** |
 | `cd53-nofw-60hz`（`a625ab66`） | 同 `cd53-nofw` 且 `vsync=60` | **是（12:23 启动，均耗 `85%`、0 `[adreno recovery]`，但失去 `24–120 Hz` VRR）** |
-| `cd54-oc`（`a518f5b9`） | 上游同步（`fdf81ea`/`993f6bd`）+ 双 ABI 内核 `2fea90bd`（P15 栈门禁 0 `chkstk`）+ 默认 **`NativeMetal`**（`ed1ac63e`，CDHash `0eb0a80e…`，零 Vulkan/m2v）+ Music `6f11859`/`ff3e84e` + 去 `ca-free-wakeup=1` + `oc-like` 菜单 | 否（Not run on hardware，待用户同意后 `fastboot boot`） |
-| `cd54-m2v-oc`（`ddb52e88`） | 复用 `cd54-oc` 同一双 ABI 内核 `2fea90bd` 与参数，仅切换 `--gpu-backend m2v`（`AdrenoMetal` `5b715628` 热点优化 + Turnip + `Shader Cache.app`）作回退对照 | 否（Not run on hardware，待用户同意后 `fastboot boot`） |
+| `cd54-oc`（`a518f5b9`） | 上游同步（`fdf81ea`/`993f6bd`）+ 双 ABI 内核 `2fea90bd`（P15 栈门禁 0 `chkstk`）+ 默认 **`NativeMetal`**（`ed1ac63e`，CDHash `0eb0a80e…`，零 Vulkan/m2v）+ Music `6f11859`/`ff3e84e` + 去 `ca-free-wakeup=1` + `oc-like` 菜单 | **是（18:30 启动，插件正常加载但暴露 `SecurityAgent` 缺 `isDepth24Stencil8PixelFormatSupported` 黑屏崩溃循环与 4 次线性纹理 `nil`）** |
+| `cd54-m2v-oc`（`ddb52e88`） | 复用 `cd54-oc` 同一双 ABI 内核 `2fea90bd` 与参数，仅切换 `--gpu-backend m2v`（`AdrenoMetal` `5b715628` 热点优化 + Turnip + `Shader Cache.app`）作回退对照 | **是（当前在机上运行：18:41 启动，16m+ 稳定 0 `[adreno recovery]`、静止 WS `11.7%`、`120 Hz` VRR、Chrome `64×64` 空闲 `1.1%`、亮度滑块生效并定位中段偏暗）** |
+| `cd55-oc`（`d8883264`） | 共享新内核 `d267fca5`（含 `UniXNU-sheng` `38d05e7` KTZ8866 亮度逆曲线 `892..2047`，5 文件 0 `chkstk`）+ 默认 **`NativeMetal` `591c2b8d`**（CDHash `97017afe…`，修登录黑屏选择器与客户端线性纹理） | 否（Not run on hardware，待用户同意后 `fastboot boot`） |
+| `cd55-m2v-oc`（`82b2b014`） | 复用 `cd55-oc` 同一内核 `d267fca5` 与参数，切换 Switch 优化版 `--gpu-backend m2v`（`AdrenoMetal` `aa461d29` + `UniXNU` `837be21`，CDHash `117ed81d…`，录制 CPU `-43.2%`、0 `@synchronized`/EH） | 否（Not run on hardware，待用户同意后 `fastboot boot`） |
 | `cd50-oc-60hz`（`841834fa`） | 同 `cd50-oc`，`vsync=60` | 否（Not run on hardware） |
 | `cd49-oc-60hz`（`3e532391`） | 同 `cd49-oc`，`vsync=60` | 否（Not run on hardware） |
 | `cd47-oc-60hz`（`e7a17c3f`） | 同 `cd47-oc`，仅将 `vsync=120` 替换为 `vsync=60` 作 P7 合成器负载对照 | 否（Not run on hardware） |
