@@ -2008,3 +2008,5 @@
   - 与 `cd56-oc` 逐文件比对：只有 `kernel.macho.gpuaddon`、`kernel.macho.trustcache` 和 `kernel.macho.adt`（仅 `/chosen/random-seed` 每次构建随机）不同，`unixnu.toml` 逐字节相同。
 - **上机要看（需用户当次同意 `fastboot boot`）**：① `mask_formats.js FMTS=wide` 默认配置下 A8/R8 私有纹理采样正确；② `ci_filters.js` 各滤镜中心像素非 0、`iconservicesagent` 不再刷 `unsupported node type`、Dock/通知图标不再是空白方块；③ 桌面截图核对圆形按钮/胶囊/窗口圆角、工具栏玻璃、登录界面背景；④ `ca_scenes.js`（`CAShapeLayer` 填充与 `masksToBounds` 裁剪在离屏线束里仍不生效，原因未明，是否 JXA 桥接所致未证实）。
 - **仍未定位**：菱形/斜切圆角与黑色玻璃是否全部由上述两处引起，要上机才知道；若仍在，下一步按上面"代码属实、效果未证"两条（`isFramebufferReadSupported`、GMEM 收尾顺序）逐一做 A/B。
+- **独立代码复审（后台子代理，只读，03:3x）**：两处修复未发现正确性问题。8 bpp 去掉 UBWC 后唯一申请 UBWC 的分配点（`NativeAdrenoMetalV2.mm:17508-17540`）落回已在实机验证过的线性路径；GMEM/融合/描述符都按 `layout == UBWC_4` 判断，无按格式的残留；`Stencil8`、IOSurface 导入不受影响。拼接门控的加锁与 ARC 写法与文件里既有模式一致，声明了函数常量的函数仍被拒（Request 14 送的是未特化位码）。据其低风险建议：① 已用驱动同一解析器核对**平板 27.3 自带**的三个 CoreImage stitchable 库，1030 个函数均为 0 个函数常量、解析成功，修复在设备上会生效；② 已补反例测试 `NativeMetal` `fa6631d`（仅测试文件，不影响 `cd58-oc`），`run_cpp_tests.py` 全过。
+
