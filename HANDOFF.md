@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-28 02:4x（`cd50-oc` 在机上运行；最新整合镜像 `cd52-oc` = `cd51-perf-oc` CPU/GPU/WindowServer/Swap 优化栈 + Music 4 项修复已构建，Not run on hardware）
+更新时间：2026-11-28 10:4x（`cd52-oc` 已从内存启动并在机上运行，开机前序 SSH 基线核对全过，待用户登录后验收 GPU/Swap 与 Apple Music）
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -9,7 +9,15 @@
 ## 新 Agent 接手速览（先读这段）
 
 1. **平板与本地镜像**：
-   - **平板当前正在跑 `cd50-oc`**（2026-11-28 00:51:46 从内存启动，用户当次进 fastboot 同意。启动前：槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `3905 mV`、镜像哈希 `c32a724c…` 核对一致。引导程序 45 s 内没有收回镜像，SSH 在开机 49 s 后连通。**On hardware**）：
+   - **平板当前正在跑 `cd52-oc`**（2026-11-28 10:40:38 从内存启动，用户当次进 fastboot 同意。启动前：槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `4438 mV`、镜像哈希 `2a6b9880…` 核对一致。引导程序 45 s 内没有收回镜像，SSH 在开机 51 s 后连通。**On hardware**）：
+     - 基础：
+       - `hw.memsize = 10141614080`、`kern.progressmeterenable = 0`；开机 51 s 时负载 **`9.82`**（`cd50-oc` 同阶段为 `40.45`）、`memorystatus_level = 87`（`cd50-oc` 为 `55`）。
+       - `WindowServer` `runs = 1`，从未退出，开机阶段 CPU 仅 **`3.8%`**；无新增崩溃报告；`cs_native4k` `bad 0 err 0 refused 0`；FairPlay `unsupported_uses=0`；AKS `overflow_calls=0`、`per_user_not_found=1`。
+       - 启动参数核对与 `cd52-oc` / `cd51-perf-oc` 一致：`enable-jobs=com.openssh.sshd gpu-owned-coherent=1 vsync=120 ca-free-wakeup=1 log=1 vm_compression_limit=655360 ci-mps=0`，不含 `vsync-fixed=1` 与 `log-gpu=1`。
+       - `gpu-build.json` 实机核对一致：`component=34eab554…`、`bridge_component=34eab554…`、`runtime=4bde6c72…`、`turnip_uuid=3ad3e231…`。
+     - **`cd52` 的 Music 文件实机核对一致**：dylib `986be271…`、边车 `4f56b01a…`、LaunchAgent `0c22df15…`。
+     - 等用户登录后实机验收（要看的项见下面 `cd52-oc` 条目的"上机要看"）。
+   - **上一次上机的是 `cd50-oc`**（2026-11-28 00:51:46 从内存启动，用户当次进 fastboot 同意。启动前：槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `3905 mV`、镜像哈希 `c32a724c…` 核对一致。引导程序 45 s 内没有收回镜像，SSH 在开机 49 s 后连通。**On hardware**）：
      - 基础：
        - `hw.memsize = 10141614080`、`kern.progressmeterenable = 0`；开机 49 s 时负载 40.45、`memorystatus_level = 55`。
        - `WindowServer` `runs = 1`，没有退出过；`cs_native4k` `bad 0 err 0 refused 0`；FairPlay `unsupported_uses=0`；AKS `overflow_calls=0`。
@@ -43,7 +51,7 @@
        - 手动播放时**歌词上下横跳**（P14）：MusicKit 的时钟只有整秒，桥接按 0.22 s 阈值反复拉回。
        - 两项根因都已定位，已在 `cd49` 修复（见下一条，**Not run on hardware**）。
        - 取证时在平板上点播了 3 次《aLIEz》（每次结束都发了 `stop`），还 SIGTERM 过一次边车的 Chrome（`1425`，边车随后自己起了 `2202`）。
-   - **最新整合镜像 `cd52-oc`（`cd51-perf-oc` 最新 CPU/GPU/WindowServer/Swap 优化栈 + Music 桥接与边车 4 项修复；2026-11-28 02:40–02:44 构建，Not run on hardware，等用户当次明确同意后再 `fastboot boot`）**：
+   - **最新整合镜像 `cd52-oc`（`cd51-perf-oc` 最新 CPU/GPU/WindowServer/Swap 优化栈 + Music 桥接与边车 4 项修复；2026-11-28 02:40–02:44 构建，10:40:38 已从内存启动 On hardware，开机基线全过、待用户登录后验收）**：
      - 溯源 `UniXNU/out/provenance/cd52.json`、`cd52-images.json`；构建日志 `UniXNU/out/build-logs/cd52-build.log`（`./unixnu build kernel payload --os macos-27 --data-ramdisk .../runtime/data.dbr`，退出码 0，OS 映像已干净卸载）。
      - 主镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd52-oc.img`**：`210907136` 字节，SHA-256 `2a6b98805965d101c203e51384dc334537850d9994f16a7d113e12f2ebb65cc9`（`bootimg-contents.py --payload` 核对一致）；变体载荷 `payload.cd52-oc.img` SHA-256 `30be10ed29f2b99a7c2f864e39b5bdc43becb364c9a7180bb5f2a0fae5098f2f`（只读基础备份 `payload.cd52-base.img` SHA-256 `b1af5c015c0c4fee18c65d1992688f61baebe36f15fbf0218d71327843689ef4`）；`unixnu.toml` 内核参数与 `cd51-perf-oc` 逐字节一致（含 `enable-jobs=com.openssh.sshd gpu-owned-coherent=1 vsync=120 ca-free-wakeup=1 log=1 vm_compression_limit=655360`，不含 `vsync-fixed=1` 与 `log-gpu=1`）。
      - 构建指纹：
