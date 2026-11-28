@@ -46,6 +46,22 @@ $.NSFileManager.defaultManager.createDirectoryAtPathWithIntermediateDirectoriesA
 
 var W = 256, H = 256;
 var dev = $.MTLCreateSystemDefaultDevice();
+// FBREAD=1: in this process only, make the live NativeMetal device report framebuffer read / programmable
+// blending as supported (the driver answers NO although its FB-fetch path works), to see whether CoreAnimation
+// then draws the CAShapeLayer fills / masks it otherwise skips. Reuses the driver's own -supportsSIMDGroup IMP
+// (no arguments, returns YES); isa-swizzling to a subclass recursed inside NativeMetal. No driver change.
+if (ObjC.unwrap(env.objectForKey('FBREAD')) === '1') {
+  ObjC.bindFunction('object_getClass', ['id', ['id']]);
+  ObjC.bindFunction('class_getInstanceMethod', ['void*', ['id', 'SEL']]);
+  ObjC.bindFunction('method_getImplementation', ['void*', ['void*']]);
+  ObjC.bindFunction('class_replaceMethod', ['void*', ['id', 'SEL', 'void*', 'char*']]);
+  var devCls = $.object_getClass(dev);
+  var yesImp = $.method_getImplementation($.class_getInstanceMethod(devCls, $.sel_registerName('supportsSIMDGroup')));
+  ['isFramebufferReadSupported', 'supportsProgrammableBlending'].forEach(function (n) {
+    $.class_replaceMethod(devCls, $.sel_registerName(n), yesImp, 'B16@0:8');
+  });
+  console.log('fbread=' + dev.isFramebufferReadSupported + ' progblend=' + dev.supportsProgrammableBlending);
+}
 
 var scenes = {
   circle: function (root) {

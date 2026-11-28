@@ -68,7 +68,8 @@ var td = $.NSClassFromString('MTLTextureDescriptor').texture2DDescriptorWithPixe
 td.setValueForKey($(5), 'usage'); td.setValueForKey($(0), 'storageMode');
 var out = buf.newTextureWithDescriptorOffsetBytesPerRow(td, 0, W * 4);
 var md = $.NSClassFromString('MTLTextureDescriptor').texture2DDescriptorWithPixelFormatWidthHeightMipmapped(25, W, H, false);
-md.setValueForKey($(5), 'usage');
+// MASK_USAGE=4: RenderTarget only, no ShaderRead (what RenderBox does once framebuffer read is reported).
+md.setValueForKey($(parseInt(ObjC.unwrap(env.objectForKey('MASK_USAGE')) || '5')), 'usage');
 md.setValueForKey($(ObjC.unwrap(env.objectForKey('MASK_STORAGE')) ? parseInt(ObjC.unwrap(env.objectForKey('MASK_STORAGE'))) : 2), 'storageMode');
 var mask = dev.newTextureWithDescriptor(md);
 
