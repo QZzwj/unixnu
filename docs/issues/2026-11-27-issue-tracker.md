@@ -20,7 +20,7 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 | P10 | Music 播放页动态模糊封面背景 1 秒内变纯黑 | **已上机待手测**（实机 A/B 验证 `nan=0`，`cd47-oc`/`cd48-oc` 已加载新插件 `622cae3e`） | `cd48-oc` 上运行中 |
 | P11 | 关掉 Music 后桌面残留一个空白 "Music" 窗口 | **部分验证（On hardware）**：边车父进程为 `launchd`（`runs = 1`）；桌面有无残留窗口未查 | `cd48-oc` 上运行中 |
 | P12 | 歌曲只响前 30 秒 | **已修复（On hardware）**：`storefront=us`、`preview_only=false`，加密整曲取到 Widevine 许可证并放过 30 秒（最长 48 s） | `cd48-oc` 上验证 |
-| P13 | `cd48-oc` 点歌后整首没声音（含 `cd50` 冷启/闪图标/重开幽灵自播与 `cd53` 封面误停） | **无头 Chrome 降耗已实机确认，封面防误停待点播手测**：`cd54-m2v-oc` 实机 `64×64` Chrome 空闲仅 **`1.1%` CPU**（`authorized=true, preview_only=false`）；`6f11859` 动态封面 `AVPlayer` 隔离已随 `cd54-m2v-oc` 上机待点歌复核 | `cd54-m2v-oc` 运行中（`cd55` 保留） |
+| P13 | `cd48-oc` 点歌后整首没声音（含 `cd50` 冷启/闪图标/重开幽灵自播、`cd53` 封面误停、`cd55` `64×64` 零视口 `DeferMediaLoad` 死锁） | **已修复待上机（`UniXNU` `6346e0a`，Not run on hardware）**：`cd55-m2v-oc` 实机定位恢复窗口/重开仍无声系 `ff3e84e` `--window-size=64,64` 在 `--headless=new`（顶栏高 `87 px`）下将内容视口钳为 `0×0`（`visibilityState="hidden"`），触发 Blink `DeferMediaLoad` 永久挂起 `MediaSource` 并死锁 `MusicKit` `_deferredPlay`；`6346e0a` 改为 `520×240` + 禁遮挡检测 + `STOP_JS`/加载超时拆毁自愈（本机真 Chrome 37/37 单测全过） | `cd55-m2v-oc` 运行中；`6346e0a` 待编入 `cd56`（或在线热更） |
 | P14 | 歌词滚动上下横跳 / `cd50-oc` 歌词比人声快半拍 | **已处理待验（`cd53` 起待手测确认）**：`cd50-oc` 消除横跳但 `1.0 s` 阈值遗漏约 `0.85 s` 起播滞后；`8e43501` 增加起播后单次 `0.18 s` 对齐 + 稳态 `0.45 s`/`6 s` 冷却 | `cd54-m2v-oc` 运行中（`cd55` 保留） |
 | P15 | `cd52-oc` 进桌面后约 9 秒硬复位退回 fastboot | **已修复（On hardware）**：`cd53-*` 与 `cd54-m2v-oc`（`16m+`）均稳定运行无硬复位；`cd55` 内核（`d267fca5`）5 个目标文件含 `AppleARMBacklight.o` 继续全 0 `___chkstk_darwin` | `cd53-oc` / `cd54-m2v-oc` 上验证（`cd55` 保留） |
 
@@ -223,6 +223,13 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
   - 桥接在播放、暂停状态不一致超过 3 s 时补发命令。
   - 边车把每条命令写进日志。
 
+- **`cd55-m2v-oc` 上机实测与 `ff3e84e` 回归根治（2026-11-28 22:35–23:03，`cd55-m2v-oc` 取证 On hardware；修复 `UniXNU` `6346e0a` Not run on hardware）**：
+  - **现象**：开机恢复 `Music.app` 窗口后播放歌曲全程无声（20 s 缓冲钳制后进度条继续走静音 WAV），退出重开 `Music.app` 依旧无声。
+  - **根因（已确认，本机已 100% 复现）**：
+    1. Chrome 158 `--headless=new` 顶部浏览器栏占 `500×87`，`ff3e84e` 传入 `--window-size=64,64` 后网页内容区被钳为 `innerWidth=0, innerHeight=0`，`startTime=0` 起即置 `document.visibilityState="hidden"`，触发 Blink `DeferMediaLoad` 挂起 `WebMediaPlayerImpl::DoLoad`（CDP `Media` 域仅见 `kWebMediaPlayerCreated` 与 `kSetCdm`，无 `kLoad`；`MediaSource.readyState="closed"`、零分片请求、`<audio>.readyState=0`），`await audio.play()` 永不返回使 `MusicKit` `Ge._deferredPlay.promise` 永久 `pending`。
+    2. 退出 `Music.app` 不会退出保活 20 分钟的 `sidecar`/`Chrome`；而 `MusicKit` 的 `stop()`/`pause()`/`setQueue()` 入口均先 `await _waitForPendingPlay()`，导致 4 次 `STOP_JS` 全 4 s 超时，旧逻辑只 `_drop_ws` 重连同一死锁 `Chrome`（因同步 `MUSICKIT_POLL_JS` 无 `await` 仍返回成功），重开 `Music.app` 后的新 `load_play` 继续卡死在旧队列之后。
+  - **处理（`UniXNU` `6346e0affdb355952c4fa625e6e71722c715cad4`）**：无头窗口改为 `--window-size=520,240`（本机真 Chrome 实测 `innerW=520, innerH=153, visibilityState="visible", MediaSource="open"`），加 `--disable-backgrounding-occluded-windows` 与禁用 `MacWebContentsOcclusionChecker`；`STOP_JS` 超时或 `pending` 队列加载超 `LOAD_PENDING_LIMIT` 时直接 `_teardown_chrome` 重建并自动重放；拆毁态收到客户端轮询立即唤醒工作线程（`test_music_sidecar.py` 37/37 + `test_music_bridge.py` 5/5 全过，待上机验证）。
+
 ## P14 歌词滚动上下横跳，翻回已放完的歌词
 
 - **现象**（用户，`cd48-oc`，手动在 Music 里播放）：逐字歌词上下来回跳，会翻回已经唱过的行。
@@ -295,8 +302,8 @@ macOS 27.3（26C5035r）在小米平板 6S Pro（sheng）上，2026-11-26 至 20
 | `cd53-nofw-60hz`（`a625ab66`） | 同 `cd53-nofw` 且 `vsync=60` | **是（12:23 启动，均耗 `85%`、0 `[adreno recovery]`，但失去 `24–120 Hz` VRR）** |
 | `cd54-oc`（`a518f5b9`） | 上游同步（`fdf81ea`/`993f6bd`）+ 双 ABI 内核 `2fea90bd`（P15 栈门禁 0 `chkstk`）+ 默认 **`NativeMetal`**（`ed1ac63e`，CDHash `0eb0a80e…`，零 Vulkan/m2v）+ Music `6f11859`/`ff3e84e` + 去 `ca-free-wakeup=1` + `oc-like` 菜单 | **是（18:30 启动，插件正常加载但暴露 `SecurityAgent` 缺 `isDepth24Stencil8PixelFormatSupported` 黑屏崩溃循环与 4 次线性纹理 `nil`）** |
 | `cd54-m2v-oc`（`ddb52e88`） | 复用 `cd54-oc` 同一双 ABI 内核 `2fea90bd` 与参数，仅切换 `--gpu-backend m2v`（`AdrenoMetal` `5b715628` 热点优化 + Turnip + `Shader Cache.app`）作回退对照 | **是（当前在机上运行：18:41 启动，16m+ 稳定 0 `[adreno recovery]`、静止 WS `11.7%`、`120 Hz` VRR、Chrome `64×64` 空闲 `1.1%`、亮度滑块生效并定位中段偏暗）** |
-| `cd55-oc`（`d8883264`） | 共享新内核 `d267fca5`（含 `UniXNU-sheng` `38d05e7` KTZ8866 亮度逆曲线 `892..2047`，5 文件 0 `chkstk`）+ 默认 **`NativeMetal` `591c2b8d`**（CDHash `97017afe…`，修登录黑屏选择器与客户端线性纹理） | 否（Not run on hardware，待用户同意后 `fastboot boot`） |
-| `cd55-m2v-oc`（`82b2b014`） | 复用 `cd55-oc` 同一内核 `d267fca5` 与参数，切换 Switch 优化版 `--gpu-backend m2v`（`AdrenoMetal` `aa461d29` + `UniXNU` `837be21`，CDHash `117ed81d…`，录制 CPU `-43.2%`、0 `@synchronized`/EH） | 否（Not run on hardware，待用户同意后 `fastboot boot`） |
+| `cd55-oc`（`d8883264`） | 共享新内核 `d267fca5`（含 `UniXNU-sheng` `38d05e7` KTZ8866 亮度逆曲线 `892..2047`，5 文件 0 `chkstk`）+ 默认 **`NativeMetal` `591c2b8d`**（CDHash `97017afe…`，修登录黑屏选择器与客户端线性纹理） | **是（21:11 启动：登录黑屏与线性纹理两项修复通过并进桌面；`260s` 暴露 `resident=4090+` BO 耗尽与 `StaleGeneration`）** |
+| `cd55-m2v-oc`（`82b2b014`） | 复用 `cd55-oc` 同一内核 `d267fca5` 与参数，切换 Switch 优化版 `--gpu-backend m2v`（`AdrenoMetal` `aa461d29` + `UniXNU` `837be21`，CDHash `117ed81d…`，录制 CPU `-43.2%`、0 `@synchronized`/EH） | **是（当前在机上运行：亮度曲线与 Switch `m2v` 流畅度已验；定位并已在本地 `6346e0a` 修复 `64×64` 无头视口致 Music 无声）** |
 | `cd50-oc-60hz`（`841834fa`） | 同 `cd50-oc`，`vsync=60` | 否（Not run on hardware） |
 | `cd49-oc-60hz`（`3e532391`） | 同 `cd49-oc`，`vsync=60` | 否（Not run on hardware） |
 | `cd47-oc-60hz`（`e7a17c3f`） | 同 `cd47-oc`，仅将 `vsync=120` 替换为 `vsync=60` 作 P7 合成器负载对照 | 否（Not run on hardware） |
