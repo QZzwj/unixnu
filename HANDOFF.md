@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-28 11:4x（`cd53-oc` 在机上运行，登录桌面 4 min 未复现 P15；上游内存/GPU 无新修复）
+更新时间：2026-11-28 12:4x（`cd53-oc`/`cd53-nofw` 在机上运行；本地全栈已变基同步至最新上游 `UniXNU` `fdf81ea` / `UniXNU-sheng` `993f6bd`，主机测试全过）
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 sheng，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,7 @@
      - 开机 50 s：负载 `47.55`（登录会话恢复 Safari/Music/photolibraryd 并发）、`memorystatus_level = 82`、`WindowServer` `runs = 1`、`cs_native4k` `bad 0 err 0 refused 0`、FairPlay `unsupported_uses=0`、AKS `overflow_calls=0`；启动参数与 `cd52-oc` 一致；`gpu-build.json` `34eab554`/`4bde6c72`/`3ad3e231`；Music dylib `986be271`、边车 `4f56b01a`、LaunchAgent `0c22df15` 一致。
      - **开机 4 min（已登录桌面并点歌）仍在运行，未复现 P15 硬复位**（`cd52-oc` 为进桌面约 9 s 复位）：负载 `16.52`、`memorystatus_level = 63`、swap 0、`WindowServer` 仍 `runs = 1`、无新崩溃报告；边车 `19:43:53 scheduled startup auto-warm`、`19:46:50 load started 1788255157 play=True`。观察到 Chrome `Helper (Aperitif)` 127% 与 `WindowServer` 126% CPU，待长时间观察。
      - 上游调研（2026-11-28 11:46）：自 11-26 起上游无内存/GPU 驱动修复；`Adreno740#31` 仍 open 且同样有 `*job=Job{}`，P15 无上游修复，保留 `9c067b5`；我们的 `UniXNU#324`、`UniXNU-sheng#149/#150`、`AdrenoMetal#74`、`GopFramebuffer#11`、`XnuPrelink#8` 已被上游合并，下次变基时丢弃本地副本。
+     - **全栈同步至最新上游已完成（2026-11-28 11:50–12:4x，未重编镜像 / Not run on hardware）**：所有变更仓库已留 `backup/*-pre-sync-20261128` 备份分支，未执行任何 `git push` 或 `fastboot`。`UniXNU` `main` `59739a87 → ab6c38c7`（基于 `upstream/main` `fdf81eaa`，51 个本地提交）、`UniXNU-sheng` `main` `4ba79946 → 6fab0b01`（基于 `upstream/main` `993f6bdd`，93 个本地提交；9 个本机根卷策略文件保持未暂存且 SHA-256 逐字节一致），子模块 `AdrenoMetal` `f56aab44`、`GopFramebuffer` `b2c144d8`、`XnuPrelink` `cece654a`、`SoftwareAES` `94767e2c`、`AppleKeyStoreState` `1febc42d`、`ShengUfs` `be76e554`、`Ath12kWifi` `61c3fac1`、`QcaBluetooth` `a4740937` 已同步，主机验证全过；完整前后哈希、丢弃映射、冲突裁决与测试清单见文末“记录 → 2026-11-28 11:50–12:4x 全栈变基同步至最新上游”。
    - **之前在跑 `cd50-oc`**（2026-11-28 10:47:28 回退从内存启动，用户当次同意；用于提取 `cd52-oc` 持久化崩溃日志 `kern.unixnu_prev_log`。启动前槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `4403 mV`、镜像哈希 `c32a724c…` 一致，45 s 引导观察期通过。**On hardware**）。
    - **刚实机验证并暴露 P15 的 `cd52-oc`**（2026-11-28 10:40:38 从内存启动，用户当次进 fastboot 同意。启动前：槽位 `a`、重试次数 `5`、`slot-unbootable:a: no`、电压 `4438 mV`、镜像哈希 `2a6b9880…` 核对一致。引导程序 45 s 内没有收回镜像，SSH 在开机 51 s 后连通。**On hardware**）：
      - 开机前序基础全过：
@@ -1799,4 +1800,43 @@
   - 证据摘要脱敏后（去掉账户名、Apple ID 哈希、altDSID、dsid、UUID），连同项目已提交的相关源码交给 `gemini-4-carbon-high`。没有给平板日志原文、芯片号、SSH 密钥和地址、根卷策略文件。
   - 它在 30 分钟时限内写出了分析，然后超时。
   - 结论经账户库和完整时间线核对后修正，见"现在的状态"第一条的 Apple ID 部分。
+
+### 2026-11-28 11:50–12:4x 全栈变基同步至最新上游（`UniXNU` `fdf81ea` / `UniXNU-sheng` `993f6bd`）
+
+- 用户指令拉取最新上游提交并重放本地栈。全程仅操作本地分支（未执行 `git push`、未触碰平板或 `fastboot`、未重编镜像，**Not run on hardware**）；所有参与变基的仓库均预留 `backup/*-pre-sync-20261128` 备份分支，`UniXNU-sheng/scripts/policies/macos-27.3-26C5035r/` 下 9 个本机根卷策略文件在变基前后经 SHA-256 逐字节比对一致且保持未暂存。
+- **各仓库前后提交对照**：
+
+| 仓库 / 子模块 | 分支 | 同步前 HEAD（备份分支） | 最新上游基线 | 同步后 HEAD | 本地保留提交数 |
+| --- | --- | --- | --- | --- | --- |
+| `UniXNU` | `main` | `59739a87` (`backup/main-pre-sync-20261128`) | `fdf81eaa` (`upstream/main`) | `ab6c38c7` | 51（重放 50 + 新增单测对齐 `ab6c38c7`） |
+| `UniXNU-sheng` | `main` | `4ba79946` (`backup/main-pre-sync-20261128`) | `993f6bdd` (`upstream/main`) | `6fab0b01` | 93（基线门控 2 + 重放 91） |
+| `UniXNU-sm8550-common` | `main` | `2dc650ca` | `2dc650ca` (`upstream/main`) | `2dc650ca`（无变动） | 0 |
+| `uefi-sheng` | `sheng` | `e8a70f33` | `e64b4c83` (`upstream/sheng`) | `e8a70f33`（上游无变动） | 2 |
+| `UniXNU/drivers/Adreno740` | `local/owned-map-on-2962e28` | `9c067b56` (`backup/local-owned-map-on-2962e28-pre-sync-20261128`) | `2962e289` (`origin/main`) | `9c067b56`（上游无变动） | 5 |
+| `UniXNU/drivers/AdrenoMetal` | `local/hdr-argument-encoder-on-85832c3` | `34eab554` (`backup/local-hdr-argument-encoder-on-9a002b7-pre-sync-20261128`) | `85832c3a` (`origin/main`) | `f56aab44` | 6（工作树与 `34eab554` 零差异） |
+| `UniXNU/drivers/GopFramebuffer` | `main` | `2424a169` (`backup/main-pre-sync-20261128`) | `0fcda4f1` (`origin/main`) | `b2c144d8` | 2（`71b36880`、`b2c144d8`，工作树零差异） |
+| `UniXNU/kits/XnuPrelink` | `main` | `ba70bc2d` (`backup/main-pre-sync-20261128`) | `34c80648` (`origin/main`) | `cece654a` | 1（`9fed6d0b → cece654a`，工作树零差异） |
+| `UniXNU/drivers/SoftwareAES` | `main` | `646cfcdc` (`backup/main-pre-sync-20261128`) | `e060206f` (`origin/main`) | `94767e2c` | 3（`169b561f`、`9dc3b929`、`94767e2c`） |
+| `UniXNU/drivers/AppleKeyStoreState` | `main` | `31fd30e3` (`backup/main-pre-sync-20261128`) | `309cf585` (`origin/main`) | `1febc42d` | 1（`1febc42d`） |
+| `UniXNU-sheng/drivers/ShengUfs` | `main` | `bc003c59` (`backup/main-pre-sync-20261128`) | `02a67a79` (`origin/main`) | `be76e554` | 3（`73a6716d`、`0fd8b51d` + 主机模型修复 `be76e554`） |
+| `UniXNU-sheng/drivers/Ath12kWifi` | `main` | `72f82734` (`backup/main-pre-sync-20261128`) | `61c3fac1` (`origin/main`) | `61c3fac1`（快进） | 0（本地 `#13` 已包含于 `61c3fac1`） |
+| `UniXNU-sheng/drivers/QcaBluetooth` | detached | `effe4ec5` (`backup/detached-pre-sync-20261128`) | `a4740937` (`origin/main`) | `a4740937` | 0（跟随上游 `#6` BLE 事件掩码修复） |
+| `UniXNU-sheng/drivers/ShengNovatekTouch` | `main` | `fd955f00` (`backup/main-pre-sync-20261128`) | `988239b0`（设备仓上游指针） | `fd955f00`（已包含 `988239b0`） | 3 |
+| `UniXNU-sheng/drivers/ShengHidInput` | `main` | `45423f49` (`backup/main-pre-sync-20261128`) | `11406145` (`origin/main`) | `45423f49`（上游无变动） | 1 |
+
+- **已进上游而按内容核对丢弃的本地提交**：
+  - `AdrenoMetal`：`9a002b7`（IOSurface 16 字节对齐）≡ 上游 `e0d8c3c` / `#74`（`git patch-id` 完全一致）。
+  - `XnuPrelink`：`ba70bc2`（`FairPlayIOKit` 内部 `_ipc_kernel_map`/`_kernel_map` 绑定）≡ 上游 `e1b222b` / `#8`（`git patch-id` 一致）。
+  - `UniXNU`（6 个丢弃 + 1 个部分吸收）：`b65bbda` ≡ `8e2d85f`（`GopFramebuffer#11` `0fcda4f`）；`140a7d5` ≡ `99b7551`（`#324` `SoftwareAES` `0x899`）；`0f8e63f` 已压入上游 `cf924b2`（`#324` `proc_best_name` `const` 原型）；`7c54031` ≡ `8e17466`/`8e2d85f`（`XnuPrelink#8`）；`96cb809` ≡ `8e2d85f`（`AdrenoMetal#74`）；`61d5b06` ≡ `8f689ff`（`#317` `macos-disable-ios-cs-enforcement.patch`）；`513716f` 的 `profile.toml`/`series`/`macos-vmm-present-proc-filter.patch` 已由上游 `cf924b2`（`#324`）提供，变基后 `2b6e927` 仅保留其 `test_macos27_system_integration.py` 测试部分。
+  - `UniXNU-sheng`（6 个丢弃）：`6de3e03` ≡ `d571d7f`（`#147` 电池非 PD 瓦数与双电量计容量）；`3ef99ce` ≡ `e321195`（`#147` `AppleRawExternalConnected`）；`a23bbd9` ≡ `86d3c7d`（`#150` `FairPlayDiagExport.h`、`check-fairplay-diag-export-host.py`、`BootDiagExport.c`、`BootWatchdogPolicy.c`、`build-gop-legacy-display-27.py` 逐字节一致）；`70316e6` ≡ `8a8f998`（`#150` `porting.toml` 记录）；`4dbc47b` 与 `c84b64b`（早期过渡 `ShengNovatekTouch` 指针 `d01f9f7`/`0b392ed`）已被上游 `57f9428`+`c8f92b2`（`988239b`）及本地后续 `9d82fd4`（`fd955f0`，`988239b` 的直接后代）取代。
+- **冲突处理与语义差异裁决**：
+  1. **`SoftwareAES`（上游 `e060206` 芯片号门控与栈密钥擦除 vs 本地 `0x89c` 与查询计数）**：合并保留上游 `readUniqueChipId()`、`DerivedKeyScrubber` 与 `context`/`chip` `cc_clear`，将 `isKeySupported()` 的 `/chosen/unique-chip-id` 非零门控同步扩至本地 `0x89c`，并保留 `native_aes_key_queries`/`refused_queries` 计数。已核实本机通过 `unixnu.local.toml` → `scripts/unixnu/devicetree.py:345` 始终向 `/chosen/unique-chip-id` 写入 8 字节非零芯片号（实机 `cd37+` `89c_uses > 0`），不会误拒；`UniXNU` 新增 `ab6c38c7` 更新 `test_software_aes_selectors.py` 在无芯片号矩阵下的拒答计数断言（`5→7`，总计 `11/7→18/14`）。
+  2. **`AppleKeyStoreState`（上游 `#2` `a6f1434` vs 本地 A1+ `31fd30e → 1febc42`）**：上游对所有 OS 无条件对 `< -3` 返回 `kIOReturnNotFound` 且无回调；保留本地已在 `cd40+` 实机验证的实现（`XNU_TARGET_OS_OSX` 默认启用 + `native_aks_per_user_not_found` 板级覆盖 + `native_aks_call_detail` 明细统计 + 空指针防御），并合入上游单测的 `-3`/`-501` 断言。
+  3. **`UniXNU` `series` / `profile.toml` / `components.toml`**：合入上游 `#317`（禁用 iOS 代码签名强约束）、`#319`（`macos-corebrightness-physical-blcontrol.patch`）、`#328`（`wifip2pd` 睡眠超时拒绝）、`#318`（`!com.apple.driver.IOSlaveProcessor` 排除项与文档）及 OC 风格引导菜单主题，同时完整保留本地 `macos-owner-volume-group.patch`、`iokit-dt-property-miss-report.patch`、`iokit-fairplay-uc-call-report.patch`、`macos-music-bridge-inject.patch`、`macos-jetsam-swap-policy.patch`、`AppleTopCaseDriverV2`、ADT `insecure_hpr = 1` 与 `fp-identity-scrambler-version = 2`。
+  4. **`UniXNU-sheng` 键盘壳 `devauth` 双实现隔离（上游 `#145` `e0e32e7` `QcomDevAuth` vs 本地已实机验证的 `ShengDevauth`）**：新增本地提交 `f9764cc`（`local(keyboard): gate off upstream QcomDevAuth in favour of local ShengDevauth`），不删除上游 `package/QcomDevAuth.cpp`、`package/QcomTeeWire.h` 及其单测文件，而在 `scripts/build-gop-legacy-display-27.py` 中以单行开关 `USE_UPSTREAM_QCOM_DEVAUTH = False` 将 `QcomDevAuth` 与 `ShengDevauthProbe` 互斥隔离，并恢复共享的 `KeyboardProbe.cpp`/`Wn8030.{c,h}`/`stage-devauth-firmware.py`/`BootLog.c` 钩子，确保全内核仅 `ShengDevauth` 单一所有者访问 QTEE、RPMB 与键盘壳。`ShengUfs` 在上游 `02a67a7`（`#13` `hostQueryReadDesc`/`hostRpmbScsi`）之上重放本地无隔离 RPMB 传输 `73a6716`、`0fd8b51`，并补 `be76e55` 修复上游 `#13` 遗漏 `kIOReturnUnsupported` 导致主机模型 `-Werror` 编译失败的问题。
+  5. **`UniXNU-sheng` `#144`（`83d5dbf` `acm_fastsim=1` 与移除 `aks-sls=3`）暂不启用（待后续评估的开放上游差异）**：新增本地提交 `70883f9`（`local(macos): keep aks-sls=3 and defer acm_fastsim=1 on this unit`），保留 `board.toml` 的 `aks-sls=3`（配对 `AppleKeyStoreState` 用户句柄 `NotFound` 与 ADT `insecure_hpr = 1`，已在 `cd42+` 实机验证密码弹窗通过），暂不在 `BootWatchdogPolicy.c` 加未经本机验证的 `acm_fastsim=1`（同时确保合入上游 `#149` `gpu-owned-coherent=1` 后 `sizeof(PE_builtin_boot_args) = 500 < 512` 不越界）。合入上游 `#146`（`AppleARMBacklight` 授权 `WindowServer,corebrightnessd` 与 `force-brightness-control`）与本地 `d680bc8` 熄屏关背光共存，合入 `#154`（短按电源键睡眠）与 `#156`（清理默认调试引导参数）；最终 `board.toml` 与 `backup/main-pre-sync-20261128` 零差异（55 项参数，`< 1000 B`）。
+- **主机验证（当回合实跑全通过；未上机 / Not run on hardware）**：
+  - `UniXNU`：`tests/macos` **93/93 OK**（含更新后的 `test_software_aes_selectors.py` 与上游新增 `test_macos27_fairplay.py`）、`tests/build` **46/46 OK**、`local-tools/tests` **110/110 OK**（含 `test_window_layout.py`）、`scripts/check-unixnu.py` **PASS**、`tests/codesign/test_text_fixup.py` **9/9 OK**、`kits/XnuPrelink` **67/67 OK**。
+  - GPU / 驱动子模块：`Adreno740` ASan+UBSan **10/10 PASS**（`test_submit`、`test_maintenance`、`test_userclient`、`test_owned_below_window`、`test_system_memory`、`test_pool`、`test_pool_memory`、`test_vm`、`test_ring`、`test_preempt`）；`GopFramebuffer` **3/3 PASS**（`check-fence-wait.py`、`check-console-handoff.py`、`request-state.c`）；`AppleKeyStoreState` `test_closed_boundary.py` **PASS**；`metal2vulkan-runtime` `cargo +1.98.0 test` **196 passed + 2 doc-tests**；`adreno-metal-bridge` `cargo +1.98.0 test --lib` **32 passed** + `build-adreno-metal-bridge.py --target macos27 --check-only` **PASS**（53 root imports，runtime `4bde6c72…`）；`ShengUfs` `tests/RootCommands.cpp` 等 **6 项主机模型测试 PASS**。
+  - `UniXNU-sheng`：**26 项板级主机检查全通过**（`check-boot-log-host.py` 151 轮、`check-boot-log-prev-host.py`、`check-log-formats.py` 68 处、`check-boot-watchdog-policy.py`、`GpuPowerBoardTests.c` 5+16 项、`check-touch-lid-host.py` 323 项、`check-touch-diag-export-host.py` 100 项、`check-fairplay-diag-export-host.py`、`check-fairplay-identity-host.py`、`check-aks-diag-export-host.py`、`check-fp-calls-export-host.py`、`check-dt-miss-export-host.py`、`check-qcomtee-host.py` 1295 项、`check-devauth-host.py` 1840 项、`check-wn8030-host.py` 2829 项、`check-keyboard-service-host.py` 123 项、`check-keyboard-cover-host.py` 5200+8189 项、`check-keyboard-link-host.py` 25 项、`check-lid-clamshell-host.py` 71 项、`check-battery-host.py` 7228 项、`check-wifi-scan-host.py` 54 项、`check-wifi-association.py`、`check-wifi-control.py`、`check-wifi-log-export-host.py` 11 项、`check-vt-surface-cache-host.py`）+ `porting-record.py check` **18/18 区通过** + `git grep` 核实 `QcomDevAuth` 在 `USE_UPSTREAM_QCOM_DEVAUTH = False` 下不进入构建产物。
 
