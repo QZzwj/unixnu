@@ -1974,6 +1974,17 @@
   - 主机全量验证：`arm64e-apple-macos27.0` `-Wall -Wextra -Werror -Wl,-no_inits -Wl,-fatal_warnings` 4K 签名构建通过（`301,952` B）；`test_music_sidecar.py` + `test_music_bridge.py` **10/10 OK**（ASan+UBSan + Node 协议单测 + 本机真 Chrome 158 `Fetch.fulfillRequest` 注入、真 `WidevineCdm` 许可证挑战与 `AVAssetWriter` AAC-LC fMP4 真实 MSE 播放/跳转/暂停/快速切歌/退出收割，`-W default` 零告警）；`tests/macos` 全绿、`tests/build` **54/54 OK**、`scripts/check-unixnu.py` **PASS**。
   - **注**：`cd56-oc` / `cd56-m2v-oc` 在 `5659aef0` 之前数分钟刚打包完毕（携带的是 `6346e0a` Python 边车修复版）；若需上机一并实测 `5659aef0` 进程内 C++17 EME 引擎，无需重编内核（复用 `e35dbf9c`），仅需重跑一次 `./unixnu build payload` 刷新 `gpuaddon` 与 `trustcache` 即可。
 
+### 2026-11-29 01:4x–03:xx `cd56-oc` NativeMetal 实机渲染问题取证（定位进行中；未改驱动代码）
 
-
-
+- **平板状态（On hardware）**：用户已从内存启动 `cd56-oc`（`gpu-build.json` `driver_rev=36ca77e6…`、`air_cache_entries=296`；`bootsessionuuid` 以 `56C7211C` 开头）。开机 27 min 内 `WindowServer` `runs = 1`，`runtime-stderr.log` 本次开机全部 `submit rc=0`、零资源/管线错误——**问题是静默错画，不是报错**。
+- **现象（用户照片 + 平板 `screencapture` 全分辨率核对，On hardware）**：圆形工具栏按钮画成以圆的上下左右四点为顶点的菱形；胶囊按钮两端变尖（六边形）；窗口/小组件圆角变成 45° 斜切；Liquid Glass 工具栏/标题区纯黑、Dock 玻璃底板缺失、通知玻璃变成错位灰块；登录界面背景黑；窗口内黑块过几秒后补上。另有 `iconservicesagent` / `MediaRemoteUIService` 反复报 `MTLFunctionStitchingFunctionNode argument has unsupported node type`（CoreImage 拼接图）。
+- **已排除（附证据）**：
+  - 上游：`UniXNU/NativeMetal` 无 issue；`feat/a740-bringup`、`main` 无新提交；新分支 `gpu-debug-harness`（`e4f9257`）只是测试运行器，无相关修复。
+  - 编译器数学：用主机 `nm_air_dump`（同一 `air-to-nir` + `mesa-compiler-host`）看 `brim_jump_lpf`（跳跃泛洪 SDF）与 `path_cubic_vert_0/frag`、`path_blit_frag` 的 NIR，偏移、距离、缓冲偏移、FB-fetch 槽位（194）均正确。
+  - 种子缓存：设备端现编的 4 个 `.nmir3` 与主机种子逐字节相同；`air-to-nir` 自 `ed1ac63` 起无改动。
+  - MRT/混合/FB-fetch：平板上用 JXA + `newLibraryWithSource` 现编 MSL 微测（`scripts/nm-ca-harness/mrt_fbfetch.js`）：`color(2)` R16F ONE+ONE 累加 + 帧缓冲读取解析、memoryless 掩码、单 pass 两轮覆盖→解析、`baseInstance`，GMEM 与 `NATIVE_METAL_FORCE_SYSMEM=1` 下全部逐像素正确（64/128/64/0）。
+  - 管线创建：`scripts/nm-ca-harness/qc_pipelines.js` / `qc_link_matrix.js` 用 QuartzCore 自带 `default.metallib` 在驱动上建 `path_*` 管线全部成功；`brim_*`、`glass_*`、`sdf_*`、`*_rim` 片元函数都能和各自的顶点函数（`std_vert*` / `variable_blur_vert` / `sdf_filter_vert`）链接成功。
+- **离屏 CoreAnimation 复现（`scripts/nm-ca-harness/ca_scenes.js` + `analyze.py`，CARenderer 直接走驱动，On hardware）**：`cornerRadius` 背景与图层阴影在冷启动首轮错（方角、阴影成实心黑块），热启动正确（CA 异步编管线、未就绪时画降级版）；阴影单独重复 12+12 次 GMEM/SYSMEM 全对，混跑时 GMEM 偶发 1/6 错；`CAShapeLayer` 填充与 `cornerRadius+masksToBounds` 裁剪在任何模式下都不生效（CA 只提交背景一笔，原因未明，可能与 JXA 桥接有关，未证实）。
+- **应用内 A/B（新开第二个 Activity Monitor 实例，带驱动环境变量）**：`FORCE_SYSMEM=1`、`DISABLE_DISK_CACHE=1` 时工具栏恢复白底+标题、胶囊圆角正确，`DISABLE_UBWC=1` 仍黑；但受冷热时序影响，不能单独作为结论。
+- **按用户要求**（"无法定位就用 agy 4 carbon high 定位并出方案，Claude 复审+落地"）：已用 `gemini-4-carbon-high` 在 `NativeMetal/` 公开源码上做只读分析，简报只含本节的摘要、不含平板日志/截图/苹果着色器反汇编；结论待复审。
+- **JXA 线束要点**（macOS 27.3 实测）：CG 对象要用 `ObjC.bindFunction(..., ['id', ...])` 创建；`CATransaction begin/commit/flush`、`CARenderer render/endFrame` 在 JXA 里是 `undefined`，须 `objc_msgSend` 直发；CA 属性一律用 KVC；图层要在显式提交并 flush 的事务里挂到 renderer；像素经缓冲区背书纹理的 `MTLBuffer.contents` 读回（`getBytes` 拿到的是临时副本，读出全 0）。线束只经 SSH 标准输入下发，平板上只在 `/private/tmp/nm-*` 留输出。
