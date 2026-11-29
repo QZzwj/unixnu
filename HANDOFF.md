@@ -1,6 +1,8 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-29 09:5x（**平板当前正在跑 `cd59-oc`** [`38af5ca6…`，**On hardware**，用户当次同意 09:47 从内存启动]：NativeMetal `342feef` 三处修复实机生效——圆形按钮/胶囊/窗口圆角/Dock 与小组件 Liquid Glass/菜单栏均恢复正常，CoreImage 与 8 bpp 纹理验证通过，见文末 `cd59-oc` 上机记录。）
+更新时间：2026-11-29 13:4x（**平板当前正在跑 `cd63-oc`** [`139ac99f…`，**On hardware**，用户当次同意 13:23 从内存启动]，NativeMetal 本地 `feat/a740-bringup` `54b4a11`：图标恢复图案、圆角/玻璃/CoreImage 正常、WebGL 300×150 画布清除正常；**仍未解决**：网页与玻璃元素上的细长斜线、Safari 地址栏不显示输入、Safari 自有 MSAA 纹理未补齐（原因已定，待修）。上游 PR #1–#9 已开。下一步见"新 Agent 接手速览"第 0 条。）
+
+> 上一版顶部说明：2026-11-29 09:5x（**平板当前正在跑 `cd59-oc`** [`38af5ca6…`，**On hardware**，用户当次同意 09:47 从内存启动]：NativeMetal `342feef` 三处修复实机生效——圆形按钮/胶囊/窗口圆角/Dock 与小组件 Liquid Glass/菜单栏均恢复正常，CoreImage 与 8 bpp 纹理验证通过，见文末 `cd59-oc` 上机记录。）
 
 > 上一版顶部说明：2026-11-29 03:3x（平板当前正在跑 **`cd56-oc`** [`4d0aaebc…`，On hardware，NativeMetal 渲染问题已取证]；已构建 **`cd58-oc`** [`651b60b1…`，Not run on hardware]：在 `cd56-oc` 上只换 GPU 驱动——NativeMetal `6d9c619`（A740 关闭 8 bpp 单平面 UBWC）+ `88001b9`（CoreImage SPI 拼接图走 Request 14），等用户当次同意后 `fastboot boot`；另有上一会话未入记录的 `cd57-oc` / `cd57-m2v-oc`（UniXNU `5659aef` Music 进程内 EME 引擎 + NativeMetal `36ca77e`，01:42/01:45 打包，Not run on hardware）。更早一段：2026-11-29 01:0x（平板当前正在跑 `cd55-m2v-oc` [`82b2b014…`，On hardware]；已构建审计完毕双镜像 **`cd56-oc` [`4d0aaebc…`，Not run on hardware]** 与 **`cd56-m2v-oc` [`e3d47a10…`，Not run on hardware]**；并完成用户批准的 `Music.app` 架构级瘦身重构 **`UniXNU` `5659aef0` [零 Python 边车、零回环 HTTP IPC、零 `beta.music.apple.com` SPA/`MusicKit.js`——进程内 C++17 `MusicEmeController` + CDP `Fetch.fulfillRequest` 注入 ~165 行纯原生 W3C EME+MSE 微播放器 + 退出 `<0.25s` 同步收割 Chrome 进程组，本机 ASan/UBSan + 真 Chrome 158 全通过，Not run on hardware，上机前只需复用 `cd56` 内核重打一次 payload]**）
 
@@ -9,6 +11,45 @@
 这是 2026-11-17 晚新开的工作区。之前（11-13 到 11-17）的全部现场记录在归档里，见"历史在哪"。
 
 ## 新 Agent 接手速览（先读这段）
+
+0. **当前状态（2026-11-29 13:4x，以本条为准；下面第 1 条起是更早的记录）**
+   - **平板**：跑 `cd63-oc`（`UniXNU/out/flash/boot-v4-payload.bigwin-cd63-oc.img`，SHA-256 `139ac99f…`，溯源 `UniXNU/out/provenance/cd63-oc-image.json`）。
+     - 配方：UniXNU `2d9813e` 分离头构建、NativeMetal `54b4a11`、`UNIXNU_BOOT_MENU_THEME=oc-like`、变体参数 `enable-jobs=com.openssh.sshd` 与 `gpu-owned-coherent=1`。
+     - 打包和启动命令见文末 cd58–cd63 各条。
+   - **NativeMetal 本地 `feat/a740-bringup`**（`upstream/feat/a740-bringup` `ed1ac63` 之上，不推 fork 的同名分支），本会话新增：
+     - `f2ba281` bytesNoCopy 未对齐指针与长度；
+     - `4070f79` 未对齐 constant 暂存改到提交时；
+     - `2641892` 动态顶点步长；
+     - `18a3ba5` 采样器 LOD 钳制；
+     - `034c34b` UBWC 子矩形拷贝；
+     - `23e05ec` 失败的命令缓冲也触发事件；
+     - `d337e55` 驱动诊断写入统一日志（`log show --predicate 'subsystem == "org.unixnu.nativemetal"'`，沙盒进程也可见）；
+     - `7f85680` 有颜色附件、无片元函数的管线（图标图案）；
+     - `d9d466b` 读自身附件的 pass 重叠图元串行；
+     - `5d95436` MSAA 清除落 sysmem 时写明原因；
+     - `54b4a11` 未 16×4 补齐的线性解析目标走 store_cp_blit。
+     - 上述 cd63 均已上机验证，见文末各条。
+   - **上游 PR（`UniXNU/NativeMetal`，目标 `feat/a740-bringup`，头分支在 fork `zus12873/NativeMetal`，工作树 `NativeMetal-pr-*`）**：
+     - #1 8 bpp UBWC、#2 上报帧缓冲读取；
+     - #3 bytesNoCopy、#4 constant 暂存、#5 LOD 钳制、#6 子矩形拷贝、#7 无片元函数管线、#8 失败命令缓冲事件、#9 动态步长。
+     - 还没提：`d337e55`（与上游 13 处冲突，需移植）、`d9d466b`、`54b4a11`、`5d95436`。
+     - 注意：#2 单独合入会把条纹带到上游。
+     - 推送、开 PR、在 PR 里留言前先问用户。
+   - **未解决（按优先级）**：
+     1. **Safari 的 MSAA 纹理未补齐**：WebKit GPU 进程的 4× RGBA8 线性 MSAA 纹理 300×150，驱动分配时行宽 4800 字节、150 行，GMEM 存回需要 4864×152，于是退到 sysmem，MSAA 清除被拒、整批失败。修法：驱动自有线性 MSAA（渲染目标）纹理分配时宽补到 16、高补到 4。待做，先写主机测试。
+     2. **细长斜线条纹**：Music 迷你播放条、控制中心、Safari 网页上都有，线条会越出所属元素。与 `342feef`（上报帧缓冲读取）同时出现；`d9d466b` 修好了同一次绘制内的光栅序问题（`fbfetch_order.js` 由 1 变 32），但条纹未消失；WindowServer 无驱动错误。下一步：做不上报帧缓冲读取的 A/B 镜像，判断条纹（和地址栏文字）是否只跟这条路径有关；新证据交 agy 并行分析。
+     3. **Safari 地址栏不显示输入**：候选列表里的文字能显示，输入框里不显示；未定位，可能与条纹同源（假设）。
+     4. 与驱动无关、但影响观感：ImageIO AVIF 解码 `err=-39`（AVIF 图片空白）；WindowServer ICC 设色失败。
+     5. 小项：`air.fmedian3` 缺处理（replayd）；VideoToolbox `VTMTSComputeFunction` 编译失败（壁纸、媒体分析）；沙盒进程没有着色器缓存、RenderBox 每条管线首次编译约 1 s（性能）。
+   - **上机核对脚本**（`scripts/nm-ca-harness/`，都先在本机 Apple GPU 上跑参照）：
+     - `vertex_paths.js`、`blit_sampler_paths.js`、`fbfetch_order.js`、`stencil_only_pipeline.js`；
+     - `msaa_clear.js`、`agy_cd62_checks.js`、`icon_render.js`（要在用户已登录后跑）。
+   - **日志采集**：
+     - `scripts/nm-diag/collect.sh` 在平板上生成报告（`MINUTES` 或 `START`/`END` 选时间窗）；
+     - `scripts/nm-diag/sanitize.py` 发给 agy 前脱敏；
+     - 原文放 `UniXNU/out/boot-logs/`，不进仓库。
+   - **agy**：封装脚本对超过约 10 KB 的任务说明会卡在空白检查（平方复杂度）；大段日志放进 NativeMetal 仓库内的未跟踪目录（如 `.agy-input/`），配合 `--allow-dirty`，用完删除。
+   - **参考仓库**：`../ios-on-switch-lmao`（GPL-2.0，只借鉴做法），研究摘要在 `docs/reviews/2026-11-29-ios-on-switch-study.md`。
 
 1. **平板与本地镜像**：
    - **平板当前正在跑 `cd55-m2v-oc`（`82b2b014…`，21:19 首轮运行 30.5 min 零 GPU 错误，22:30:13 经用户同意二次从内存启动；On hardware）与同批次 `cd55-oc`（`NativeMetal` `591c2b8d`，`d8883264…`，21:11–21:18 上机实测；On hardware）**：
