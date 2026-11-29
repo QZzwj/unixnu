@@ -2137,3 +2137,22 @@
   - 下一步候选：做一个不上报帧缓冲读取的 A/B 镜像，确认条纹是否只跟 Core Animation 的帧缓冲读取路径有关；把新证据交给 agy。
 - **PR 影响**：`d9d466b`、`54b4a11` 各自那一层已上机验证，可提 PR（需用户当次同意）；PR #2 单独合入仍可能把条纹带到上游（条纹与 `342feef` 同时出现，`d9d466b` 不能消除）。
 
+### 2026-11-29 13:3x cd63 上 Safari 现状（On hardware，用户打开 Safari、访问 bilibili 并在地址栏输入）
+
+- **证据**：报告与截图在 `UniXNU/out/boot-logs/cd63-safari-20261129-1332/`（已忽略，含浏览内容，不进任何仓库、不外发）。
+- **截图所见**：
+  1. **地址栏不显示输入的文字**：输入框聚焦，候选列表已按 "bi" 给出 bilibili.com 和 "bi" 的建议，但框内为空。
+  2. **网页上满是细长斜线**：页面左下、右下登录弹窗附近、顶部导航栏一带都有成束的细线向右上方延伸，比 Music 窗口里多得多。
+  3. 页面顶部横幅区域为白色，原本应有插图或动画，未确认是 WebGL/canvas 还是图片。
+  4. 多数视频封面正常显示。
+- **日志**：
+  - WebKit GPU 进程一次提交失败，带 `5d95436` 新增的原因：`pass 1: 4x MSAA attachment cleared in a sysmem pass (attachment_unsafe_for_fast_gmem_resolve); 300x150, colour [(70, 0, 2)]`，即 4× RGBA8 线性 MSAA 附件、300×150、清除、无深度。
+  - **原因确定**：驱动自己分配的线性 MSAA 纹理行宽为 300×16＝4800 字节、150 行、不补齐；从 GMEM 存回需要行宽不小于 304×16＝4864、行数补到 152，于是退到 sysmem，而 sysmem 不支持 MSAA 清除。agy 第三份报告 3.1a 第二条已预测这一情况；`54b4a11` 只处理了解析目标。
+  - **修法**：驱动自有的线性 MSAA（渲染目标）纹理分配时宽补到 16、高补到 4；纹理是私有的，补齐对调用方不可见。待做。
+  - 另有 `ANGLE: ERR` 6 次；`IPC::Signal::signal Could not send mach message` 8 次。
+  - ImageIO `AVIF initImage failed err=-39` 52 次：AVIF 图片解码失败，在 CPU/VideoToolbox 一侧，与本驱动无关，但会让用 AVIF 的图片空白。
+  - WindowServer `Failed to set ICC matrix/curve 0xE00002C7` 各 274 次：显示色彩管理，与本驱动无关。
+- **未定位**：
+  - 地址栏文字：候选列表的文字能显示，输入框里的不显示，可能与条纹同属 Core Animation 的某条绘制路径（假设）。
+  - 条纹：见上一条，与 `342feef`（上报帧缓冲读取）同时出现；下一步做不上报帧缓冲读取的 A/B 镜像。
+
