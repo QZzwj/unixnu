@@ -2102,3 +2102,25 @@
   2. 跑 `collect.sh` 得到报告，脱敏后交 agy，Claude 同时分析，再合并出方案。
   3. 顺带在用户 GUI 会话里 `launchctl setenv CA_DISABLE_GENERIC_SHADERS 1`，重开控制中心/Music，对比条纹。
 
+### 2026-11-29 12:0x–13:1x cd62 上机、agy 日志分析合并、cd63 构建、上游 PR #3–#9
+
+- **cd62-oc（On hardware）**：`7f85680`（接受有颜色附件、无片元函数的管线）后，RenderBox 前置检查失败从 cd61 的 369 次降到 0，图标恢复图案（`icon_render.js` 色桶 7–32，苹果参照 6–45）；条纹减少但仍在 Music 迷你播放条附近；cd61 的会话日志按时间窗口取出（`collect.sh` 新增 `START`/`END`）。
+- **条纹根因（On hardware 复现）**：`fbfetch_order.js`，一次绘制 32 个重叠三角形、每个经帧缓冲读取加 1/255。苹果 32，平板全为 1，即同一次绘制里帧缓冲读取看不到前面图元的写入；Core Animation 用扇形三角形累加路径覆盖。修复 `d9d466b`：读自身附件的 pass 设 `GRAS_SC_CNTL.single_prim_mode = FLUSH_PER_OVERLAP_AND_OVERWRITE`（turnip 同款），Not run on hardware。**注意**：上游 PR #2（上报帧缓冲读取）单独合入会把条纹带到上游，`d9d466b` 上机验证后应作为追加提交推到 #2 的分支。
+- **agy 第三份（cd61/cd62 日志，脱敏，报告放仓库内未跟踪文件绕过封装脚本的平方级空白检查）**，逐条上机核对（`agy_cd62_checks.js`，苹果参照全对）：
+  - 三角带 `[[flat]]` 提供顶点：平板与苹果一致，**否**；
+  - **300×150 IOSurface 作解析目标的 4× MSAA 清除：平板 status 5、300×152 正常，确认**；
+  - IOSurface 读写导入后 CPU 改写：0/4 错，**未复现**；
+  - 其余：沙盒进程无着色器缓存、全局编译锁（性能，搁置）；`air.fmedian3` 缺处理（小，未做）。
+- **Safari 修复 `54b4a11`**：未按 16×4 补齐的线性解析目标改走 store_cp_blit（精确矩形），GMEM 决策接受；规划器与 PM4 测试（规划器修复前红）。`5d95436`：MSAA 清除落到 sysmem 时报错写明原因。均 Not run on hardware。
+- **cd63-oc 已打包**：`boot-v4-payload.bigwin-cd63-oc.img`，SHA-256 `139ac99f…`，NativeMetal `54b4a11`；后台任务等平板进 fastboot 后检查槽位并从内存启动（用户当次已同意 cd63 上机）。
+- **上游 PR（用户当次要求"将当前进度推远端repo提pr"）**：每个修复单独从 `upstream/feat/a740-bringup`（`ed1ac63`）开分支、在 `NativeMetal-pr-<主题>` 工作树里做，去掉上游没有的 ObjC 测试文件，按上游写法改锁和错误设置（`@synchronized`），逐个语法检查 0 错误、7 个警告同基线，推到 fork 后开 PR：
+  - #3 `fix/no-copy-unaligned-pointers`；
+  - #4 `fix/unaligned-ubo-staging-at-commit`；
+  - #5 `fix/sampler-lod-clamp-overrides`；
+  - #6 `feat/tiled-subrect-texture-copy`；
+  - #7 `fix/fragmentless-pipeline-with-color`；
+  - #8 `fix/signal-events-of-failed-command-buffers`；
+  - #9 `feat/dynamic-vertex-attribute-stride`（上游没有 `attributeStride:` 四个方法，一并补上）。
+  
+  未提：诊断 `d337e55`（与上游 13 处冲突，需移植）；`d9d466b`/`5d95436`/`54b4a11` 等 cd63 验证。说明均无 AI 署名、无本地镜像名。
+
