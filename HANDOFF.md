@@ -2079,3 +2079,26 @@
   - RenderBox 的三次插值过滤；
   - 性能侧：逐槽脏标记、缩短 commit 持锁、完成路径少一次系统调用、着色器缓存全系统共享并扩大种子。
 
+### 2026-11-29 11:2x–11:4x 第 1 步：让沙盒进程里的驱动诊断可见，`cd61-oc` 已打包（Not run on hardware）
+
+- **用户当次决定**：按建议先做第 1 步；下次上机采集的驱动错误日志和相关系统错误交给 agy（`gemini-4-carbon-high`）分析，与 Claude 的分析并行，再合起来出方案。
+  - 项目规则原本禁止把平板日志发给外部服务，本次以用户当次指令为准。
+  - 发出前一律先过 `scripts/nm-diag/sanitize.py` 脱敏。
+- **NativeMetal `d337e55`**（本地 `feat/a740-bringup`）：
+  - 驱动诊断同时写入统一日志：子系统 `org.unixnu.nativemetal`，`%{public}`，受每进程 64 KiB 上限约束。
+  - `nm_make_error` 产生的每种错误，每进程记一次。
+  - SPI/协议兜底解析器桩上或拒绝的方法记一行（原来只写 stderr）。
+  - 未实现或只部分实现的接口首次被调用时记一行：共享事件与共享纹理句柄、事件选项、MTL4、`encodeWaitForEvent:timeout:`、非 Store 的延迟 store action、遮挡查询、三次插值过滤。
+  - `-[NMV2Buffer newLinearTextureWithDescriptor:...]` 与 `newBufferWithBytesNoCopy:` 的每个 nil 都写明原因和相关参数。
+  - 验证：主机测试全过；主机统一日志里能看到测试进程的这些行；编译警告仍是原有的 7 个。
+- **`cd61-oc`**：`boot-v4-payload.bigwin-cd61-oc.img`，SHA-256 `2f428a16…`，溯源 `UniXNU/out/provenance/cd61-oc-image.json`；载荷 `driver_rev d337e55`。配方同 cd60，只换驱动。
+- **新脚本**：
+  - `scripts/nm-diag/collect.sh`：在平板上跑，输出按进程归并的驱动日志，图标、Safari、WindowServer、Music、控制中心、Dock 的 error/fault，RenderBox/CoreAnimation/Metal 错误，时间顺序摘录，近期崩溃/卡死报告。
+  - `scripts/nm-diag/sanitize.py`：脱敏 IP/MAC/UUID/邮箱/`.local`/用户名/16 位以上十六进制 ID，另用 `--redact` 传入 SSID 等，不写进仓库。
+  - 报告原文放 `UniXNU/out/boot-logs/`（已忽略），不进任何仓库。
+  - 两个脚本已在 `cd60-oc` 上试跑；修正了 IPv6 规则误伤时间戳的问题。
+- **上机后计划**：
+  1. 用户在平板上复现：Apps/聚焦、台前调度、右键菜单、控制中心、Music、Safari（图片多的网站、在地址栏输入）。
+  2. 跑 `collect.sh` 得到报告，脱敏后交 agy，Claude 同时分析，再合并出方案。
+  3. 顺带在用户 GUI 会话里 `launchctl setenv CA_DISABLE_GENERIC_SHADERS 1`，重开控制中心/Music，对比条纹。
+
