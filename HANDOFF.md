@@ -1,6 +1,8 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-29 18:5x（**平板上一轮实机运行 `cd65-oc`** [`5e92cb67…`，**On hardware**，Safari/Music/HUD/图标渲染全部正常]；本轮已完成 **Phase 5 第一阶段（Wave 0–Wave 2）120 Hz 性能优化源码合入、主机全量单测与严格同内核双对照镜像构建审计**：基线镜像 **`cd66-perf-base`** [`b6c1f75f…`，`NativeMetal` `037bb3e`，**Not run on hardware**] 与优化镜像 **`cd67-perf-w12`** [`5e0125ca…`，`NativeMetal` `d5b1834` 合入 Wave 1 前端/PM4 零分配瘦身 + Wave 2 `R2-1` 只读共享状态页零系统调用快路径 / 160-BO Scoped Submit / 三段式细粒度提交锁 / `IOSurfaceSharedEvent`，**Not run on hardware**]，并新增 `scripts/nm-perf/` 120 Hz 自动化 A/B 基准套件，待用户当次同意后按 `cd66 ↔ cd67` 交错 `fastboot boot` 实测。详见文末最新记录。）
+更新时间：2026-11-29 23:3x（**平板当前正在跑 `cd68-perf-w12`** [`6d5d998b…`，**On hardware**，用户当次同意 RAM 启动，`bootsessionuuid=6B8422FC-6AA8-4A49-9FC0-86BC5ED5484F`]：实机跑通 Wave 1+2 3D/Blit/`IOSurfaceSharedEvent`/`CAShapeLayer`/`R2-1` 只读状态页（每客户端 `GetStatus=1`）与 160-BO Scoped Submit，并完成实机暴露的三项回归（设置小图标缺失、Apple Music 左侧栏闪烁、OOM 内存耗尽）100% 根因取证与修复；已构建并通过独立反汇编与 FAT 逐字节审计的新镜像 **`cd69-perf-w12`** [`ecf2dc4b…`，`NativeMetal` `fb82aad1` + `UniXNU` `e8397bf1`，同统一内核 `f1f4139e…`，**Not run on hardware**]，待用户当次同意后 `fastboot boot` 实机复验并与 `cd66-perf-base` 做 120 Hz A/B 基准对照。详见“新 Agent 接手速览”第 0 条与文末最新记录。）
+
+> 上一版顶部说明：2026-11-29 18:5x（**平板上一轮实机运行 `cd65-oc`** [`5e92cb67…`，**On hardware**，Safari/Music/HUD/图标渲染全部正常]；本轮已完成 **Phase 5 第一阶段（Wave 0–Wave 2）120 Hz 性能优化源码合入、主机全量单测与严格同内核双对照镜像构建审计**：基线镜像 **`cd66-perf-base`** [`b6c1f75f…`，`NativeMetal` `037bb3e`，**Not run on hardware**] 与优化镜像 **`cd67-perf-w12`** [`5e0125ca…`，`NativeMetal` `d5b1834` 合入 Wave 1 前端/PM4 零分配瘦身 + Wave 2 `R2-1` 只读共享状态页零系统调用快路径 / 160-BO Scoped Submit / 三段式细粒度提交锁 / `IOSurfaceSharedEvent`，**Not run on hardware**]，并新增 `scripts/nm-perf/` 120 Hz 自动化 A/B 基准套件，待用户当次同意后按 `cd66 ↔ cd67` 交错 `fastboot boot` 实测。详见文末最新记录。）
 
 > 上一版顶部说明：2026-11-29 13:4x（**平板当前正在跑 `cd63-oc`** [`139ac99f…`，**On hardware**，用户当次同意 13:23 从内存启动]，NativeMetal 本地 `feat/a740-bringup` `54b4a11`：图标恢复图案、圆角/玻璃/CoreImage 正常、WebGL 300×150 画布清除正常；**仍未解决**：网页与玻璃元素上的细长斜线、Safari 地址栏不显示输入、Safari 自有 MSAA 纹理未补齐（原因已定，待修）。上游 PR #1–#9 已开。下一步见"新 Agent 接手速览"第 0 条。）
 
@@ -14,44 +16,22 @@
 
 ## 新 Agent 接手速览（先读这段）
 
-0. **当前状态（2026-11-29 13:4x，以本条为准；下面第 1 条起是更早的记录）**
-   - **平板**：跑 `cd63-oc`（`UniXNU/out/flash/boot-v4-payload.bigwin-cd63-oc.img`，SHA-256 `139ac99f…`，溯源 `UniXNU/out/provenance/cd63-oc-image.json`）。
-     - 配方：UniXNU `2d9813e` 分离头构建、NativeMetal `54b4a11`、`UNIXNU_BOOT_MENU_THEME=oc-like`、变体参数 `enable-jobs=com.openssh.sshd` 与 `gpu-owned-coherent=1`。
-     - 打包和启动命令见文末 cd58–cd63 各条。
-   - **NativeMetal 本地 `feat/a740-bringup`**（`upstream/feat/a740-bringup` `ed1ac63` 之上，不推 fork 的同名分支），本会话新增：
-     - `f2ba281` bytesNoCopy 未对齐指针与长度；
-     - `4070f79` 未对齐 constant 暂存改到提交时；
-     - `2641892` 动态顶点步长；
-     - `18a3ba5` 采样器 LOD 钳制；
-     - `034c34b` UBWC 子矩形拷贝；
-     - `23e05ec` 失败的命令缓冲也触发事件；
-     - `d337e55` 驱动诊断写入统一日志（`log show --predicate 'subsystem == "org.unixnu.nativemetal"'`，沙盒进程也可见）；
-     - `7f85680` 有颜色附件、无片元函数的管线（图标图案）；
-     - `d9d466b` 读自身附件的 pass 重叠图元串行；
-     - `5d95436` MSAA 清除落 sysmem 时写明原因；
-     - `54b4a11` 未 16×4 补齐的线性解析目标走 store_cp_blit。
-     - 上述 cd63 均已上机验证，见文末各条。
-   - **上游 PR（`UniXNU/NativeMetal`，目标 `feat/a740-bringup`，头分支在 fork `zus12873/NativeMetal`，工作树 `NativeMetal-pr-*`）**：
-     - #1 8 bpp UBWC、#2 上报帧缓冲读取；
-     - #3 bytesNoCopy、#4 constant 暂存、#5 LOD 钳制、#6 子矩形拷贝、#7 无片元函数管线、#8 失败命令缓冲事件、#9 动态步长。
-     - 还没提：`d337e55`（与上游 13 处冲突，需移植）、`d9d466b`、`54b4a11`、`5d95436`。
-     - 注意：#2 单独合入会把条纹带到上游。
-     - 推送、开 PR、在 PR 里留言前先问用户。
-   - **未解决（按优先级）**：
-     1. **Safari 的 MSAA 纹理未补齐**：WebKit GPU 进程的 4× RGBA8 线性 MSAA 纹理 300×150，驱动分配时行宽 4800 字节、150 行，GMEM 存回需要 4864×152，于是退到 sysmem，MSAA 清除被拒、整批失败。修法：驱动自有线性 MSAA（渲染目标）纹理分配时宽补到 16、高补到 4。待做，先写主机测试。
-     2. **细长斜线条纹**：Music 迷你播放条、控制中心、Safari 网页上都有，线条会越出所属元素。与 `342feef`（上报帧缓冲读取）同时出现；`d9d466b` 修好了同一次绘制内的光栅序问题（`fbfetch_order.js` 由 1 变 32），但条纹未消失；WindowServer 无驱动错误。下一步：做不上报帧缓冲读取的 A/B 镜像，判断条纹（和地址栏文字）是否只跟这条路径有关；新证据交 agy 并行分析。
-     3. **Safari 地址栏不显示输入**：候选列表里的文字能显示，输入框里不显示；未定位，可能与条纹同源（假设）。
-     4. 与驱动无关、但影响观感：ImageIO AVIF 解码 `err=-39`（AVIF 图片空白）；WindowServer ICC 设色失败。
-     5. 小项：`air.fmedian3` 缺处理（replayd）；VideoToolbox `VTMTSComputeFunction` 编译失败（壁纸、媒体分析）；沙盒进程没有着色器缓存、RenderBox 每条管线首次编译约 1 s（性能）。
-   - **上机核对脚本**（`scripts/nm-ca-harness/`，都先在本机 Apple GPU 上跑参照）：
-     - `vertex_paths.js`、`blit_sampler_paths.js`、`fbfetch_order.js`、`stencil_only_pipeline.js`；
-     - `msaa_clear.js`、`agy_cd62_checks.js`、`icon_render.js`（要在用户已登录后跑）。
-   - **日志采集**：
-     - `scripts/nm-diag/collect.sh` 在平板上生成报告（`MINUTES` 或 `START`/`END` 选时间窗）；
-     - `scripts/nm-diag/sanitize.py` 发给 agy 前脱敏；
-     - 原文放 `UniXNU/out/boot-logs/`，不进仓库。
-   - **agy**：封装脚本对超过约 10 KB 的任务说明会卡在空白检查（平方复杂度）；大段日志放进 NativeMetal 仓库内的未跟踪目录（如 `.agy-input/`），配合 `--allow-dirty`，用完删除。
-   - **参考仓库**：`../ios-on-switch-lmao`（GPL-2.0，只借鉴做法），研究摘要在 `docs/reviews/2026-11-29-ios-on-switch-study.md`；上游 GPU 文档仓 `LLM-Docs/`（`https://github.com/UniXNU/LLM-Docs`，当前 `main` `3829766`，含 `m2v/` 与 `native-metal/` 文档，已纳入 `CLAUDE.md`——凡提交 UniXNU GPU 相关 PR 须同步向 `LLM-Docs` 提 PR 补充进度，方便后续模型接力开发并避免重复造轮子）。
+0. **当前状态（2026-11-29 23:3x，以本条为准；下面第 1 条起是更早的记录）**
+   - **平板当前运行**：`cd68-perf-w12`（`UniXNU/out/flash/boot-v4-payload.bigwin-cd68-perf-w12.img`，SHA-256 `6d5d998b…`，**On hardware**，`bootsessionuuid=6B8422FC-6AA8-4A49-9FC0-86BC5ED5484F`）。3D/Blit/`IOSurfaceSharedEvent`/`CAShapeLayer`/`mask_formats`/`fbfetch_order`/`agy_cd62_checks` 与 `R2-1` 状态页、160-BO Scoped Submit 均在机通过，同时暴露并完成三项回归根因取证（见文末 `cd68` 记录）。
+   - **待上机复验镜像**：**`cd69-perf-w12`**（`UniXNU/out/flash/boot-v4-payload.bigwin-cd69-perf-w12.img`，SHA-256 `ecf2dc4b…`，溯源 `UniXNU/out/provenance/cd69-perf-w12-image.json`，**Not run on hardware**）与同内核对照基线 **`cd66-perf-base`**（SHA-256 `b6c1f75f…`，`NativeMetal` `037bb3e`）。两者共用统一内核 `kernel.macho`（`f1f4139e…`）及 6 项变体启动参数 `enable-jobs=com.openssh.sshd gpu-owned-coherent=1 vsync-fixed=1 ca-free-wakeup=1 gpu-dcvs-min=8 phase1-obs=1`（`args_len=938 B`）。往平板发送任何镜像前须先得到用户当次同意。
+   - **各仓库当前本地分支与最新提交（零 AI 署名、未推送，`UniXNU-sheng` 9 个本机策略文件保持未暂存）**：
+     - `UniXNU`（`main` @ `e8397bf1`）：`6b35fcee`（`Adreno740` `e3226c31` + `GopFramebuffer` `753fbac8` 统一底座）、`d6129df9`（`build-native-metal-plugin.py` 按源码哈希清理 Rust workspace crates 防工作树切换陈旧静态库）、`e8397bf1`（`rust-pac-rewrite.py` 保留函数内 LLVM 跳转表 `br Xn`，根治 `_nmb_pac_call_xN` 破坏 `x16` 导致全部 compute 批次 `status=-1`）。
+     - `NativeMetal`（`feat/a740-bringup` @ `fb82aad1`）：叠于 `cd65` 基线 `037bb3e` 之上合入 Wave 1–2 优化（`80ef491`、`6db244e`、`d5b1834`）及 `cd68` 回归修复：`12f899fe`（按 `MTLSharedEventListener` 缓存 `IOSurfaceSharedEventListener`、完成回调即时销毁 `_batch`、清理 compute encoder 引用并补齐 `.nmir3` 缓存加载路径的 `_maxReflectedBindlessSlot` 防 `FAST_BINDLESS` 4 KiB 截断）与 `fb82aad1`（`free_bo` 分步解绑 `IOKit` 映射防泄漏、基于 `R2-1` 状态页零系统调用机会式回收已完成 IB 与暂存池、收紧暂存与异常释放路径）。
+     - `UniXNU-sheng`（`main` @ `d2981b4c`）：同步 `#159` 显示/GPU 接线与 `kern.unixnu_disp_diag` / `kern.unixnu_p1disp01` 导出。
+   - **上游 PR 现状（推送、开 PR、在 PR 里留言前均须先问用户；GPU 相关 PR 须同步 `UniXNU/LLM-Docs`）**：
+     - `UniXNU/UniXNU#334`（Music 进程内 C++ EME 播放桥）；
+     - `UniXNU/NativeMetal#1`–`#9`、`#12`–`#18`（桌面渲染修复全集）与 `UniXNU/LLM-Docs#2`（`TODO_TRACKER.md` 双向互链）。
+   - **下一步（等用户当次授权 `fastboot boot` 后）**：
+     1. 启动 `cd69-perf-w12`（检查槽位 `a`、`slot-retry-count:a`、电压与 SHA-256 `ecf2dc4b…`），实机验收：① `ci_filters.js` 7/7 与系统设置左侧小图标恢复；② Apple Music 左侧边栏无闪烁（`WindowServer` 混合 `draws + dispatches` 批次 `status=4`）；③ 内存水位与 `WebKit.GPU`/`WindowServer`/`iconservicesagent` `footprint` + `IOKit` 映射数稳定无泄漏；④ `p0_p1_event_casl.js` / `mask_formats.js` / `fbfetch_order.js` / `agy_cd62_checks.js` 无回归。
+     2. 用 `scripts/nm-perf/run_nm_120hz_bench.sh` + `parse_nm_120hz.py` 采集 `cd69-perf-w12` 与 `cd66-perf-base` 同内核 120 Hz A/B 量化数据（日志放已忽略的 `UniXNU/out/boot-logs/`，不进仓库）。
+   - **参考与工具**：
+     - 120 Hz 基准脚本：`scripts/nm-perf/`；渲染核对脚本：`scripts/nm-ca-harness/`；脱敏采集：`scripts/nm-diag/{collect.sh,sanitize.py}`；
+     - 参考仓库：`../ios-on-switch-lmao`（摘要见 `docs/reviews/2026-11-29-ios-on-switch-study.md`）与上游文档仓 `LLM-Docs/`。
 
 1. **平板与本地镜像**：
    - **平板当前正在跑 `cd55-m2v-oc`（`82b2b014…`，21:19 首轮运行 30.5 min 零 GPU 错误，22:30:13 经用户同意二次从内存启动；On hardware）与同批次 `cd55-oc`（`NativeMetal` `591c2b8d`，`d8883264…`，21:11–21:18 上机实测；On hardware）**：
@@ -2265,6 +2245,32 @@
     - `gpu-build.json`：`driver_rev="d5b1834aa4ba17f519de48699fec77bc754cc7a4"`，`build_mode="release"`，`air_cache_entries=296`，`0` personality / `0` `_objc_sync_*` / `0` msgSend stubs；`NativeAdrenoMetal` CDHash `1be01982e0f2ceae3a05138b2d1d2fdc06e5b1fa` 与 `libunixnu_music_bridge.dylib` CDHash `32f02dc058e3b97fe8b0217efa0e04bdb3390beb` 均在 `kernel.macho.trustcache` 内。
     - **FAT 卷逐文件字节对比（`cd66` vs `cd67`）**：`kernel.macho`（`4d225600…`）、`unixnu.toml`（`8e1c2c3f…`）、`kernel.macho.crypto-hmac.json`、`kernel.macho.vroot`、`scratch-data.img` 全部逐字节一致，仅 `kernel.macho.gpuaddon`、`kernel.macho.trustcache` 与 `kernel.macho.adt`（随机种子）不同。
 
+### 2026-11-29 21:2x–23:3x `cd67` 增量构建陈旧静态库修复、`cd68-perf-w12` 实机三大回归取证闭环（On hardware）与 `cd69-perf-w12` 修复打包审计（Not run on hardware）
 
-
+- **1. `cd67` 构建产物自检发现 Cargo 工作树切换陈旧静态库并修复重打 `cd68-perf-w12`**：
+  - 上机前拆包核对发现 `cd67-perf-w12` 在复用共享 `cargo-target` 从临时基线工作树切回 `NativeMetal/`（`d5b1834`）时，因源文件 mtime 早于上一轮基线构建导致 `libnative_metal_v2_ffi.a` 未重编 Wave 1+2 Rust 符号。
+  - 修复（`UniXNU` `main` @ `d6129df9d46fdd5cd62e333a01a50862f99ad2af`，零 AI 署名）：`scripts/build-native-metal-plugin.py` 写入内容寻址 `rust-source-stamp.json`（覆盖 `source` 路径、`driver_rev`、目标三元组及全部 Rust 源码与 `Cargo.toml` SHA-256），失配时自动 `cargo +1.98.0 clean --release` 清理 4 个工作区 crate 并保留 `-Z build-std` 标准库缓存。重打 **`cd68-perf-w12`**（`UniXNU/out/flash/boot-v4-payload.bigwin-cd68-perf-w12.img`，SHA-256 `6d5d998b360bbdb61a9b08f71278221fd5e0d0dccd96bdffab84adf391a5114f`，反汇编确认 `4 KiB` bindless 切片与 Wave 2 符号全部就位）。
+- **2. `cd68-perf-w12` 实机验证与三大回归 100% 根因取证（On hardware）**：
+  - **实机启动与通过项**：经用户当次授权，检查槽位 `a`、`slot-retry-count:a=5`、`slot-unbootable:a=no`、`4367 mV` 与镜像哈希一致后 `boot-sheng.py` RAM 启动（`bootsessionuuid=6B8422FC-6AA8-4A49-9FC0-86BC5ED5484F`）。桌面正常点亮，`WindowServer` `runs=1`、`vm.cs_native4k_stats` `bad 0 err 0 refused 0`、`0` 份 `.ips` 崩溃；内核 `R2-1` 只读共享状态页生效（每客户端生命周期 `Method 8 GetStatus` 仅 **1 次**）、160-BO `scoped=1` 生效；3D/Blit/Event/CA 测试集（`Float2->float4`、`get_num_samples` `1/2/4`、`IOSurfaceSharedEvent` 超时与跨实例唤醒、`512×512` `CAShapeLayer`、`mask_formats.js` `FMTS=wide` 8/8、`fbfetch_order.js` `32:4096`、`agy_cd62_checks.js` T1–T3）全部 100% 通过。
+  - **实机暴露的三项用户可见回归与精确根因证明**：
+    1. **系统设置左侧小图标空白 + Apple Music 左侧边栏闪烁（同源根因 A + B）**：
+       - **根因 A（`UniXNU/scripts/rust-pac-rewrite.py` 函数内跳转表误改写破坏 `x16`）**：实机日志捕获 `iconservicesagent` 全部图标 compute 批次（537 次）以及 `WindowServer[176]` 更新 Apple Music 毛玻璃侧边栏（`CABackdropLayer`/`NSVisualEffectView`）时的混合 `draws=111..183 + dispatches=2` 合成批次均在 `nm_pm4_a740_emit_batch_inprocess` 报 `status=-1`（`NM_EMIT_ERR_INVALID_ARGUMENT`）整批中止。实机 Python `ctypes` 对照实验证实：C++ `nm_pm4_a740_emit_batch_inprocess` 直喂手造 288 B `NM_CMD_BIND_COMPUTE_PIPELINE` 批次返回 `0`（`343` dwords），而经 Rust `nm_v2_batch_bind_compute_pipeline -> freeze_to_batch_opts` 产出的 288 B 批次返回 `-1`。反汇编 `cd68` 实包 `NativeAdrenoMetal` 定位：`rust-pac-rewrite.py` 无条件将 Rust 对象中全部 `94` 条 `br Xn`（含 **`39` 处 LLVM 函数内 `switch/match` 跳转表**）改写为 `b _nmb_pac_call_xN`（`mov x16, xN; xpaci x16; br x16`）；`80ef491` 调整寄存器分配后，LLVM 在 `CommandPlan::freeze_to_batch_opts` 的 `PlannedOp` 跳转表（`0xa2658`）两侧用 `x16` 保存存活 SSA 值 `branchstack`（`0xa25dc: lsr x16, x8, #32`），跳入 `_nmb_pac_call_x9` 后 `x16` 被运行时代码地址覆盖，致使 `PlannedOp::BindComputePipeline` 分支（及另一 `0x16` 分支）将脏指针写入 `cmd.inline_args[4]`，触发 `pm4-a740` `branchstack <= 63` 校验 100% 拒绝返回 `-1`。
+       - **根因 B（`FAST_BINDLESS` 缓存加载反射上限缺失）**：`NMV2MetalDevice` 从预置/磁盘 `.nmir3` 缓存加载着色器时未回填 `_maxReflectedBindlessSlot`，且未在切换管线时比较前后 PSO 最大槽位，当存在 `nil` 纹理/采样器槽位时将 bindless 上传切片截断至 4 KiB。
+    2. **多应用运行迅速触发内存耗尽 / OOM（根因 C）**：
+       - 实机 `vm_stat` / `footprint` / `vmmap -summary` / `[bo memory]` 取证：`vm.swapusage = 0` 下 `Pages free` 跌至 `4,718`（`18.4 MiB`），`WebKit.GPU` 驻留高达 `408 MB`（含 `9,999` 个 `Malloc Small` 区域 / `392.7 MB` 空置未归还页与 `119` 个 `IOKit` 映射），`iconservicesagent` 累积 `338` 个泄漏 `IOKit` 映射，内核 `[bo memory]` 驻留 `1,896` 个未释放 BO（峰值 `446 MiB`）。
+       - 定位 5 处叠加源：① `notifyListener:atValue:block:` 每次调用新建 `IOSurfaceSharedEventListener`（泄漏 Mach 通知端口与 GCD 队列）；② 命令缓冲完成后仍持有 `_batch` 且 compute encoder 未在 `endEncoding` 清空强引用、异步队列缺工作项级 autorelease pool；③ `free_bo` 未按分步顺序先 `unmap_cpu_view` + 清零 `cpu_token` 再 `BO_FREE`，异常路径遗留孤儿 `IOKit` 映射；④ `R2-1` 状态页使 `wait_fence` 零系统调用直返后，挂起 IB 与暂存池失去推进点而无限堆积，且 PM4 发射失败路径未及时释放结果与冻结批次字节。同步核实 `Adreno740`（`e3226c31`）在 `publishSharedStatus()` 之前已完成 `retireCompleted() -> acquireImportedScoped()`（`dc civac + dsb sy`），零系统调用 `status_page` 路径缓存一致性完备。
+- **3. 代码修复提交与主机全量验证（用户身份 `huanmeng`、零 AI 署名、未推送，Not run on hardware）**：
+  - 上游查重：`UniXNU` `upstream/main`（`4765758`）、`UniXNU/NativeMetal`、`UniXNU/LLM-Docs`、`CrossDarwin/*`、`rponeawa/*` 均查过，无 `rust-pac-rewrite.py` 跳转表修复现成实现。全量扫描未改写 `NativeAdrenoMetal`（`94` 处 `br`：`39` 处跳转表 + `55` 处真尾调用）及 `libadreno_metal_bridge_pac.a`（`1,252` 处 `br`：`576` 处跳转表 + `676` 处真尾调用，含 `add` 与 `br` 间最多调度 8 条指令的情形）验证分类器零误判。
+  - **`NativeMetal`（`feat/a740-bringup`）**：
+    1. `12f899fe0a5ed9ec2154968115835a5d1fc47ed6` `fix(objc): cache IOSurface event listeners, drop completed batches, and bound bindless slices`
+    2. `fb82aad1c07e7b9eb5cd990eff73786091a3d77e` `fix(backend,ffi): step BO unmap cleanup and opportunistically retire via status page`
+  - **`UniXNU`（`main`）**：
+    3. `e8397bf110d9ffc2c5709bb57ecdda66b233e37b` `fix(scripts): skip intra-function jump-table br in rust-pac-rewrite`（在当前基本块内向后扫描，识别 64 位 `ADD (shifted/extended register)` 计算的跳转表目标并保留原生 `br Xn` 计入 `jt`，遇符号起点、分支/调用/`BTI` 或对 `Xn` 的非 ADD 覆写即停止，确保真尾调用仍经 `_nmb_pac_call_xN` 剥离 PAC；附 `tests/build/test_rust_pac_rewrite.py`）。
+  - **主机测试结果**：`NativeMetal` Rust workspace **82/82 PASS**（`-D warnings` 零警告）、`verify_schemas.py` **PASS**、`run_cpp_tests.py` + `run_objc_tests.py`（ASan+UBSan，含 `test_bindless_slice_bounds_and_desc_set1_switch` 与 2,000 轮 `MEM_STRESS` `dCB=0 dEnc=0 dTex=0 dBuf=0 dSharedEv=0 dPorts=0`、`record_cost` 中位数 `867.1 us` / `2.17 us/draw`）**PASS**；`UniXNU` `test_rust_pac_rewrite.py` 及 `tests/build` **56/56 PASS**、`scripts/check-unixnu.py` **PASS**。
+- **4. `cd69-perf-w12` 构建打包与独立审计（Not run on hardware，待用户当次授权后 `fastboot boot`）**：
+  - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd69-perf-w12.img`（`210,907,136` B，SHA-256 `ecf2dc4befd0fb58622e0dfdafcf18466026ccd03d51fd4da2ad4675b4f3da68`）；变体载荷 `payload.cd69-perf-w12.img` SHA-256 `9e41d7ba84ff57800244b11dd9adba2e5e2164a51c58b2d2bbc388635d5cf650`（原始载荷 `77498e3d…`）；溯源 `UniXNU/out/provenance/cd69-perf-w12-image.json`；构建日志 `UniXNU/out/build-logs/cd69-perf-w12-build.log`（`/tmp/unixnu-os-26C5035r` 已卸载干净）。
+  - **严格对照与包内审计**：
+    - FAT 卷与 `cd66-perf-base.img` 逐文件比对：`kernel.macho`（`4d225600…`，未压缩源 `f1f4139e…`）、`unixnu.toml`（`8e1c2c3f…`，6 项变体参数一致，`args_len=938 B < 1000 B`）、`kernel.macho.crypto-hmac.json`、`kernel.macho.vroot`、`scratch-data.img` 全部逐字节一致，仅 `kernel.macho.gpuaddon`、`kernel.macho.trustcache` 与 `kernel.macho.adt` 不同。
+    - `gpu-build.json`：`driver_rev="fb82aad1c07e7b9eb5cd990eff73786091a3d77e"`，`build_mode="release"`，`air_cache_entries=296`，`0` personality / `0` `_objc_sync_*` / `0` msgSend stubs，零 `vulkan`/`turnip`/`m2v` 符号；4 KiB 签名严格校验通过，`NativeAdrenoMetal` CDHash `359a78ca89cb74fcd226a3339bbc4d3df7dc5be4` 与 `libunixnu_music_bridge.dylib` CDHash `32f02dc058e3b97fe8b0217efa0e04bdb3390beb` 均核实在 `kernel.macho.trustcache` 内。
+    - 实包 `NativeAdrenoMetal` 反汇编验证：PAC 改写精确为 `582 blr, 55 br, 39 jt, 0 x30`（`76` 个 Rust 对象中 **`39/39` 处函数内跳转表全部保留原生 `br xN`**，零非跳转表裸 `br` 残留；`CommandPlan::freeze_to_batch_opts` `0xa6224: br x9` 保持原生跳转，`0xa61ac: lsr x16, x8, #32` 至 `0xa8930`/`0xa90d4: mov x25, x16` 全程零 `x16` 破坏）。
 
