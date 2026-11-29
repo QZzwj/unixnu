@@ -2030,3 +2030,13 @@
 - **桌面截图（用户已登录，System Settings 打开）**：菜单栏透明（原为黑条）；日历/天气小组件为圆角玻璃、无黑色底边；窗口底角为平滑圆弧且角外透出壁纸（原为黑色 45° 三角）；`··· ⌄` 胶囊、`?` 圆形按钮、前进后退胶囊均为正确圆形（原为菱形/尖头）；Dock 玻璃底板出现且折射壁纸、全部图标正常（原为空白方块、无底板）。
 - **健康**：开机 5 min `WindowServer` `runs = 1`；本次开机 `runtime-stderr.log`（第 918–1006 行）除 submit 外 **0** 条错误；开机以来无新 `.ips`；仅见 `GamePolicyAgent` 读 `/Library/GPUBundles/Shader Cache.app` xattr 的沙盒拒绝（m2v 残留目录，既有、无关）。
 - **尚未亲眼核对**：登录界面背景（用户已自动登录，未见登录窗）、Activity Monitor 工具栏、通知玻璃；`Unknown→MultisampleResolve` 延迟存储缺口；`CAShapeLayer` 线束问题。平板上的 `/private/tmp/nm-*` 测试输出已清理。
+
+### 2026-11-29 10:0x–10:2x 上游 PR、cd59 上的新问题与 `bytesNoCopy` 修复（修复 Not run on hardware）
+
+- **上游 PR（用户当次要求"将当前的改进提pr"，选定"两个独立 PR，CoreImage 修复暂缓"+"建 fork、推送、开 PR"）**：已 `gh repo fork` 建 `zus12873/NativeMetal`，`NativeMetal/` 的 `origin` 改指向该 fork（`upstream` 仍是 UniXNU）。在工作树 `NativeMetal-pr-8bpp-ubwc` / `NativeMetal-pr-fb-read` 里从 `upstream/feat/a740-bringup`（`ed1ac63`）重做提交、去掉代码注释里的本地镜像名后推送：**UniXNU/NativeMetal#1** `fix/a740-no-8bpp-ubwc`（`d780642`，pm4 ASan/UBSan、`metal-plan` 21 项、schema 全过）、**UniXNU/NativeMetal#2** `fix/advertise-framebuffer-read`（`2d38833`，上游无 ObjC 测试框架，只带驱动改动）。PR 说明英文、零 AI 署名；已知限制里写明上游 `native-metal-v2-ffi` 主机测试在 `ed1ac63` 上本就编译失败（3 个字段不存在）。CoreImage 修复依赖未进上游的 `36ca77e`，暂不提。
+- **用户在 `cd59-oc` 上新报（On hardware）**：① 台前调度缩略图上的应用图标、Apps/Spotlight 网格里所有图标为空白浅色方块；② 右键菜单出现横向条纹；③ Music 窗口出现从迷你播放条发散的斜向细长三角条纹（截图复现，在合成帧里）；④ Safari 地址栏不显示输入内容、图片多的网站渲染异常。
+- **① 已定位并修复（`NativeMetal` 工作树 `NativeMetal-wip-nocopy` 分支 `wip/nocopy-unaligned` `f2ba281`，待并入 `feat/a740-bringup`）**：`iconservicesagent` 本次开机约 270 次 `[IconRendering:Texture] Could not make MTLBuffer referencing Texture.Buffer`，随后 RenderBox `precondition failure` 与 "Flattened representation is seemingly a fully transparent image"。驱动 `newBufferWithBytesNoCopy:` 要求指针与长度都 4 KiB 对齐，否则返回 nil；同一组用例在本机 Apple M5 驱动上全部 OK（未对齐 `malloc`、非页倍数长度、IOSurface 内存），在平板上：对齐 16K/4K、`mmap` OK，长度 1000/20000、`malloc(1000/5000)` 为 nil；同一主机页重复导入在平板上可行。修复：导入包含该范围的 4 KiB 页区间作为根 BO，再在页内偏移处建精确长度的线性 buffer 视图（同 IOSurface buffer 路径），析构先删视图、再对根 BO 走原有的谨慎 host-import 销毁（BO_FREE 未完成时不调用者 deallocator）。新增主机测试 `test_bytes_no_copy_unaligned_and_odd_length`（修复前红、修复后绿），`run_cpp_tests.py` 全过。
+- **④ 取证**：Safari 日志两次 `WebProcessProxy::gpuProcessExited: reason=Unresponsive`，WebKit.GPU 多次换 pid，重启前有成批 `ANGLE: ERR`；无崩溃报告；沙盒进程写不了驱动诊断日志；`-[NMV2SharedEvent newSharedEventHandle]` 返回 nil（无跨进程 MTLSharedEvent）。离屏 `CATextLayer`（奇数尺寸）在当前驱动上能画出文字（1388 个暗像素），地址栏问题不是简单的 CPU 图层上传失败。
+- **按用户指示交给 agy（gemini-4-carbon-high，只读，简报明令只读仓库内文件）**：②③ 条纹一份、④ Safari 一份，并行运行中；结论待复审。
+- **旁证**：`cd59-oc` 截图里 Activity Monitor 工具栏（玻璃工具栏、分段控件、搜索框）已正常。
+

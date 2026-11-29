@@ -63,6 +63,8 @@ def main():
             soft = len(set(ramp)) >= 4 and ramp[0] < ramp[-1]
             print(f"shadow: luminance right of edge at +1,+4,+8,+12,+16,+24px = {ramp} "
                   f"-> {'SOFT' if soft else 'WRONG'}")
+        elif name == "text":
+            print(f"text: dark pixels={n} -> {'TEXT DRAWN' if n > 300 else 'WRONG (no text)'}")
         else:
             print(f"{name}: dark={n}")
 

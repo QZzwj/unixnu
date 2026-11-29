@@ -96,6 +96,17 @@ var scenes = {
     l.addSublayer(inner);
     root.addSublayer(l);
   },
+  // CPU-drawn layer contents (CoreText -> backing store -> GPU upload), like Safari's address-bar text.
+  // Odd frame sizes make the backing store length a non-page-multiple.
+  text: function (root) {
+    var t = $.CATextLayer.layer;
+    set(t, 'frame', rect(13, 101, 229, 37));
+    set(t, 'string', $('NativeMetal 0123456789'));
+    set(t, 'fontSize', $(26));
+    set(t, 'foregroundColor', cg(0, 0, 0, 1));
+    set(t, 'contentsScale', $(1));
+    root.addSublayer(t);
+  },
   shadow: function (root) {
     var l = $.CALayer.layer;
     set(l, 'frame', rect(78, 78, 100, 100));
