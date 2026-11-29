@@ -2202,4 +2202,33 @@
 - **检出 `LLM-Docs/`**：克隆 `https://github.com/UniXNU/LLM-Docs.git` 到工作区根目录 `LLM-Docs/`（`upstream` 与 `origin` 暂均指向官方仓库，待需提 PR 时再建 `zus12873/LLM-Docs` fork；`main` 当前在 `3829766`，含 `README.md`、`m2v/` 6 篇与 `native-metal/` 2 篇文档），并加入 `.gitignore`。
 - **同步 `CLAUDE.md`（及 `.agents/rules/claude-rules.md` 桥接）**：将 `LLM-Docs/` 纳入布局、分支与开发前查重范围，并明确要求：凡为 UniXNU 提交 GPU 相关 PR，务必同步在 `UniXNU/LLM-Docs` 提 PR 补充开发进度与文档（避免重复造轮子、方便其他模型接力开发；具体文档格式待上游补充规范后对齐，推送与开 PR 前先问用户）。
 
+### 2026-11-29 15:0x–16:5x `cd64-oc` / `cd65-oc` 桌面渲染全部修复、`UniXNU/NativeMetal` PR `#12`–`#18` 与 `UniXNU/LLM-Docs#2` 同步（On hardware）
+
+- **P0 + P1 根因定位与修复（`NativeMetal` `feat/a740-bringup`，本地提交，零 AI 署名）**：
+  - `73566f7`：动态计算 A740 guardband + 对齐 `A8_UNORM` Sysmem A2D 清除到 DW3；
+  - `bb4fc98`：大/不定长 `constant` 缓冲转只读 SSBO、支持 `air.fmedian3` 与扩展指针预分析（v10）；
+  - `28c4589`：自有线性 RT 高度 4 行补齐、延迟 `set*StoreAction:` 与只读缓存回退；
+  - `82df8ed`（P0 根因）：`VFD_DEST_CNTL_INSTR.WRITEMASK` 改按顶点着色器输入 `compmask` 编程（与 Mesa Turnip `tu_shader.cc:2293-2295` 一致），彻底消除 `MTLVertexFormatFloat2 -> float4` `.z/.w` SP 寄存器脏值导致的 Safari / Music / 音量 HUD / 控制中心满屏斜线与矢量图标缺失；
+  - `037bb3e`（P1）：实现 `air.get_num_samples.i32/i16` 并按 `rasterSampleCount`（`1`/`2`/`4`）特化片段函数与缓存键，消除 `WebKit.GPU` 剩余 `ANGLE: ERR`。
+  - 主机验证（全过）：Rust workspace `72/72`、`run_cpp_tests.py` ASan/UBSan、`run_objc_tests.py`、`air-to-nir` 零 Mesa `-Werror` + 实 Mesa `test_air_v6_unit` `18/18` ASan/UBSan。
+- **`cd65-oc` 构建与实机验收（On hardware）**：
+  - 基线：`UniXNU` `main` `5659aef`（切换进程内 C++ EME Music 引擎，移除旧 Python sidecar 仅留 `RunAtLoad: False` 桩）+ `UniXNU-sheng` `38d05e7` + `NativeMetal` `037bb3e`；镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd65-oc.img`（`210907136` 字节，SHA-256 `5e92cb6738e9bbf488eeb1c56fb98b8223ef861585ebdee569b66e57df37811e`），溯源 `UniXNU/out/provenance/cd65-oc-image.json`，日志 `UniXNU/out/build-logs/cd65-build.log`。`NativeAdrenoMetal` CDHash `5320b1a8097d2cf683c19e62c449c5b918579676` 与 `libunixnu_music_bridge.dylib` CDHash `32f02dc058e3b97fe8b0217efa0e04bdb3390beb` 均核实在 `trustcache` 内。
+  - 实机启动与结果（用户当次授权）：槽位 `a`、重试次数 `5`、可启动、`3820 mV`，`boot-sheng.py` RAM 启动，`bootsessionuuid` `02B4FBCD-B468-47A5-857A-033E2A56C6C9`。
+  - 硬件微测全过：`Float2 -> float4` `(0.062500, -0.062500, 0.000000, 1.000000)`；原生 `512×512` `CAShapeLayer`（默认 & `CA_DISABLE_GENERIC_SHADERS=1`）`inside_blue = 30172/30171`、`outside_nonwhite = 0`；`get_num_samples()` `1/2/4` 读回 `1.000/2.000/4.000`；`ci_filters.js` 7/7、`mask_formats.js` 8/8 通过；`WindowServer` `runs = 1`，`ANGLE: ERR` **0 条**，`MTLFunctionStitching` **0 条**；用户实机目视确认 Safari（含中文地址栏）、Music、音量 HUD 与控制中心图标全部正常渲染。
+- **上游 PR 与 `UniXNU/LLM-Docs` 对齐（用户当次要求）**：
+  - 按 `upstream/feat/a740-bringup`（`ed1ac63`）在独立工作树拆出 7 个单测验证通过、脱敏清洁的新 PR（零 AI 署名、零本地镜像名）：
+    - `UniXNU/NativeMetal#12` `fix/fb-fetch-serialize-overlap`（`f90e393`）
+    - `UniXNU/NativeMetal#13` `fix/msaa-unpadded-resolve`（`b044711`）
+    - `UniXNU/NativeMetal#14` `fix/a740-dynamic-guardband-and-a8-clear`（`bd5dde3`）
+    - `UniXNU/NativeMetal#15` `fix/air-to-nir-large-ubo-and-fmedian3`（`5f3fa7f`）
+    - `UniXNU/NativeMetal#16` `fix/vfd-writemask-shader-compmask`（`59acfdd`）
+    - `UniXNU/NativeMetal#17` `feat/air-get-num-samples`（`57adcf1`）
+    - `UniXNU/NativeMetal#18` `fix/deferred-store-action-and-linear-rt-pad`（`9007a2d`）
+  - 同步建 `zus12873/LLM-Docs` fork（`LLM-Docs/` `origin` 改指向 fork、`main` 零本地提交跟随 `upstream/main` `f9ea9f5`），在工作树 `LLM-Docs-pr-native-metal-progress` 严格按上游 `CONTRIBUTING.md` 规范新增 `native-metal/TODO_TRACKER.md` 并更新 `native-metal/README.md` 与 `README.md`，开启 **`UniXNU/LLM-Docs#2`**（`7943e17`），并与 `UniXNU/NativeMetal#1`–`#9`、`#12`–`#18` 完成双向互链（同时记录社区并行 PR `#10` 性能优化与 `#11` Adreno 750 以防重复造轮子）。
+- **下一步（Phase 5 NativeMetal 性能优化主线，详见 `LLM-Docs/native-metal/TODO_TRACKER.md`）**：
+  1. **PERF-1 / PERF-2（P0）**：在 `sheng`（Adreno 740）合入并 A/B 实测 `UniXNU/NativeMetal#10`（跳 CRC32、4 KiB bindless、零堆分配 `IbWriter`、可重入 `os_unfair_lock` + `-fno-exceptions`、`__unsafe_unretained` 槽位、64 B 纹理描述符缓存、VS/FS 脏掩码），同时补齐 `GopFramebuffer` `CTL_FLUSH` 120 Hz 显示端 FPS / P50 / P95 / P99 / Wired 量化基线，对标 `M2V_REFERENCE_BASELINE.md`。
+  2. **PERF-3–PERF-6（P1）**：扩展离线预编译 AIR 种子库（RenderBox / QuartzCore / ANGLE MSAA 消除首帧 ~1 s 卡顿）、拆解全局编译锁、接入 `#11` `NativeAdrenoAbiSubmitScoped` 与跨进程 `IOSurfaceSharedEvent` `MTLSharedEvent`。
+  3. **PERF-7–PERF-12（P2）**：GMEM 收尾屏障与 Liquid Glass Pass Fusion 调优、≥16 bpp UBWC 闭环验证、Milestone 0B（FP16 吞吐未翻倍排查）、`constant` 缓冲余数绑定与 16 槽顶点输入、内存压力 LRU 回收与 Phase 6 长稳验收。
+
+
 
