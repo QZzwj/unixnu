@@ -2202,6 +2202,12 @@
 - **检出 `LLM-Docs/`**：克隆 `https://github.com/UniXNU/LLM-Docs.git` 到工作区根目录 `LLM-Docs/`（`upstream` 与 `origin` 暂均指向官方仓库，待需提 PR 时再建 `zus12873/LLM-Docs` fork；`main` 当前在 `3829766`，含 `README.md`、`m2v/` 6 篇与 `native-metal/` 2 篇文档），并加入 `.gitignore`。
 - **同步 `CLAUDE.md`（及 `.agents/rules/claude-rules.md` 桥接）**：将 `LLM-Docs/` 纳入布局、分支与开发前查重范围，并明确要求：凡为 UniXNU 提交 GPU 相关 PR，务必同步在 `UniXNU/LLM-Docs` 提 PR 补充开发进度与文档（避免重复造轮子、方便其他模型接力开发；具体文档格式待上游补充规范后对齐，推送与开 PR 前先问用户）。
 
+### 2026-11-29 17:4x 向 `UniXNU/UniXNU` 提交 Apple Music 播放桥 PR #334
+
+- **工作树与分支**：从 `upstream/main`（`4765758`）在隔离工作树 `UniXNU-pr-music-bridge` 开 `feat/macos-music-bridge`（提交 `3726cf0`，仅含 9 个 Music 桥接相关文件，已清理 `build.py` 注释中的本地镜像号和补丁头部的旧 sidecar 表述，无 AI 署名），推到 `zus12873/UniXNU` 并开 PR：https://github.com/UniXNU/UniXNU/pull/334。
+- **验证**：`python3 -m unittest tests/macos/test_music_bridge.py tests/macos/test_music_sidecar.py -v` 10/10 OK（49.97 s，含 `arm64e` 4K 签名打包、ASan/UBSan、Node 微页面协议与真 Chrome Widevine CDM + MSE fMP4 回归）；`python3 scripts/check-unixnu.py` PASS；PR 说明已区分前期 sidecar 实机验证与最终进程内 C++17 重构（Not run on hardware）。
+
+
 ### 2026-11-29 15:0x–16:5x `cd64-oc` / `cd65-oc` 桌面渲染全部修复、`UniXNU/NativeMetal` PR `#12`–`#18` 与 `UniXNU/LLM-Docs#2` 同步（On hardware）
 
 - **P0 + P1 根因定位与修复（`NativeMetal` `feat/a740-bringup`，本地提交，零 AI 署名）**：
