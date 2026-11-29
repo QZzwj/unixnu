@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-29 03:4x（平板当前正在跑 **`cd56-oc`** [`4d0aaebc…`，On hardware]；**推荐上机 `cd59-oc`** [`38af5ca6…`，Not run on hardware]＝`cd56-oc` 只换 GPU 驱动 NativeMetal `342feef`：`6d9c619` 关闭 8 bpp 单平面 UBWC + `88001b9` CoreImage SPI 拼接图走 Request 14 + `342feef` 上报帧缓冲读取/可编程混合，等用户当次同意后 `fastboot boot`；`cd58-oc` [`651b60b1…`] 为只含前两项的中间镜像。2026-11-29 03:3x）
+更新时间：2026-11-29 09:5x（**平板当前正在跑 `cd59-oc`** [`38af5ca6…`，**On hardware**，用户当次同意 09:47 从内存启动]：NativeMetal `342feef` 三处修复实机生效——圆形按钮/胶囊/窗口圆角/Dock 与小组件 Liquid Glass/菜单栏均恢复正常，CoreImage 与 8 bpp 纹理验证通过，见文末 `cd59-oc` 上机记录。）
 
 > 上一版顶部说明：2026-11-29 03:3x（平板当前正在跑 **`cd56-oc`** [`4d0aaebc…`，On hardware，NativeMetal 渲染问题已取证]；已构建 **`cd58-oc`** [`651b60b1…`，Not run on hardware]：在 `cd56-oc` 上只换 GPU 驱动——NativeMetal `6d9c619`（A740 关闭 8 bpp 单平面 UBWC）+ `88001b9`（CoreImage SPI 拼接图走 Request 14），等用户当次同意后 `fastboot boot`；另有上一会话未入记录的 `cd57-oc` / `cd57-m2v-oc`（UniXNU `5659aef` Music 进程内 EME 引擎 + NativeMetal `36ca77e`，01:42/01:45 打包，Not run on hardware）。更早一段：2026-11-29 01:0x（平板当前正在跑 `cd55-m2v-oc` [`82b2b014…`，On hardware]；已构建审计完毕双镜像 **`cd56-oc` [`4d0aaebc…`，Not run on hardware]** 与 **`cd56-m2v-oc` [`e3d47a10…`，Not run on hardware]**；并完成用户批准的 `Music.app` 架构级瘦身重构 **`UniXNU` `5659aef0` [零 Python 边车、零回环 HTTP IPC、零 `beta.music.apple.com` SPA/`MusicKit.js`——进程内 C++17 `MusicEmeController` + CDP `Fetch.fulfillRequest` 注入 ~165 行纯原生 W3C EME+MSE 微播放器 + 退出 `<0.25s` 同步收割 Chrome 进程组，本机 ASan/UBSan + 真 Chrome 158 全通过，Not run on hardware，上机前只需复用 `cd56` 内核重打一次 payload]**）
 
@@ -2019,3 +2019,14 @@
 - **修复**：`NativeMetal` `342feef fix(objc)`：两项能力改为 YES，替换过时注释；加主机测试 `test_framebuffer_read_capability_reported`（先红后绿）；`run_cpp_tests.py` 全过。
 - **`cd59-oc`**：同 `cd58` 流程（UniXNU 临时 detach 到 `2d9813e`、`UNIXNU_BOOT_MENU_THEME=oc-like`、`NATIVE_METAL_DIR`、OS 镜像先挂 `/tmp/unixnu-os-26C5035r` 后卸载、两项 `--arg` 变体）。驱动包 `driver_rev 342feef…`、`release`、`air_cache_entries 296`、CDHash **`611b49005ba586111e68cf4e266d5e49c4933f67`**（在 trustcache 内；解压 gpuaddon 核到 `342feef`）；内核 `e35dbf9c…`。镜像 **`UniXNU/out/flash/boot-v4-payload.bigwin-cd59-oc.img`** `210907136` 字节，SHA-256 `38af5ca64aa623f90f58e89fe15153e31970af77ea6a6b2474349375d475e96e`；载荷 `payload.cd59-oc.img` `3c71b420…`；溯源 `UniXNU/out/provenance/cd59-oc-image.json`；日志 `UniXNU/out/build-logs/cd59-build.log`。与 `cd56-oc` 逐文件比对只有 gpuaddon、trustcache、adt（random-seed）不同，`unixnu.toml` 逐字节相同。
 - **上机清单**：同 `cd58-oc` 那条，另加 `ca_scenes.js`（不带 `FBREAD`）的 `rrect_mask` 应为 ROUNDED。
+
+### 2026-11-29 09:47–09:5x `cd59-oc` 上机验证（On hardware）
+
+- **启动**：用户当次同意（选"Boot cd59-oc"）。启动前 `current-slot: a`、`slot-retry-count:a: 5`、`slot-unbootable:a: no`、`4427 mV`；镜像 SHA-256 `38af5ca6…` 核对一致；`boot-sheng.py` 09:47:23 发送，引导程序 45 s 未收回，开机 48 s SSH 通。`bootsessionuuid` 以 `BC6FA005` 开头；`/Library/GPUBundles/.../gpu-build.json` `driver_rev 342feef`、`air_cache_entries 296`。
+- **三处修复逐项实测（默认配置，不带任何 `NATIVE_METAL_*` 开关）**：
+  - 8 bpp UBWC（`mask_formats.js FMTS=wide`）：私有 A8Unorm 采样 `000000ff`、R8Unorm `0000ffff`（`cd56` 上均为全 0），8 种格式全部正确。
+  - CoreImage（`ci_filters.js`）：各滤镜中心像素非 0（棋盘格红 `0000ffff`，高斯模糊红绿混合 `00bcc3ff`；`cd56` 上全 0）；开机 6 min 内 `MTLFunctionStitching` / `Metal library creation failed` 错误 **0** 条。
+  - 帧缓冲读取（`ca_scenes.js`）：`rrect_mask`（`cornerRadius + masksToBounds`）不加覆盖即为 ROUNDED；`rrect`、`shadow` 正确。`CAShapeLayer` 填充（`circle`、`rrect_path`）在离屏线束里仍不画，未定位（桌面上的形状已正常，可能只是线束问题）。
+- **桌面截图（用户已登录，System Settings 打开）**：菜单栏透明（原为黑条）；日历/天气小组件为圆角玻璃、无黑色底边；窗口底角为平滑圆弧且角外透出壁纸（原为黑色 45° 三角）；`··· ⌄` 胶囊、`?` 圆形按钮、前进后退胶囊均为正确圆形（原为菱形/尖头）；Dock 玻璃底板出现且折射壁纸、全部图标正常（原为空白方块、无底板）。
+- **健康**：开机 5 min `WindowServer` `runs = 1`；本次开机 `runtime-stderr.log`（第 918–1006 行）除 submit 外 **0** 条错误；开机以来无新 `.ips`；仅见 `GamePolicyAgent` 读 `/Library/GPUBundles/Shader Cache.app` xattr 的沙盒拒绝（m2v 残留目录，既有、无关）。
+- **尚未亲眼核对**：登录界面背景（用户已自动登录，未见登录窗）、Activity Monitor 工具栏、通知玻璃；`Unknown→MultisampleResolve` 延迟存储缺口；`CAShapeLayer` 线束问题。平板上的 `/private/tmp/nm-*` 测试输出已清理。

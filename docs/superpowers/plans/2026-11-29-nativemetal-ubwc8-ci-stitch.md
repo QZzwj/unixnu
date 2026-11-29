@@ -52,5 +52,5 @@ Context: `HANDOFF.md` record "2026-11-29 01:4x–03:xx cd56-oc NativeMetal 实�
 
 ### Task 3 — build and hand over
 - [x] Rebuild the plugin + payload (`--os macos-27`, reuse kernel `e35dbf9c`), image `cd58-oc` (`651b60b1…`).
-- [ ] Re-run `mask_formats.js`, `ci_filters.js`, `ca_scenes.js` on hardware after the user consents to boot.
+- [x] Re-run `mask_formats.js`, `ci_filters.js`, `ca_scenes.js` on hardware after the user consents to boot (done on cd59-oc, which adds the framebuffer-read fix 342feef; all pass except the CAShapeLayer harness scenes).
 - [x] Update `HANDOFF.md`; commit.
