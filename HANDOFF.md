@@ -2059,3 +2059,23 @@
 - **查过，没有**：上游 `UniXNU/NativeMetal`（`feat/a740-bringup`、`main` 自 `ed1ac63` 无新提交）没有动态步长相关改动；`gh search prs --repo UniXNU/NativeMetal stride` 无结果。
 - **下一步**：cd60-oc 构建（同 cd59 配方，UniXNU `2d9813e`，NativeMetal `23e05ec`）→ 征得同意后 `fastboot boot` → 上机跑 `vertex_paths.js`、`blit_sampler_paths.js`，看 Apps/Spotlight/台前调度图标、右键菜单、Music 窗口、Safari 地址栏与图片多的网站，看 `iconservicesagent` 与驱动诊断日志。
 
+### 2026-11-29 11:17–11:3x `cd60-oc` 上机（On hardware）与 ios-on-switch 参考研究
+
+- **构建与启动**：`cd60-oc`（`boot-v4-payload.bigwin-cd60-oc.img`，SHA-256 `d363d8b0…`，溯源 `UniXNU/out/provenance/cd60-oc-image.json`，构建日志 `UniXNU/out/provenance/cd60-build.log`）＝cd59 配方只换 NativeMetal `23e05ec`；载荷里 `gpu-build.json` `driver_rev 23e05ec`。用户当次同意（选"Boot cd60 now"），启动前 `current-slot: a`、`slot-retry-count:a: 5`、`slot-unbootable:a: no`、4316 mV；`boot-sheng.py` 11:17:31 发送，引导程序 45 s 未收回，开机 44 s SSH 通，`bootsessionuuid` 以 `9EDB26D8` 开头。开机后约 2 分钟负载 70，SSH 曾短暂断开（同一启动会话，非重启）。
+- **五个修复上机生效（On hardware）**：`vertex_paths.js` V1 动态步长 green、V3 偏移 8 编码后写入 green；`blit_sampler_paths.js` S1 UBWC 子矩形拷贝 status 4 green、S2 事件 1、S3 LOD 钳制 green。V3 偏移 8 读 320000 字节仍错（已知 256 KiB 上限，未修）。本次开机驱动日志里所有提交 `rc=0`，无驱动错误。
+- **新诊断日志**：动态步长与未对齐 `constant` 暂存两条只出现在我的测试进程里；开机头几分钟 WindowServer、Dock 等非沙盒进程没走这两条路径。
+- **仍未解决（On hardware）**：
+  - **菜单/Music 一类条纹仍在**：控制中心各模块（正在播放、蓝牙/隔空投送、专注模式、圆形按钮）有斜向细线。结合上一条，动态步长与 `constant` 暂存不是条纹原因。
+  - **图标仍是素色底板**：`iconservicesagent` 的 `Could not make MTLBuffer referencing Texture.Buffer` 从约 270 次降到 0，但 RenderBox 仍报 `precondition failure`（本次开机 9 次，文字被隐私遮蔽，要平板 root 打开 private data 才能看）。随后出现 "Flattened representation is seemingly a fully transparent image" 与 "Central pixel is still transparent even with retry"。
+    - 新脚本 `scripts/nm-ca-harness/icon_render.js` 经 `NSWorkspace iconForFile:` 取 8 个应用图标、按 24×24 网格采样：本机 Apple M5 上不透明 64%、色桶 6–45；平板上不透明 64%（外形对）、**色桶 3**（Safari 5），即只有底板没有图案。
+  - RenderBox 首次使用时现编管线，每条约 1 s（`path_exterior`、`filter_blur`、`primitive_image`、`filter_distance`），说明这些不在预编译种子里。
+  - 截图里 "Safari Graphics and Media"（WebKit GPU 进程）CPU 87%，未查原因。
+- **ios-on-switch-lmao 参考研究（用户当次指定）**：本地克隆在工作区旁 `../ios-on-switch-lmao`（`e3f17fb2a`）；GPL-2.0-only，NativeMetal 为 MIT，只借鉴做法、不搬代码，提交说明里写出处。两份只读研究（子代理）整理在 `docs/reviews/2026-11-29-ios-on-switch-study.md`，各条结论落地前要对照代码和平板逐条核对。与当前问题最相关的几条：
+  - 共享事件改用 `IOSurfaceSharedEvent` 包装（跨进程句柄、5 s 超时语义）；
+  - 延迟的 store action 与深度/模板 resolve；
+  - 用 `CA_DISABLE_GENERIC_SHADERS=1` 对条纹做 A/B；
+  - 16B 对齐的缓冲纹理加影子；
+  - `constant` 缓冲按余数绑定，取代暂存；
+  - RenderBox 的三次插值过滤；
+  - 性能侧：逐槽脏标记、缩短 commit 持锁、完成路径少一次系统调用、着色器缓存全系统共享并扩大种子。
+
