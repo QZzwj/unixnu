@@ -1,6 +1,8 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-11-29 13:4x（**平板当前正在跑 `cd63-oc`** [`139ac99f…`，**On hardware**，用户当次同意 13:23 从内存启动]，NativeMetal 本地 `feat/a740-bringup` `54b4a11`：图标恢复图案、圆角/玻璃/CoreImage 正常、WebGL 300×150 画布清除正常；**仍未解决**：网页与玻璃元素上的细长斜线、Safari 地址栏不显示输入、Safari 自有 MSAA 纹理未补齐（原因已定，待修）。上游 PR #1–#9 已开。下一步见"新 Agent 接手速览"第 0 条。）
+更新时间：2026-11-29 18:5x（**平板上一轮实机运行 `cd65-oc`** [`5e92cb67…`，**On hardware**，Safari/Music/HUD/图标渲染全部正常]；本轮已完成 **Phase 5 第一阶段（Wave 0–Wave 2）120 Hz 性能优化源码合入、主机全量单测与严格同内核双对照镜像构建审计**：基线镜像 **`cd66-perf-base`** [`b6c1f75f…`，`NativeMetal` `037bb3e`，**Not run on hardware**] 与优化镜像 **`cd67-perf-w12`** [`5e0125ca…`，`NativeMetal` `d5b1834` 合入 Wave 1 前端/PM4 零分配瘦身 + Wave 2 `R2-1` 只读共享状态页零系统调用快路径 / 160-BO Scoped Submit / 三段式细粒度提交锁 / `IOSurfaceSharedEvent`，**Not run on hardware**]，并新增 `scripts/nm-perf/` 120 Hz 自动化 A/B 基准套件，待用户当次同意后按 `cd66 ↔ cd67` 交错 `fastboot boot` 实测。详见文末最新记录。）
+
+> 上一版顶部说明：2026-11-29 13:4x（**平板当前正在跑 `cd63-oc`** [`139ac99f…`，**On hardware**，用户当次同意 13:23 从内存启动]，NativeMetal 本地 `feat/a740-bringup` `54b4a11`：图标恢复图案、圆角/玻璃/CoreImage 正常、WebGL 300×150 画布清除正常；**仍未解决**：网页与玻璃元素上的细长斜线、Safari 地址栏不显示输入、Safari 自有 MSAA 纹理未补齐（原因已定，待修）。上游 PR #1–#9 已开。下一步见"新 Agent 接手速览"第 0 条。）
 
 > 上一版顶部说明：2026-11-29 09:5x（**平板当前正在跑 `cd59-oc`** [`38af5ca6…`，**On hardware**，用户当次同意 09:47 从内存启动]：NativeMetal `342feef` 三处修复实机生效——圆形按钮/胶囊/窗口圆角/Dock 与小组件 Liquid Glass/菜单栏均恢复正常，CoreImage 与 8 bpp 纹理验证通过，见文末 `cd59-oc` 上机记录。）
 
@@ -2235,6 +2237,34 @@
   1. **PERF-1 / PERF-2（P0）**：在 `sheng`（Adreno 740）合入并 A/B 实测 `UniXNU/NativeMetal#10`（跳 CRC32、4 KiB bindless、零堆分配 `IbWriter`、可重入 `os_unfair_lock` + `-fno-exceptions`、`__unsafe_unretained` 槽位、64 B 纹理描述符缓存、VS/FS 脏掩码），同时补齐 `GopFramebuffer` `CTL_FLUSH` 120 Hz 显示端 FPS / P50 / P95 / P99 / Wired 量化基线，对标 `M2V_REFERENCE_BASELINE.md`。
   2. **PERF-3–PERF-6（P1）**：扩展离线预编译 AIR 种子库（RenderBox / QuartzCore / ANGLE MSAA 消除首帧 ~1 s 卡顿）、拆解全局编译锁、接入 `#11` `NativeAdrenoAbiSubmitScoped` 与跨进程 `IOSurfaceSharedEvent` `MTLSharedEvent`。
   3. **PERF-7–PERF-12（P2）**：GMEM 收尾屏障与 Liquid Glass Pass Fusion 调优、≥16 bpp UBWC 闭环验证、Milestone 0B（FP16 吞吐未翻倍排查）、`constant` 缓冲余数绑定与 16 槽顶点输入、内存压力 LRU 回收与 Phase 6 长稳验收。
+
+### 2026-11-29 18:0x–18:5x Phase 5 第一阶段（Wave 0–Wave 2）120 Hz 性能优化实现与 `cd66-perf-base` / `cd67-perf-w12` 同内核 A/B 双镜像构建审计（Not run on hardware）
+
+- **设计、计划与上游查重**：
+  - 设计文档：[`docs/superpowers/specs/2026-11-29-native-metal-perf-design.md`](docs/superpowers/specs/2026-11-29-native-metal-perf-design.md)；执行计划：[`docs/superpowers/plans/2026-11-29-native-metal-perf-waves-0-2.md`](docs/superpowers/plans/2026-11-29-native-metal-perf-waves-0-2.md)。
+  - 上游查重范围与复用出处：`UniXNU/Adreno740#32`（`18384cb4`，`R2-1` 只读共享状态页）、`UniXNU/GopFramebuffer#13`（`96c18349`，3 级直扫流水线、`M4.8` 显示唤醒钩子、`OPT-E1` 表面 fence 与 `P1DISP01`/`[direct obs]` v3）、`UniXNU/UniXNU-sheng#159`（`279a5668`，`finfoSupportIOSharedQueue` 槽位 461 绑定、`queuedAfter`、`AGXAccelerator` 父节点挂载与内建启动参数腾挪，排除破坏 `/Library/GPUBundles` 加载的 `236cf4c` `gpu-bundle-system=1`）、`UniXNU/NativeMetal#10`（`2b56642` + `7691911` 前端/PM4 瘦身）、`UniXNU/NativeMetal#11`（`IOSurfaceSharedEvent` 思路）；三段式无锁 `nm_v2_batch_commit` / 锁外 `BO_ALLOC`/`BO_IMPORT`、`nm_v2_state()` 单槽原子缓存 + `NMV2StateCacheSentinel` 与 `kern.unixnu_disp_diag`/`kern.unixnu_p1disp01` 实时 SSH 遥测在上游 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`、`steelbrain/metal2vulkan` 均查过，没有现成实现。
+- **各仓库本地提交（用户身份 `huanmeng`、零 AI 署名、未推送，`UniXNU-sheng` 9 个本机根卷策略文件保持未暂存且 SHA-256 逐字节不变）**：
+  1. **`UniXNU/drivers/Adreno740`（`local/owned-map-on-18384cb` @ `e3226c318360`，基于 `origin/main` `18384cb4`）**：重放 `dd0e912`（9 GiB 窗口以下 owned-page 位图）、`274c9e5`（`native_adreno_register_fence_listener` 与 `M4.8` `display_wake` 共存）、`be7104b`（`wait()` 返回前退休更早完成作业）与 `e3226c3`（Method 5 同时支持 `3104` B 128-BO `NativeAdrenoAbiSubmit` 与 `3872` B 160-BO `NativeAdrenoAbiSubmitScoped` 及 Method 19 `4080` B `NativeAdrenoAbiSubmitManifest`，保留 `R2-1` `0x53544154` `'STAT'` 64 B 只读共享状态页、`OPT-E1` `surfaceFenceProgress` 与 `gpu_write_jobs` 解映射追踪，补齐 `NativeAdrenoClient::open` 能力位掩码 `8|16|32`）。6 套 ASan+UBSan `-Werror` 主机测试全过。
+  2. **`UniXNU/drivers/GopFramebuffer`（`local/perf-on-96c1834` @ `753fbac8170b`，基于 `origin/main` `96c18349`）**：新增 `753fbac` 导出 `TouchProbe` 所需的 `native_legacy_panel_off`（文件作用域静态变量，不触碰 `NativeLegacyDisplay` C2 构造窗口）并补齐 `startDirect` 失败事件源清理。`check-console-handoff.py` 与 5 套 ASan+UBSan C++ 单测全过。
+  3. **`UniXNU`（`main` @ `6b35fcee6c78`）**：同步 `drivers/Adreno740` 与 `drivers/GopFramebuffer` 子模块指针。
+  4. **`UniXNU-sheng`（`main` @ `d2981b4c2421`）**：`8e7facb` + `e2b9bd4` + `d2981b4` 同步 `#159` 显示/GPU 接线与内建参数（排除 `236cf4c`，保留阶段 2 入口探针在 panic-screen cave 预算内），完整保留 12 GiB `board.toml`、`GpuPowerProbe` 堆分配与 2 s `BootLog` 同步周期，并在 `BootDiagExport.c` 新增只读 `kern.unixnu_disp_diag` 与 `kern.unixnu_p1disp01`（`__DATA_CONST` 格式串、堆缓冲）。
+  5. **`NativeMetal`（`feat/a740-bringup` @ `d5b1834aa4ba`，叠于 `037bb3e` 之上 3 个原子提交）**：
+     - `80ef491` `perf(schema,plan,pm4)`：`verify_checksum == false` 跳过进程内软件 CRC32、bindless 最小上传切片降至 4 KiB、C++ `pm4-a740` 指针直写 `emit_context_reg_bunch` + 栈数组 + 扁平 CSR `relocs_by_cmd` 消除热路径堆分配；
+     - `6db244e` `perf(objc)`：可重入 `NMV2Lock`、`NMV2RenderCommandEncoder` 476 槽改 `__unsafe_unretained` + `_retainedRecent[64]` 去重、64 B 纹理描述符缓存、VS/FS 拆分脏掩码 + `__builtin_ctz`、`nm_v2_state()` 单槽原子缓存 + `NMV2StateCacheSentinel`（析构同步解绑防 ABA/UAF）、跨进程 `IOSurfaceSharedEvent` `MTLSharedEvent` 与超时等待；主机 `record_cost` 微基准由 `2274.9 us`（`5.69 us/draw`）降至 **`810.9 us`（`2.03 us/draw`，`2.81×` 提速）**；
+     - `d5b1834` `perf(backend,ffi)`：映射 `Adreno740` `R2-1` 只读共享状态页（已完成 fence 实现 **0 `WAIT_FENCE` + 0 `GET_STATUS` 系统调用**，同时完整保留 `937b69e` CP 软重启 `suspends` 不毒化存活 BO 语义）、接入 3872 B 160-BO `NativeAdrenoAbiSubmitScoped` + `HashMap` 去重（旧内核粘性回退 128-BO）、拆解 `d.inner` 全局锁为锁外 `BO_ALLOC`/`BO_IMPORT` 与三段式 `nm_v2_batch_commit`（`staging_leases` 防并发 UAF + `SubmitTicketGuard` 严格保序提交与异常推进防死锁）。内置回退环境变量：`NATIVE_METAL_DISABLE_FAST_BINDLESS=1`、`NATIVE_METAL_NO_STATUS_PAGE=1`、`NATIVE_METAL_NO_SCOPED_SUBMIT=1`、`NATIVE_METAL_SERIAL_COMMIT=1`。
+     - 主机回归（Not run on hardware）：Rust workspace **79/79 PASS**、`verify_schemas.py` **PASS**、`run_cpp_tests.py` + `run_objc_tests.py`（ASan+UBSan）**PASS**。
+  6. **本工作区 `scripts/nm-perf/`**：新增 `run_nm_120hz_bench.sh` 与纯标准库 `parse_nm_120hz.py`（通过 `tablet-ssh.py` 自动跑 Apple 签名 `/usr/bin/osascript` JXA 离屏微基准 + 零 SSH 干扰窗口采集 `P1DISP01` / `[direct obs]` / `[mfb lag] bin0` / `WindowServer` CPU% / `Adreno740` 计数 / 4K `vm_stat`，含 `--unlock-safari-120hz` 与 `--compare` A/B 报告；主机 `bash -n`、`--dry-run`、`--self-test` 全过）。
+- **共享统一内核与同内核 A/B 双启动镜像审计（均 Not run on hardware，等用户当次同意后交错 `fastboot boot`）**：
+  - **统一内核 `kernel.macho`**：SHA-256 `f1f4139e366a86002c5b9bf825a0660504baf464b7b5850c65b269ea0ef073fc`（日志 `UniXNU/out/build-logs/cd66-kernel-build.log`；P15 栈帧审计 8 个关键 `.o` 全部 **`0 ___chkstk_darwin`**；`check-log-formats.py`、`check-boot-watchdog-policy.py`、`check-boot-log-host.py`、`check-unixnu.py` 全 PASS）。
+  - **共用 6 项变体启动参数**（`args_len = 938 B < 1000 B`，不含 `gpu-bundle-system=1`）：`enable-jobs=com.openssh.sshd gpu-owned-coherent=1 vsync-fixed=1 ca-free-wakeup=1 gpu-dcvs-min=8 phase1-obs=1`。
+  - **镜像 A（Wave 0 纯底座基线）：`UniXNU/out/flash/boot-v4-payload.bigwin-cd66-perf-base.img`**
+    - `210,907,136` B，SHA-256 `b6c1f75f5edadbd1f34d8c5f639bedb815389441da224462a11c3ebe28448cb7`；变体载荷 `payload.cd66-perf-base.img` `3600845a921d5f603c84f7b26277770773bc56c155d664a000a86a6cba62242b`（原始载荷 `da296d61…`）；溯源 `UniXNU/out/provenance/cd66-perf-base-image.json`。
+    - `gpu-build.json`：`driver_rev="037bb3e2ef39971e4d4610803eeeb55094f18a63"`，`build_mode="release"`，`air_cache_entries=296`；`NativeAdrenoMetal` CDHash `5320b1a8097d2cf683c19e62c449c5b918579676` 与 `libunixnu_music_bridge.dylib` CDHash `32f02dc058e3b97fe8b0217efa0e04bdb3390beb` 均在 `kernel.macho.trustcache` 内。
+  - **镜像 B（Wave 1 + Wave 2 优化栈）：`UniXNU/out/flash/boot-v4-payload.bigwin-cd67-perf-w12.img`**
+    - `210,907,136` B，SHA-256 `5e0125caffb534c3b4f3434d9cc0b9735fe8b60ad2fcf6e1f136fd5f3fbeee8c`；变体载荷 `payload.cd67-perf-w12.img` `37f9526103b299c192fa92ea52dd5ace31409ecea22d85f727a9b148b5afce0d`（原始载荷 `37839b8b…`）；溯源 `UniXNU/out/provenance/cd67-perf-w12-image.json`。
+    - `gpu-build.json`：`driver_rev="d5b1834aa4ba17f519de48699fec77bc754cc7a4"`，`build_mode="release"`，`air_cache_entries=296`，`0` personality / `0` `_objc_sync_*` / `0` msgSend stubs；`NativeAdrenoMetal` CDHash `1be01982e0f2ceae3a05138b2d1d2fdc06e5b1fa` 与 `libunixnu_music_bridge.dylib` CDHash `32f02dc058e3b97fe8b0217efa0e04bdb3390beb` 均在 `kernel.macho.trustcache` 内。
+    - **FAT 卷逐文件字节对比（`cd66` vs `cd67`）**：`kernel.macho`（`4d225600…`）、`unixnu.toml`（`8e1c2c3f…`）、`kernel.macho.crypto-hmac.json`、`kernel.macho.vroot`、`scratch-data.img` 全部逐字节一致，仅 `kernel.macho.gpuaddon`、`kernel.macho.trustcache` 与 `kernel.macho.adt`（随机种子）不同。
+
 
 
 
