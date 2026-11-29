@@ -2040,3 +2040,22 @@
 - **按用户指示交给 agy（gemini-4-carbon-high，只读，简报明令只读仓库内文件）**：②③ 条纹一份、④ Safari 一份，并行运行中；结论待复审。
 - **旁证**：`cd59-oc` 截图里 Activity Monitor 工具栏（玻璃工具栏、分段控件、搜索框）已正常。
 
+### 2026-11-29 10:3x–11:xx 复审 agy 两份结论、上机核对、5 个驱动修复（修复均 Not run on hardware，cd60 构建中）
+
+- **agy 两份报告已复审**（只读；日志核对过没有读仓库外路径）。每条结论都先在本机 Apple M5 驱动上跑参照（全部正常），再在平板 `cd59-oc` 上跑，用结果决定取舍：
+  - 新脚本 `scripts/nm-ca-harness/vertex_paths.js`（V1 动态顶点步长；V2 `bytesNoCopy` 两次提交之间 CPU 改写；V3 `constant` 指针未 16B 对齐时编码后写入、读 >256 KiB）。平板结果：**V1 错**（动态步长画不出三角形）；V2 8/8 正确（agy 的"宿主导入只在首次提交时清缓存"假设**未复现**，不采纳）；**V3 偏移 8 时编码后写入丢失、读 320000 字节处错**，偏移 16 正常。
+  - 新脚本 `scripts/nm-ca-harness/blit_sampler_paths.js`（S1 私有 RGBA8 纹理间子矩形拷贝；S2 同一命令缓冲的共享事件；S3 每次绑定的 LOD 钳制）。平板结果：**S1 子矩形拷贝让整个命令缓冲报错**（`sub-rect/mip/slice copyFromTexture on tiled/UBWC/MSAA texture is unsupported`），**S2 失败的命令缓冲不触发事件**（`signaledValue=0`），**S3 `lodMaxClamp:0` 被忽略**（采到 mip 3）。
+  - 写 JXA 时踩到：`ObjC.bindFunction` 声明 `long` 返回值时拿到的是字符串，`addr + 8` 变成字符串拼接，`osascript` 段错误；要先 `Number()`。
+- **NativeMetal 本地 `feat/a740-bringup` 新增 5 个提交（`23e05ec` 为顶；与 `f2ba281` 一起由工作树分支 `wip/nocopy-unaligned` 快进合入；每个提交单独语法检查 0 错误、警告数与基线相同 7 个；`run_cpp_tests.py` 全过）**：
+  - `4070f79` 未对齐 `constant` 缓冲的暂存改为在 `-commit` 时复制（V3 编码后写入）。256 KiB 截断（V3 读 320000 字节）**未修**：数据区块 256 KiB，抬高上限会让大拷贝每次绘制单独分配 BO，留作已知限制。
+  - `2641892` 实现 Metal 3 动态顶点步长（V1）；只在有动态步长时把掩码计入布局哈希，现有管线缓存键不变。
+  - `18a3ba5` 每次绑定的采样器 LOD 钳制/偏置（S3）。
+  - `034c34b` 平铺/UBWC 纹理间子矩形拷贝：源区域 A2D 拷到 64B 行距暂存 BO，再拷进目标（S1）；新增主机测试，换回旧驱动时该测试红。
+  - `23e05ec` 失败的命令缓冲也触发它编码的事件（S2）；新增主机测试。
+  - `4070f79`、`2641892` 各带每进程前 4 次的诊断日志（`unaligned constant buffer staged at commit` / `render pipeline uses MTLBufferLayoutStrideDynamic`），上机后看 WindowServer 等非沙盒进程是否走这两条路径，判断它们与菜单/Music 条纹有没有关系。
+- **对图标修复的保留意见**：`newLinearTextureWithDescriptor:` 要求 GPU 地址和行距都 64B 对齐；`bytesNoCopy` 导入保留指针低位，所以 16B 对齐的 `malloc` 缓冲能建出 MTLBuffer，但在偏移 0 建纹理仍会失败。设备报告的最小线性纹理对齐是 64，守规矩的调用方会照做；上机看 `iconservicesagent` 是否还报错、图标是否出来。
+- **图标缓存**：平板上 `org.unixnu.icon-cache.generation` 这次开机退出码 1、标记文件仍是 11-16 的。查出生时间，系统和用户两份图标缓存都是本次开机新建的（系统那份的时间是开机早期未校准的时钟），即清缓存那步成功，失败在其后（重启服务或写标记）。结果是每次开机都清缓存，不影响验证。
+- **未处理的 agy 结论**：入队后丢弃未提交的命令缓冲会卡住队列（与 Apple 行为是否一致没核对）；`encodeWaitForEvent:value:timeout:` 忽略超时；ANGLE 需要 16 个顶点属性而驱动上限 8；遮挡查询未实现；跨进程 `MTLSharedEvent`/共享纹理句柄为 nil。
+- **查过，没有**：上游 `UniXNU/NativeMetal`（`feat/a740-bringup`、`main` 自 `ed1ac63` 无新提交）没有动态步长相关改动；`gh search prs --repo UniXNU/NativeMetal stride` 无结果。
+- **下一步**：cd60-oc 构建（同 cd59 配方，UniXNU `2d9813e`，NativeMetal `23e05ec`）→ 征得同意后 `fastboot boot` → 上机跑 `vertex_paths.js`、`blit_sampler_paths.js`，看 Apps/Spotlight/台前调度图标、右键菜单、Music 窗口、Safari 地址栏与图片多的网站，看 `iconservicesagent` 与驱动诊断日志。
+
