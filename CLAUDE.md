@@ -7,7 +7,7 @@
 ## 布局
 
 - 本仓库是工作区这一层：`HANDOFF.md`、`scripts/`、本文件，以后的计划和设计放 `docs/superpowers/`。
-- `UniXNU/`、`UniXNU-sheng/`、`UniXNU-sm8550-common/`、`uefi-sheng/`、`NativeMetal/` 是五个独立的 git 仓库，被本仓库忽略。远端：`upstream` 是 UniXNU 官方，`origin` 是 `zus12873` 的 fork（`NativeMetal/` 在建个人 fork 前 `origin` 与 `upstream` 均指向 `https://github.com/UniXNU/NativeMetal.git`）。
+- `UniXNU/`、`UniXNU-sheng/`、`UniXNU-sm8550-common/`、`uefi-sheng/`、`NativeMetal/`、`LLM-Docs/` 是六个独立的 git 仓库，被本仓库忽略。远端：`upstream` 是 UniXNU 官方，`origin` 是 `zus12873` 的 fork（`LLM-Docs/` 在建个人 fork 前 `origin` 与 `upstream` 均指向 `https://github.com/UniXNU/LLM-Docs.git`）。
 - 改上游的代码之前，先读对应仓库的 `AGENTS.md` 和 `UniXNU/CONTRIBUTING.md`、`UniXNU/docs/contributing/repository.md`。
 
 ## 提交
@@ -17,17 +17,18 @@
 - 说明照上游的写法，用英文：`type(scope): subject`，前缀 `feat` / `fix` / `docs` / `build` / `chore`。说明写改了什么，一个提交一件事。
 - 逐个列出要提交的文件，不用 `git add .` / `-A`；不 `--amend`；不 force push。
 - 推送、开 PR、在 PR 或 issue 里留言，都先问用户。归档里的规则允许过把验证通过的主题分支直接推到 fork，那是在旧仓库里给的许可，在这里没有重新确认过，不沿用。
+- **GPU 相关 PR 必须同步进度到 `UniXNU/LLM-Docs`**：凡为 UniXNU 提交 GPU 相关 PR（含 `NativeMetal`、`AdrenoMetal`、`Adreno740`、`GopFramebuffer` 及 GPU 相关 `UniXNU`/`UniXNU-sheng` 改动），务必同步向 [`UniXNU/LLM-Docs`](https://github.com/UniXNU/LLM-Docs)（本地检出 `LLM-Docs/`）提 PR 补充进度与文档，避免其他人重复造轮子、方便后续其他模型接力开发；具体文档规范待上游补充后同步遵守（向 `LLM-Docs` 推送与开 PR 同样须先问用户）。
 
 ## 分支
 
-- 工作在 `main` 上推进（用户 2026-11-17 的要求）。本仓库就是 `main`；五个检出里跟随上游活跃分支（`UniXNU`/`UniXNU-sheng`/`UniXNU-sm8550-common` 为 `main`，固件仓库 `uefi-sheng` 为 `sheng`，原生图形仓库 `NativeMetal` 为 `feat/a740-bringup`，尽量保持零本地提交以便直接 `git fetch upstream && git rebase`）。
+- 工作在 `main` 上推进（用户 2026-11-17 的要求）。本仓库就是 `main`；六个检出里跟随上游活跃分支（`UniXNU`/`UniXNU-sheng`/`UniXNU-sm8550-common`/`LLM-Docs` 为 `main`，固件仓库 `uefi-sheng` 为 `sheng`，原生图形仓库 `NativeMetal` 为 `feat/a740-bringup`；`LLM-Docs` 保持零本地提交以便直接 `git fetch upstream && git rebase`，提文档 PR 时在 `LLM-Docs-pr-<主题>` 工作树从 `upstream/main` 开 `docs/…` 分支）。
 - 检出里的本地 `main` ＝ `upstream/main` ＋ 还没进上游的提交（等合并的修复、只属于这台 12 GiB 机器的设置）。上游前进后 `git fetch upstream`，再 `git rebase --autostash upstream/main` 把这几个提交重放上去；已经被上游收了的提交用上游的版本，重放时丢掉。本地 `main` 不推到 fork 的 `main`。
 - 给上游的 PR 需要单独的分支：从最新的 `upstream/main` 开 `fix/…`、`feat/…`、`docs/…`，只带这一项改动，在 `<仓库>-pr-<主题>` 工作树里做（本仓库已忽略这类目录）。说明里不写本地的分支名和镜像名（`cd17` 之类）。
 - 只属于这台机器的内容不提 PR：`board.toml` 的 12 GiB 设置、9 GiB 窗口相关的补丁和子模块指针、本机的镜像工具、本仓库里的文档。
 
 ## 开始新的开发之前
 
-先查别人有没有做过同一件事（上游 `UniXNU/*` 的 `main`、功能分支和 PR——含 `UniXNU/NativeMetal` 的 `feat/a740-bringup` 与 `main`；`CrossDarwin/*`；`rponeawa/*`；以及图形翻译层 `steelbrain/metal2vulkan` 的 `development`/`master`、PR/issue 和 `rponeawa/metal2vulkan`）：每次同步或开发 GPU 相关改动前，同步 fetch 并检查 `UniXNU/NativeMetal` 的 `feat/a740-bringup` 与 `main` 分支新提交；`git fetch --all` 后用 `git log --all -S '<关键词>'`，再用 `gh search prs --owner UniXNU '<关键词>'`（图形相关同步查 `--repo UniXNU/NativeMetal` 与 `--repo steelbrain/metal2vulkan`）。查到了就用别人的并写明出处；没查到，在 `HANDOFF.md` 当条里写"查过，没有"和查过的范围。说"某项已经在上游"之前按内容核对，作者常把几个提交压成一个再收。
+先查别人有没有做过同一件事（上游 `UniXNU/*` 的 `main`、功能分支和 PR——含 `UniXNU/NativeMetal` 的 `feat/a740-bringup` 与 `main`、`UniXNU/LLM-Docs` 的 `main` 与 PR；`CrossDarwin/*`；`rponeawa/*`；以及图形翻译层 `steelbrain/metal2vulkan` 的 `development`/`master`、PR/issue 和 `rponeawa/metal2vulkan`）：每次同步或开发 GPU 相关改动前，同步 fetch 并检查 `UniXNU/NativeMetal`（`feat/a740-bringup` 与 `main`）和 `UniXNU/LLM-Docs`（`main` 及 `m2v/`、`native-metal/` 文档）的最新提交与进度；`git fetch --all` 后用 `git log --all -S '<关键词>'`，再用 `gh search prs --owner UniXNU '<关键词>'`（图形相关同步查 `--repo UniXNU/NativeMetal`、`--repo UniXNU/LLM-Docs` 与 `--repo steelbrain/metal2vulkan`）。查到了就用别人的并写明出处；没查到，在 `HANDOFF.md` 当条里写"查过，没有"和查过的范围。说"某项已经在上游"之前按内容核对，作者常把几个提交压成一个再收。
 
 ## 验证
 

@@ -49,7 +49,7 @@
      - `scripts/nm-diag/sanitize.py` 发给 agy 前脱敏；
      - 原文放 `UniXNU/out/boot-logs/`，不进仓库。
    - **agy**：封装脚本对超过约 10 KB 的任务说明会卡在空白检查（平方复杂度）；大段日志放进 NativeMetal 仓库内的未跟踪目录（如 `.agy-input/`），配合 `--allow-dirty`，用完删除。
-   - **参考仓库**：`../ios-on-switch-lmao`（GPL-2.0，只借鉴做法），研究摘要在 `docs/reviews/2026-11-29-ios-on-switch-study.md`。
+   - **参考仓库**：`../ios-on-switch-lmao`（GPL-2.0，只借鉴做法），研究摘要在 `docs/reviews/2026-11-29-ios-on-switch-study.md`；上游 GPU 文档仓 `LLM-Docs/`（`https://github.com/UniXNU/LLM-Docs`，当前 `main` `3829766`，含 `m2v/` 与 `native-metal/` 文档，已纳入 `CLAUDE.md`——凡提交 UniXNU GPU 相关 PR 须同步向 `LLM-Docs` 提 PR 补充进度，方便后续模型接力开发并避免重复造轮子）。
 
 1. **平板与本地镜像**：
    - **平板当前正在跑 `cd55-m2v-oc`（`82b2b014…`，21:19 首轮运行 30.5 min 零 GPU 错误，22:30:13 经用户同意二次从内存启动；On hardware）与同批次 `cd55-oc`（`NativeMetal` `591c2b8d`，`d8883264…`，21:11–21:18 上机实测；On hardware）**：
@@ -2196,4 +2196,10 @@
 - **未定位**：
   - 地址栏文字：候选列表的文字能显示，输入框里的不显示，可能与条纹同属 Core Animation 的某条绘制路径（假设）。
   - 条纹：见上一条，与 `342feef`（上报帧缓冲读取）同时出现；下一步做不上报帧缓冲读取的 A/B 镜像。
+
+### 2026-11-29 15:4x 接入 `UniXNU/LLM-Docs` 并同步项目规范
+
+- **检出 `LLM-Docs/`**：克隆 `https://github.com/UniXNU/LLM-Docs.git` 到工作区根目录 `LLM-Docs/`（`upstream` 与 `origin` 暂均指向官方仓库，待需提 PR 时再建 `zus12873/LLM-Docs` fork；`main` 当前在 `3829766`，含 `README.md`、`m2v/` 6 篇与 `native-metal/` 2 篇文档），并加入 `.gitignore`。
+- **同步 `CLAUDE.md`（及 `.agents/rules/claude-rules.md` 桥接）**：将 `LLM-Docs/` 纳入布局、分支与开发前查重范围，并明确要求：凡为 UniXNU 提交 GPU 相关 PR，务必同步在 `UniXNU/LLM-Docs` 提 PR 补充开发进度与文档（避免重复造轮子、方便其他模型接力开发；具体文档格式待上游补充规范后对齐，推送与开 PR 前先问用户）。
+
 
