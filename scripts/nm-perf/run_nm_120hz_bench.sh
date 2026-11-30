@@ -172,8 +172,8 @@ function run(argv) {
   {
     const cbInit = q.performSelector("commandBuffer");
     ciCtx.renderToMTLTextureCommandBufferBoundsColorSpace(seed3k, texBlurA, cbInit, rect3k, cs);
-    cbInit.performSelector("commit");
-    cbInit.performSelector("waitUntilCompleted");
+    cbInit.commit;
+    cbInit.waitUntilCompleted;
   }
   const sigmas = [2.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0];
   const blurTimes = [];
@@ -187,8 +187,8 @@ function run(argv) {
       const blurred = srcImg.imageByApplyingGaussianBlurWithSigma(sigmas[p]).imageByCroppingToRect(rect3k);
       ciCtx.renderToMTLTextureCommandBufferBoundsColorSpace(blurred, dstTex, cb, rect3k, cs);
     }
-    cb.performSelector("commit");
-    cb.performSelector("waitUntilCompleted");
+    cb.commit;
+    cb.waitUntilCompleted;
     const dt = ($.CACurrentMediaTime() - t0) * 1000.0;
     if (i >= warmup) blurTimes.push(dt);
   }
@@ -199,8 +199,8 @@ function run(argv) {
   {
     const cbInit = q.performSelector("commandBuffer");
     ciCtx.renderToMTLTextureCommandBufferBoundsColorSpace(seed3k.imageByCroppingToRect(rect720), tex720, cbInit, rect720, cs);
-    cbInit.performSelector("commit");
-    cbInit.performSelector("waitUntilCompleted");
+    cbInit.commit;
+    cbInit.waitUntilCompleted;
   }
   const bg720 = $.CIImage.alloc.initWithMTLTextureOptions(tex720, $()).imageByCroppingToRect(rect720);
   const blendGraphs = [];
@@ -219,8 +219,8 @@ function run(argv) {
     for (let d = 0; d < 64; d++) {
       ciCtx.renderToMTLTextureCommandBufferBoundsColorSpace(blendGraphs[d], tex720, cb, rect720, cs);
     }
-    cb.performSelector("commit");
-    cb.performSelector("waitUntilCompleted");
+    cb.commit;
+    cb.waitUntilCompleted;
     const dt = ($.CACurrentMediaTime() - t0) * 1000.0;
     if (i >= warmup) blendTimes.push(dt);
   }
@@ -239,8 +239,8 @@ function run(argv) {
       for (let p = 0; p < fillPasses; p++) {
         ciCtx.renderToMTLTextureCommandBufferBoundsColorSpace(fillImg, tex, cb, rect3k, cs);
       }
-      cb.performSelector("commit");
-      cb.performSelector("waitUntilCompleted");
+      cb.commit;
+      cb.waitUntilCompleted;
       const dt = ($.CACurrentMediaTime() - t0) * 1000.0;
       if (i >= warmup) times.push(dt);
     }
