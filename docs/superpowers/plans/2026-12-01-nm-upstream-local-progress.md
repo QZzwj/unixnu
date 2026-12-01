@@ -47,7 +47,7 @@ A. 小修复：
 5. ✅ `texture-desc-cache-race`（29 里 `_cachedA740DescState` 那一段，不带 plane1/swizzle 键）→ [#24](https://github.com/UniXNU/NativeMetal/pull/24)，head `c2d1e25`。核实上游所有纹理的 `_res` 都在 alloc 后立即赋值，只发布一次不会过期。`.mm` 语法检查 0/0。
 6. ✅ `texture-unmapped-fmt-guard`（44 里 `NM_FMT_NONE` 那几行）→ [#25](https://github.com/UniXNU/NativeMetal/pull/25)，head `240078e`。上游堆、IOSurface、buffer 路径本来就拒绝，补齐另外三处。`.mm` 语法检查 0/0。
 7. ✅ `gmem-clear-srgb`（43 里 R8/RG8 GMEM 清屏 sRGB 与 `u8_unorm` NaN）→ [#26](https://github.com/UniXNU/NativeMetal/pull/26)，head `b234ca9`。新测试在上游先红（R8 sRGB 断言），只修 sRGB 后 UBSan 报 NaN 转换，两处都修后绿；`cargo test` 78/0。
-8. `bindless-reflected-slot-bounds`（24 的反射上界部分；本地后来又被 38、59 改过，`reflectedMaxSlot` 进了 bindless 复用键，帧缓冲读取不再扩到 192..199）。上游切片大小只看已绑定资源的掩码（`_vsTexMaskLo` 等在绑定/解绑时增减），着色器引用但未绑定的槽会读到切片之外。移植要改上游整个 `emitStageBindless`，工作量最大，放到 10 之后。
+8. 🟡 `bindless-reflected-slot-bounds` → `fix/bindless-reflected-slot-bounds` `7c07715`（基于 20a 测试框架；新测试在上游上切片只有 4096 B，修复后 ≥12288 B；未带反射的着色器给完整的 16 KiB 表；不带 38 的复用键，因为上游没有切片复用缓存）。原条目：（24 的反射上界部分；本地后来又被 38、59 改过，`reflectedMaxSlot` 进了 bindless 复用键，帧缓冲读取不再扩到 192..199）。上游切片大小只看已绑定资源的掩码（`_vsTexMaskLo` 等在绑定/解绑时增减），着色器引用但未绑定的槽会读到切片之外。移植要改上游整个 `emitStageBindless`，工作量最大，放到 10 之后。
 9. ✅ `shared-event-listener-cache`（24 的监听器部分）→ [#27](https://github.com/UniXNU/NativeMetal/pull/27)，head `93e1dec`。改用 `os_unfair_lock`（上游没有 `NMV2UnfairLockGuard`）。`.mm` 语法检查 0/0。说明里如实写下游只有内存压力测试覆盖，没有断言缓存本身。
 10. 🟡 `fb-fetch-fs-tex-ordering`（60：`SB6_FS_TEX` 放到 `SP_UPDATE_CNTL` 之后、融合缝处关 SDS；不带 A1BGR5）：本地已提交未推送，分支 `fix/fb-fetch-fs-tex-ordering` `8616728`（工作树 `NativeMetal-pr-fb-fetch-fs-tex-ordering`）。
     - SYSMEM：每次绑定帧缓冲读取管线后立即加载。
@@ -70,19 +70,40 @@ B. 功能与诊断：
     - `d20c9a8`：上游已有格式的清屏打包（RGB9E5 按 Mesa `float3_to_rgb9e5`，SNORM16），原来 GMEM 清成 0。
     - 红绿都有；我复跑 pm4 通过；`cargo test` 80/0。
     - 与 #29 在 `descriptors_a740.cpp` 一行冲突（保留 `layout` 参数与 `NM_EMIT_FAIL`）。
-19. `pipeline-reflection`（41 + 44 的反射部分；先和 PR #19 的反射对照）
+19. 🟡 `pipeline-reflection` → `feat/pipeline-reflection` `1b5b056`（基于 20a；`8db1973` 是 air-to-nir 纯元数据检视 C-ABI，`kRevision` 不变）。核实 PR #19 没有反射代码；上游已有 AIRR 反射（CoreImage 用），保留不动。
 20. 🟡 `objc-runtime-harness` + `macos27-selector-coverage`（1）：ObjC 一组是一条直线叠加的分支：上游 → 20a → 20b → 21 → 13 → 22 → 23。我在栈顶用独立构建目录复跑 `run_objc_tests.py`，结果 ALL PASSED。
     - 20a `test/objc-runtime-harness` `c70ef8f`：`host-mock` 特性、`nm_v2_create_host_test_device()`、`run_objc_tests.py`（`-Werror`、测试名过滤），9 个对已合并行为的测试。
     - 20b `fix/macos27-selector-coverage` `39c09d2`：上游缺 57 个选择器和 `NMV2ResidencySet`（新测试在上游红）。能力回答改为如实：细分曲面、ICB 报 NO。只对 required 选择器做协议编码回退，避免约 25 个 SPI 变成静默空操作。FP-config SPI 返回 0，没沿用本地的 0x3d。
 21. 🟡 `unified-log-diagnostics` → `feat/unified-log-diagnostics` `efd6760`（子系统 `org.unixnu.nativemetal`，每个原因只记一次；“前 64 个命令缓冲错误”那段不带，因为上游完成时已记）。测试用 OSLogStore，沙箱内会 SKIP。
 22. 🟡 `linked-functions-preloaded-libs` → `6dc2b11`（`NMV2DynamicLibrary`、`newDynamicLibrary`、预载库和编译选项库参与链接；`insertLibraries` 在 macOS 27 与 `preloadedLibraries` 同一存储，不单独做）。端到端只能上机看。
 23. 🟡 `library-spec-cache` → `perf/library-spec-cache` `593c830`（按函数名 + FC 哈希在库内缓存，上限 512；有克隆覆盖全部 ivar 的检查）。未测量。38 的沙箱缓存目录问题在上游不存在，不带。
-24. `binary-archive-imagefilter-spi`（3 的其余部分）
-25. `coreimage-stitch-declared-constants`（5 + 6；先确认上游确实会错拼）
+24. 🟡 改为 `fix/coreimage-imagefilter-spi` `e774054`（基于 20a）。上游把 CoreImage 的三个 image-filter SPI 交给 `_MTLDevice`，会抛 `-[NMV2Function bitCodeOffset]` 让调用进程崩溃；改为驱动自己发 MTLCompiler request 5（布局参考 ios-on-switch `ImageFilterLink.h`，MIT，已注明出处）。另：`run_objc_tests.py` 可选 `--mesa-src/--mesa-build`。`NMV2BinaryArchive` 不带：上游有意拒绝假归档。
+25. ⛔ 不提：5 修的检查上游从来没有；6 在上游复现不出真实失败。
 26. 🟡 `air-fc-manifest` → `feat/air-fc-manifest` `1412be3`（叠在 14 上，共用夹具）。`--fc-manifest` / `NM_AIR_FC_MANIFEST` 与可选的 `NM_AIR_HARVEST_FC_LOG`（记录只含 slice SHA、函数名、FC 字节，测试断言无 `/`，0600 + CLOEXEC）；去掉了默认自动加载 `fc_seed_manifest.json`。端到端：采集 → 预编译 → 运行时命中 hit=1。
 
 27. 🟡（新增）`air-null-const-load-test` → `test/air-null-const-load-expectation` `af3437c`。上游 `test_air_v6_unit` 本身 17 过 / 1 败：16c 仍期待旧的“invalid pointer”报错，而 `883de8f`/`60f4f9f` 已有意把常量空指针读写当成零/空操作。改测试期望后上游 18/0。
 28. 🟡 性能项 30 `air-readonly-ssbo-half2` → `perf/air-readonly-ssbo-half2` `052f9f1`（`v17`）。只带只读缓冲 `ACCESS_CAN_REORDER`：constant 地址空间总是；device 只读缓冲仅在着色器没有任何缓冲/图像写或原子操作时。half2 部分在上游生成的 IR3 与原来相同，未带。主机 IR3 对比：大常量缓冲 2×`ldib` → preamble `stc` + `isam.v`；纯读片元着色器 5×`ldib` → 1×`isam.v`，nop 34 → 12。性能要实机数据。
+
+29. 🟡 `shared-texture-handle` → `feat/shared-texture-handle` `9e8f162`（叠在 20b 上）。实现 `-copyIOSurfaceSharedTextureProperties:`（上游缺它，`newSharedTextureWithDescriptor:` 会抛），返回 Metal 自己的 `MTLSharedTextureHandle`。
+30. 性能（2026-12-01 移植完，主机数据见各代理报告）：
+    - pm4：
+      - `perf/gmem-unpadded-linear-rt` `c0405f3`：奇数高 IOSurface 从 SYSMEM 回到 GMEM；UBWC 非对齐清屏不再预读，每 pass 少约 2.8 MB DDR 读。
+      - `perf/onedraw-sysmem-load-store` `f66b2d2`：单 draw Load+Store 走 SYSMEM，3K 线性目标每 pass 少约 24.8 MB 进出。
+      - `perf/gmem-scissor-clip` `bd1636b`（叠在 10 上）：3K 目标上 400×300 脏矩形时 tile 9 → 4，搬运像素 6.21M → 125K。
+      - `perf/pm4-bo-ref-index` `514a53f`：500 draw 时快 7.5–10 倍。
+      - `perf/pm4-packet-fast-path` `ed01b28`（叠在前一项上）：再快 1.12–1.59 倍。
+      - 不带：43 的其余零分配改动（占比 ≤8%）；31 的 pass 后屏障去重（上游没有，但需先确认 GMEM 尾声是否已刷 UCHE，作为后续）。
+    - Rust：
+      - `perf/rust-plan-arena-pool` `0c160d0`：`PlannedOp` 888 B → 112 B `Copy`；32 draw 时每帧分配 523 → 35 次，26.4 → 16.9 µs。
+      - Method 21：NativeMetal `feat/submit-manifest-flex` `3a26cbc` + Adreno740 `feat/submit-manifest-flex` `2e63cfe`（附 `124a74f` 修 `NativeAdrenoClient::open` 拒收自家能力位；工作树 `Adreno740-pr-method21`）。线上 ABI 与 cd78 内核里本地的 be4a53a 一致（48 B 头、168 项、160 访问），所以集成镜像能验证用户态这一侧。
+      - 不带：53 分桶缓存（上游 Rust 侧没有 owned BO 缓存，O(1) 查找实测不更快）、28 scratch 复用（每次提交最多省约 1 µs）。
+    - ObjC（都基于 20a）：
+      - `perf/objc-lease-cow` `d7c7ea8`：每次 getBytes 11.7–20.7 → 3.9–7.2 µs。
+      - `perf/air-compiler-lock` `7623a07`：编译期间不再占设备状态锁，提交 + 等待 475 ms → <1 ms。
+      - `perf/async-compile-qos` `bdaa1d5`：异步编译按调用方 QoS 跑。
+      - `perf/ws-rt-sync` `0dab69d`：WindowServer 执行线程沿用合成器的实时策略；`ChangeWord` 改自 MIT 的 `word_wait.h`，已注明出处。p99 180–202 → 55–56 µs。
+      - 不带：44 的完成路径（主机上收益 <1%）；MTLCompiler reply 缓存（与 Metal 自身缓存重复）；4 路编译池（需实 Mesa 并发测试）。
+    - AIR 性能项见 28。
 
 C. 性能（要对照 nm04a 重新设计，并补实机数据）：`gmem-unpadded-linear-rt`（27+66）、`onedraw-sysmem-fastpath`（31+34）、`gmem-scissor-clip`（52）、`pm4-state-elision`（46）、`pm4-zero-alloc`（43 其余）、Rust（42 其余，先要 Adreno740 Method 21 内核 PR；45；53）、ObjC（47）、`air-readonly-ssbo-half2`（30，去掉 fast-math、保留 fsync）、`ws-rt-sync`（54+55，先过许可审查）。
 
