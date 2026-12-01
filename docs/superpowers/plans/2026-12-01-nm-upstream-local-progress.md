@@ -27,7 +27,53 @@ Date: 2026-12-01
   - 先红后绿：上游源码在描述符断言处失败，修改后 `pm4_a740_test` ASan/UBSan 全过。
   - `verify_schemas.py` 通过；`cargo test` 78/0。
   - Not run on hardware（移植版）。
-- [ ] 其余提交的分类（三个只读子代理按 1–34、35–55、56–71 分段核对：是否已在上游、能否干净应用、依赖、是否含本机专属内容、建议怎么分 PR），结果回来后在下面列出 PR 顺序。
+- [x] 其余提交的分类（三个只读子代理按 1–34、35–55、56–71 分段核对，2026-12-01 18:xx 完成；编号是 `git cherry` 列表里的序号）。
+  - **共同结论**：71 个全部 `merge-tree` 冲突，都要手工移植。
+    - ObjC 测试文件 `nmv2_objc_runtime_test.mm` 和 `run_objc_tests.py` 是本地 #1 新建的，上游没有。ObjC 改动的测试要么先上 #1 的测试框架，要么改写或去掉。
+    - 本地 ObjC 用 #3 引入的 `NMV2UnfairLockGuard`，上游用 `NMV2_LOCK`，移植时要改锁。
+    - air-to-nir 的测试依赖 #36 的 `cleanroom_sibling_mtlb_fixture.hpp`；上游 `kRevision` 是 `v13-a750r3`，要往后升。
+    - 没有 12 GiB / 9 GiB 窗口相关内容；但测试名和注释里普遍有 `cdNN`、`wave`、`Phase5` 之类本地名字，提交前要清掉。
+  - **授权风险**：#54/#55 的 OwnedWord/ChangeWord 据子代理比对是照 GPL-2.0 的 ios-on-switch `word_wait.h`/`objc_layout.h` 写的（另见 AdrenoMetal）。上游之前先做许可审查，不能直接搬代码。
+
+### PR 顺序（小而独立、上游确有同样问题的先做）
+
+A. 小修复：
+1. ✅ `single-layer-array-pitch`（70）→ #20
+2. `reinit-recycled-owned-bos`（65 + 61 的 (a) 部分：回收的 owned 池纹理清零）
+3. `ro-write-declarations-as-reads`（68）
+4. `rebind-vbs-on-raster-state-change`（61 的 (b) 部分）
+5. `texture-desc-cache-race`（29 里 `_cachedA740DescState` 那一段）
+6. `texture-unmapped-fmt-guard`（44 里 `NM_FMT_NONE` 那几行）
+7. `gmem-clear-srgb`（43 里 R8/RG8 GMEM 清屏 sRGB 与 `u8_unorm` NaN）
+8. `bindless-reflected-slot-bounds`（24）
+9. `shared-event-listener-cache`（24）
+10. `fb-fetch-fs-tex-ordering`（60：`SB6_FS_TEX` 放到 `SP_UPDATE_CNTL` 之后、融合缝处关 SDS；不带 A1BGR5）
+
+B. 功能与诊断：
+11. `gpu-cb-timestamps`（71）+ nm-gpubench 工具
+12. `emit-failure-diagnostics`（69）+ 回放工具
+13. `linked-functions-groups`（35）
+14. `air-sibling-visible-functions`（36 + 37 的 Itanium 名字；不带 exact-math 改动）
+15. `air-sccp-fc-pruning`（39）
+16. `air-mesa-init-lock`（37 的锁；不带 NIR pass 裁剪和 mediump 回退）
+17. `air-resource-array-args`（26 + 48 的 opaque-ptr 保护）
+18. `packed16-pixel-formats`（2 的格式部分 + 60 的 A1BGR5）
+19. `pipeline-reflection`（41 + 44 的反射部分；先和 PR #19 的反射对照）
+20. `objc-runtime-harness` + `macos27-selector-coverage`（1）
+21. `unified-log-diagnostics`（13，改在上游 `nm_v2_oslog_err` 之上）
+22. `linked-functions-preloaded-libs`（38 的预载部分 + 40）
+23. `library-spec-cache`（38 的缓存部分）
+24. `binary-archive-imagefilter-spi`（3 的其余部分）
+25. `coreimage-stitch-declared-constants`（5 + 6；先确认上游确实会错拼）
+26. `air-fc-manifest`（48 的其余部分）
+
+C. 性能（要对照 nm04a 重新设计，并补实机数据）：`gmem-unpadded-linear-rt`（27+66）、`onedraw-sysmem-fastpath`（31+34）、`gmem-scissor-clip`（52）、`pm4-state-elision`（46）、`pm4-zero-alloc`（43 其余）、Rust（42 其余，先要 Adreno740 Method 21 内核 PR；45；53）、ObjC（47）、`air-readonly-ssbo-half2`（30，去掉 fast-math、保留 fsync）、`ws-rt-sync`（54+55，先过许可审查）。
+
+不单独提：
+- 与 PR #19 协调：BC1–BC7（49/50/51 的 BC 部分，与 #19 同值不同名）；63、64（#19 已含同样修复）。
+- 已在上游：15、21、56–58。
+- 被上游方案取代：22、23、25、28、32、33；38 的 cpu_tag 同步；51 的 WS 异步提交（与 nm02 内联提交相反）；42 的 Rust slab（nm03 已有 ObjC slab）。
+- 只属于本地：59、67（宽限缓存）、62（二分开关）、61 的 (c) 部分（本地 RT 池）。
 - [ ] LLM-Docs 文档 PR。
 
 ## 注意
