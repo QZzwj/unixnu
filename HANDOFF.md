@@ -204,6 +204,12 @@
          - 下游 cd80c/cd80d 干净的原因：那里这个核编译失败（`load from invalid/untracked pointer origin`），VideoToolbox 改用 CPU 转换。上游后来让它能编译（`air_to_nir.cpp:1893` 的注释点名了这个核），从此走 GPU，结果不对。
          - 核的结构：前导里用 `isam` 读参数缓冲、`resinfo` 取尺寸，写进 `c[16..30]`；主体两层循环，每线程一次 `stib.b.typed.2d.u32.4` 写一个像素。缺的像素像是部分线程的循环提前结束，或者部分写丢了，还没定位到。
        - 新工具（`scripts/nm-ca-harness/`）：`vt_transfer.m` + `build_vt_transfer.sh`、`cs_iosurface.m` + `build_cs_iosurface.sh`。VideoToolbox 的 metallib 只拷到会话 scratchpad 做分析，不入库。
+       - **用户选：先临时绕开再查根因。**
+         - 本地提交 `39f82ad`（只在集成分支，不提上游）：驱动拒绝编译 `VTMTSComputeFunction`，VideoToolbox 改用 CPU 转换，和下游当时的实际效果一样；`NATIVE_METAL_ALLOW_VTMTS=1` 可在单个进程里放开，方便继续查。
+         - `run_objc_tests.py` 26 项 PASS。
+       - **镜像 `cd81k-perf-w24`（Not run on hardware）**：驱动 `39f82ad`（= cd81j + 绕开），镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd81k-perf-w24.img`，SHA-256 `b4d2dea741dbac0c97359d65e2b061d0542ac6095087341afd99df6b3782ab5c`，溯源 `cd81k-perf-w24{,-images}.json`。
+       - **根因继续排除**（cd81j 平板，新工具 `cs_gridstride.m`）：网格步进循环（`threads_per_grid`、`threadgroups_per_grid × threads_per_threadgroup`），同一编码器里连续几次不同网格大小的 dispatch，平板全部写满，即每次 dispatch 的网格内建值都正确刷新，“陈旧驱动常量导致循环提前结束”不成立。
+         - 顺带发现：`dispatchThreads` 非整组（60×15，组 16×8）时，平板会执行网格外的补齐线程，Apple 不会（Mac 上那 85,200 个像素保持未写）。偏离 Metal 语义，但只会多写不会少写，跟这次的问题无关，另记。
          - 基线也有：不是这批 PR 引入的。
          - 基线干净：再在 #20–#60 里二分。
    - **（cd80c 之前的）下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
