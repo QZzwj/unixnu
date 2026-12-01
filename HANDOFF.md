@@ -82,6 +82,12 @@
      - **本次统一日志的关键发现**：WindowServer 在 50 分钟里有 300 多个命令缓冲区因 `nm_pm4_a740_emit_batch_inprocess status=-12`（`NM_EMIT_ERR_UNSUPPORTED_FEATURE`）整批丢弃（每批 50–160 个 draw、35–92 个 GMEM pass），`iconservicesagent` 也有同类失败；这正对应“窗口内容消失”。`com.apple.WebKit.GPU` 另有几条 IOSurface 导入 `IoKitErr`。−12 共有 61 个返回点，日志没说是哪个。
      - **处理**：`NativeMetal` `1d0f0ee` 给 61 个返回点加上 `file:line`/命令序号记录、在错误信息里输出，并把每个进程前 3 个失败批次连同 emit 配置转储到 `/private/var/tmp/NativeAdrenoMetal.cache/emit-fail-<pid>-<n>.bin`；文件日志满了改为轮转到 `.1`。主机回放工具 `scripts/nm-diag/replay_emit_dump.cpp`（`build_replay.sh` 编译，`aa2672b`）。转储不入库。
    - **`cd80b-perf-w23` 已打包（Not run on hardware）**：驱动 `1d0f0ee`，CDHash `da830a43936078e35c0a28eec59d4ffe63977b11`（在 trustcache 内），内核/种子同 cd80；镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd80b-perf-w23.img`，SHA-256 **`0ad745e4aebc7f2261b02a812c4d756f6b4ef7a703896a5e1e31be7c086debbb`**（载荷 `e3f3257f…`，五项参数同 cd80）；溯源 `UniXNU/out/provenance/cd80b-perf-w23{,-images}.json`。
+   - **`cd80b` 上机（2026-12-01 14:54，On hardware，用户说“进fastboot了”后启动）与根因（已定位并修复，修复 Not run on hardware）**：
+     - 开机 4 分钟内 WindowServer 已转储 3 个失败批次；统一日志 40 分钟里 WindowServer 202 次、`iconservicesagent` 12 次 emit 失败，**全部是同一处 `emitter.cpp:3015`**（SYSMEM pass 的帧缓冲读取描述符打包失败）。
+     - 主机回放三个转储都原样复现（`status=-12 site=emitter.cpp:3015`）。拆出失败的 pass：单个 BGRA8 **UBWC** 颜色附件 + 读取帧缓冲（`fs_flags` 位 8），附件带 `array_pitch_bytes = stride × height`（如 8704 × 1238 = 10,775,552），而 UBWC 像素层大小是 10,862,592，且常不是 4 KiB 对齐；`nm_a740_pack_texture_descriptor()` 因此返回 `INVALID_ALIGNMENT`，整批丢弃 = 窗口内容消失（台前调度恢复、玻璃效果层）。cd79 的 Pre-VSC 门限把更多帧缓冲读取 pass 推到 SYSMEM，问题因此更常见。
+     - **修复 `NativeMetal` `22076b8`**：单层纹理不再要求数组跨距与 UBWC 层大小一致、也不再要求 4 KiB 对齐（单层根本不用数组跨距，描述符本来就用布局自己的层大小）；多层仍严格检查。新测试 `test_cd80_sysmem_fbfetch_ubwc_array_pitch` 先红后绿；三个转储回放全部成功（18k/60k/41k dwords，1 段）。
+     - 另记：`com.apple.WebKit.GPU` 有 7 条 IOSurface 导入 `IoKitErr`（Safari 网页内容），未查。
+   - **`cd80c-perf-w23` 已打包（Not run on hardware）**：驱动 `22076b8`，CDHash `cb19994cb58b520fc19a48a92bb79bd68eeb6bac`（在 trustcache 内），内核/种子同 cd80；镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd80c-perf-w23.img`，SHA-256 **`d07a23e46eea4bf0d7a2b02155dbf5affb810e8c40bcd5f7cef73be799249154`**；诊断仍在，若还有失败会记 `site=` 并转储。
    - **下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
    - **（原）下一步**：经用户当次同意 `fastboot boot` 默认变体 → 按计划验收（台前调度、30 s 无黑块、`icon_render.js`、180 步拖窗、120 Hz 基准）→ 若仍有黑块换 `nm-off=0x13f` 变体按位二分；诊断日志里看 `command buffer error` 与 `nm-off kill mask` 两类行。
 
