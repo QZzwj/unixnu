@@ -1,6 +1,8 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-02 01:1x（**平板当前 RAM 启动 `cd81k-perf-w24`**：集成驱动 + 4:2:2 拷贝修复 + VideoToolbox `VTMTSComputeFunction` 临时绕开，On hardware）。**未解决：App Store 商品图、Photos 照片有线条，活动监视器小图标异常**。上游基线就有，不是 #20–#60 引入的。4:2:2 拷贝修复与 VTMTS 绕开在工具里都验证有效，但用户目视问题仍在。详见“待解决的新增实机问题记录”第 15 条与第 0 条“cd81i 新问题排查”。NativeMetal #31–#60 与 Adreno740 #33 已提交，待合并。
+更新时间：2026-12-02 04:3x（**平板最近一次实机仍是 `cd81k-perf-w24`**［`b4d2dea7…`，**On hardware**］；本轮已完成 `cd81i`–`cd81k` 全部已知渲染问题的根因定位、方案落盘［[`docs/superpowers/plans/2026-12-02-cd81l-rendering-root-causes-fix.md`](docs/superpowers/plans/2026-12-02-cd81l-rendering-root-causes-fix.md)］、`NativeMetal-integration` 代码修复［`11a1455` + `5aae69c` + `f7736e2`］与主机全量门禁验证，并打包 **`cd81l-perf-w24`**［`UniXNU/out/flash/boot-v4-payload.bigwin-cd81l-perf-w24.img`，`210,907,136` B，SHA-256 **`3ed542650b7d45bad4f9e85dca1c69662446a56e43827ad5fc52e2c990c24efa`**，**Not run on hardware**］，待用户当次同意后 `fastboot boot` 实机验收。详见第 0 条末尾“cd81l 根因定位与修复”与“待解决的新增实机问题记录”第 15 条。NativeMetal #31–#60 与 Adreno740 #33 已提交，待合并。）
+
+> 上一版顶部说明：2026-12-02 01:1x（**平板当前 RAM 启动 `cd81k-perf-w24`**：集成驱动 + 4:2:2 拷贝修复 + VideoToolbox `VTMTSComputeFunction` 临时绕开，On hardware）。**未解决：App Store 商品图、Photos 照片有线条，活动监视器小图标异常**。上游基线就有，不是 #20–#60 引入的。4:2:2 拷贝修复与 VTMTS 绕开在工具里都验证有效，但用户目视问题仍在。详见“待解决的新增实机问题记录”第 15 条与第 0 条“cd81i 新问题排查”。NativeMetal #31–#60 与 Adreno740 #33 已提交，待合并。
 
 > 上一版顶部说明：2026-12-01 14:xx（平板最近一次实机仍是 `cd79-perf-w22`，**On hardware**，有闪黑块、台前调度缩略窗异常、局部异常渲染）。本轮按新计划 [`docs/superpowers/plans/2026-12-01-cd80-cd81-pr19-port.md`](docs/superpowers/plans/2026-12-01-cd80-cd81-pr19-port.md) 推进：先修桌面回归（`cd80-perf-w23`），再移植上游 `UniXNU/NativeMetal#19`（Metal 3 / Cyberpunk 2077，`cd81`）。`NativeMetal` `feat/a740-bringup` 已提交 7 个 cd80 修复（`21ad27b`..`7164538`，主机测试全过，**Not run on hardware**），正在打包 `cd80-perf-w23`（默认 + `nm-off` 二分变体）。详见“新 Agent 接手速览”第 0 条与文末最新记录。
 
@@ -218,6 +220,29 @@
          - 待用户目视 App Store/Photos。Photos 网格缩略图是之前生成并存在图库里的，坏的那些可能要等 Photos 重新生成才会变好。
          - 基线也有：不是这批 PR 引入的。
          - 基线干净：再在 #20–#60 里二分。
+       - **cd81l 根因定位、修复实施与镜像打包（2026-12-02 04:3x，方案 [`docs/superpowers/plans/2026-12-02-cd81l-rendering-root-causes-fix.md`](docs/superpowers/plans/2026-12-02-cd81l-rendering-root-causes-fix.md)，镜像 Not run on hardware）**：
+         - **上游查重**：同步拉取 `UniXNU/NativeMetal`（`87877ed` 及 PR `#1`–`#60` 含 `#19`/`#30`）、`UniXNU/LLM-Docs`（快进至 `7c08b71`）与 `steelbrain/metal2vulkan` 检索 `nir_lower_indirect_derefs`、`VTMTSComputeFunction`、`SP_CS_NDRANGE_7`、`maxTotalThreadsPerThreadgroup`、`close_current_segment`、`has_stencil_plane`、`_smallSlab`。其中段尾缓存清理与根 BO 跟踪/模板保护已在本地下游 `NativeMetal`（`e7ad916` #63、`93a2c04` #64，后者源于 `UniXNU/NativeMetal#19`）验证但集成计划误判 `#19` 已覆盖而漏移植；其余编译器局部间接数组展开/降级、`SP_CS_NDRANGE_7` 非整组调度与屏障波数上限——**查过，没有**（查过范围同上）。
+         - **三大精确根因与定量证据**：
+           1. **`NativeMetal-integration` 漏移植下游 `e7ad916`（#63）与 `93a2c04`（#64）致段尾/批尾脏缓存行被内核与下段前缀直接失效丢弃**：`ib_writer.cpp` 在 `finish()` 调 `close_current_segment(false)` 零屏障收尾、段间切分仅发 `CP_WAIT_MEM_WRITES`+`WFI`，而紧随其后的内核环 `NativeAdrenoRing.cpp` 末尾立即发 `CCU_INVALIDATE_DEPTH`+`CCU_INVALIDATE_COLOR`，下一段 `ensure_a740_3d_static_init()` 又发 `CCU_INVALIDATE_*`+`CACHE_INVALIDATE7`（UCHE 失效），同时 `nm_v2_buffer_root_token()` 漏解析 `_noCopyRoot`/`_smallSlab`。这同时解释了：① `vt_transfer` 中 `x>=256` 处按 64B 缓存行对齐的 `28,856` 个 `(0,0,0,255)` 未刷出 UCHE 脏行（延时 200 ms 仍丢）；② `iconservicesagent`（`IconRendering` `glassHighlight_v1` 对 `shape_tex` 求 `fwidth` + `clampedPlusL_v1` 叠高光）在共享 `256×256` `CP_BLIT` 掩码的全部 `(128,256]` 尺寸（`130`–`226` px）同归一化坐标 `(0.776, 0.465)` 出现 Activity Monitor 短竖线与 Music 白点（`<=66` px 走 `CP_MEM_TO_MEM` 则 0 条纹）；③ `cd81k` 截屏中活动监视器列表 `16×16 pt`（`32×32 px` = 4 KiB 全驻留 CCU）小图标整块花屏；④ 即使 `cd81k` 绕开 `VTMTSComputeFunction`，App Store / Photos / CoreImage 批尾 `copyFromBuffer:...toTexture:` 或渲染留在 CCU / Blit Cache 的脏行仍会被段尾失效成间断杂色点行。
+           2. **Adreno 740 `MERGEDREGS` 下间接 GPR 数组读取 `mov.u32u32 r_full, r<a0.x + K>` -> 16 位半寄存器别名 `hr` 的 +4 周期延迟冒险（`VTMTSComputeFunction` 品红/绿点行根因）**：`sips` 解码对比确认坏点 100% 仅 `G` 通道出错而 `R`/`B` 完全精确（`x%4==0` 精确 `155`、`x%4==1` 偏置为 `130/131`、`x%4==3` 钳位为 `0` 品红 `(255,0,200)`）。真实 Mesa 反汇编证实：局部 `uint[32] alloca_raw_424` 在 2×3 嵌套循环内间接寻址，因 Mesa `ir3_compiler.c` 未设 `force_indirect_unrolling = nir_var_function_temp` 未展开，落入 `decl_reg`（`r5..r12`）并生成 `mov.u32u32 r1.w, r<a0.x + 20>`；`ir3_delay.c` 按普通 ALU + 半精度跨类 - `cat3 src2` 仅插 4 周期即执行 `G` 通道的 `mad.f16 hr5.w, hc16.w, hr8.w, hr3.z`，在 A740 硅片上读到上一轮残留的 `hr3.z`（`x%4==1` 读到 `x%4==0` 的 `G=155` 致 `-25` 偏移，`x%4==3` 读到上一像素打包低半字 `0x9bff` ≈ `-0.0039` 致 `G` 饱和为 `0`），而 `+7`/`+8` 周期的 `R`/`B` 读到已稳定的 `hr3.z`。
+           3. **非整组 `dispatchThreads:threadsPerThreadgroup:` 越界执行与含屏障计算核波数上限反射**：按 Mesa `tu_dispatch_unaligned`（`tu_cmd_buffer.cc:9986-10004`）利用 `NM_CMD_DISPATCH_COMPUTE` 既有保留高位传递尾组尺寸并编程 `SP_CS_NDRANGE_1/3/5` 与 `SP_CS_NDRANGE_7`（零 ABI 破坏），同时反射 `max_waves` 与 `NM_AIR_REFL_CS_HAS_BARRIER` 限制含工作组屏障核的 `maxTotalThreadsPerThreadgroup`。
+         - **`NativeMetal-integration` 提交（作者 `huanmeng`，零 AI 署名，未推送）**：
+           - `11a1455` `fix(air-to-nir): lower indirect local arrays to SSA and reflect CS occupancy`（前端 `ralloc` 副本开启 `force_indirect_unrolling |= nir_var_function_temp` + `nir_opt_loop_unroll` + 兜底 `nir_lower_indirect_derefs_to_if_else_trees(..., 128)`，暴露 `max_waves` / `NM_AIR_REFL_CS_HAS_BARRIER`，编译器缓存版本升至 `v19-a750r3`）。
+           - `5aae69c` `fix(pm4-a740): clean caches on IB1 close, guard stencil, and emit SP_CS_NDRANGE_7`（IB1 段尾/批尾统一发 `CCU_CLEAN_COLOR/DEPTH` + `CCU_RESOLVE_CLEAN` + `CACHE_FLUSH7` + 等待并预留 24 dwords，SYSMEM pass 内 `MTLFence` 清 CCU，无模板平面关模板，`NM_CMD_DISPATCH_COMPUTE` 支持 `SP_CS_NDRANGE_7` 尾组尺寸）。
+           - `f7736e2` `fix(plan,ffi,objc): plumb unaligned dispatchThreads, root tracking, and GPU VTMTS`（Rust/FFI/ObjC 贯通非整组 `dispatchThreads:`，补齐 `_noCopyRoot`/`_smallSlab` 根 token 跟踪与含屏障 `maxTotalThreadsPerThreadgroup`，移除 `39f82ad` 临时拒绝使 `VTMTSComputeFunction` 恢复走 GPU）。
+         - **主机验证（当回合亲自运行，全部通过）**：
+           - `verify_schemas.py`：4 份 schema / 34 个结构体零隐式填充通过。
+           - `pm4_a740_test` + `compiler_shim_test`（ASan/UBSan）+ C11 头文件检查：全绿（含 IB1 单段/切分段尾清缓存、IB2 零屏障、无模板关模板、非整组 `SP_CS_NDRANGE_1/3/5/7` 单测）。
+           - 真实 Mesa `85fda3b36405` `test_air_v6_unit`（ASan/UBSan）：`failures=0`（含 `v19` 2×3 嵌套循环与动态下标局部数组 `0 a0.x` 及 `max_waves`/`CS_HAS_BARRIER` 测试）。
+           - 真实苹果 `VideoToolbox` 与 `IconRendering`+`RenderBox` 着色器验证：`VTMTSComputeFunction` `m1`（`420f->BGRA`）`a0.x` 由 `22` 降为 **`0`**（`decl_reg=0`），`m2`（`BGRA->BGRA`）`a0.x` 由 `30` 降为 **`0`**（`full` `16->12`，开启 `double_threadsize=1`），全库 6 个计算核 `a0.x=0`；`RenderBox` + `IconRendering` `glassHighlight_v1` 9 组状态链接编译全过。
+           - `cargo test --workspace --exclude runner-tablet --exclude backend-linux-msm`：**90/90** 通过。
+           - 真实 Mesa `run_objc_tests.py`：全项通过（含 `bytesNoCopy`/256B slab 根 token 跟踪与非整组 `dispatchThreads:` PM4 寄存器端到端校验）。
+           - `arm64e-apple-macos27.0` `-O3 -fno-exceptions -Werror` 语法与类型检查（`ib_writer.cpp`、`emitter.cpp`、`ir3_pipeline.cpp`、`air_cache.cpp`、`NativeAdrenoMetalV2.mm`）：全过。
+         - **镜像 `cd81l-perf-w24` 已打包（Not run on hardware）**：
+           - 驱动 `f7736e2bf1f0f8f9dc766a519e925d4ad745380f`，CDHash **`8122065ecf5f658bba8a5a2ae558806b5b5ddcf4`**（已在 `kernel.macho.trustcache` 内），`air_cache_entries 308`（`v19-a750r3`），`objc_sync_imports 0`；复用 `cd78` 内核 `8c69e89f…` 与 Data 种子 `39f9ad3f…`，五项变体参数同 `cd81k`。
+           - 基础载荷 `payload.cd81l-perf-w24-base.img` SHA-256 `880f8135…`，变体载荷 `payload.cd81l-perf-w24.img` SHA-256 `78677aee…`。
+           - 启动镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd81l-perf-w24.img`：`210,907,136` B，SHA-256 **`3ed542650b7d45bad4f9e85dca1c69662446a56e43827ad5fc52e2c990c24efa`**；溯源 `UniXNU/out/provenance/cd81l-perf-w24{,-images}.json`。（OS 镜像构建后已卸载。）
+         - **下一步（待用户当次同意后上机验证 `cd81l-perf-w24`）**：① 跑 `vt_transfer` 与 `sips`（默认直走 GPU `VTMTSComputeFunction`），确认 3 轮 0 漏写、0 品红点行；② 跑 `cs_gridstride` 确认非整组 `dispatchThreads:` 60×15 网格外 85,200 像素保持未写（与 Mac 一致）；③ 用从未缓存过的新图标尺寸（如 `137 pt`/`149 pt`）核验 Activity Monitor 高光短竖线、Music 白点及活动监视器列表 16×16 pt 小图标是否全部干净；④ 目视检查 App Store（新滚动未缓存横幅）与 Photos（新解码原图 vs 旧落盘缩略图，同时观察统一日志是否仍有 `BC7` `mtlFmt=152` 回退影响）。
    - **（cd80c 之前的）下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
    - **（原）下一步**：经用户当次同意 `fastboot boot` 默认变体 → 按计划验收（台前调度、30 s 无黑块、`icon_render.js`、180 步拖窗、120 Hz 基准）→ 若仍有黑块换 `nm-off=0x13f` 变体按位二分；诊断日志里看 `command buffer error` 与 `nm-off kill mask` 两类行。
 
@@ -1755,7 +1780,8 @@
   - `cs_gridstride.m`（网格内建值）
   - 各 `build_*.sh` 出 arm64e、4 KiB 页的二进制，平板和 Mac 都能跑。
   - VideoToolbox 的 metallib 只在会话 scratchpad 里分析过，不入库。
-- **平板当前**：cd81k（`UniXNU/out/flash/boot-v4-payload.bigwin-cd81k-perf-w24.img`，`b4d2dea7…`），2026-12-02 01:01 从内存启动。
+- **平板当前**：cd81k（`UniXNU/out/flash/boot-v4-payload.bigwin-cd81k-perf-w24.img`，`b4d2dea7…`，**On hardware**），2026-12-02 01:01 从内存启动。
+- **2026-12-02 04:3x 根因定位与 `cd81l-perf-w24` 修复打包（Not run on hardware）**：全部根因已定位并修复于 `NativeMetal-integration`（`11a1455` 局部间接数组展开/降级消除 A740 `r<a0.x+K> -> hr` 半精度 +4 周期冒险并恢复 GPU `VTMTSComputeFunction`；`5aae69c` + `f7736e2` 补齐下游 `e7ad916`/`93a2c04` IB1 段尾/批尾 CCU+Blit Cache+UCHE 清理、`_noCopyRoot`/`_smallSlab` 根 token 跟踪、无模板平面关模板及非整组 `dispatchThreads:` `SP_CS_NDRANGE_7` + 屏障波数上限反射），主机全量测试全绿，已打包 `UniXNU/out/flash/boot-v4-payload.bigwin-cd81l-perf-w24.img`（SHA-256 `3ed54265…`，**Not run on hardware**），详见第 0 条末尾“cd81l 根因定位与修复”及方案 [`docs/superpowers/plans/2026-12-02-cd81l-rendering-root-causes-fix.md`](docs/superpowers/plans/2026-12-02-cd81l-rendering-root-causes-fix.md)。
 
 ## 接下来
 
