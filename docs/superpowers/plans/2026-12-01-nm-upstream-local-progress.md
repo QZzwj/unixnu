@@ -168,6 +168,24 @@ C. 性能（要对照 nm04a 重新设计，并补实机数据）：`gmem-unpadde
   5. `scripts/nm-ca-harness/upstream_feature_checks.js`：共享纹理往返与四种 16 位格式清屏，与 Apple M5 参考值对比（B5G6R5 `fc08`、A1BGR5 `fc11`、ABGR4 `f84f`、BGR5A1 `fe08`）。
   6. WindowServer 实时执行线程是否生效（线程调度策略）、Method 21 使用比例（`native_adreno_method_stats`）。
 
+## cd81i 上机结果（2026-12-01 22:39 经用户同意 RAM 启动，On hardware）
+
+- 预检 slot a、retry 5、unbootable no、3969 mV；`boot-sheng.py` 45 s 通过；SSH 地址同上次 m2v（不入库）。
+- 用户退干净后台后跑（数据 `UniXNU/out/nm-perf/cd81i-gpubench/`）：
+  - **nm-gpubench 5 轮 × 60 次（`NM_GPU_TIMESTAMPS=1`）**：5/5 PASS，7 个场景全过，错像素 0。GPU p50 与 cd80d 对比：
+    - 1K 融合 0.151 ms（cd80d 0.150）；
+    - **720p×64 帧缓冲混合 3.85 ms（cd80d 11.01，m2v 11.00）**，推测来自只读缓冲 `CAN_REORDER` 让常量参数缓冲进了 preamble；
+    - 3K 模糊链 5.96 ms（cd80d 5.94）；
+    - 1K 融合墙钟 p95 0.349 ms（cd80d 0.513）。
+  - **新功能检查**：`upstream_feature_checks.js` 共享纹理往返成功；四种 16 位格式清屏的 texel 与 Apple M5 参考值逐个一致（`fc08`/`fc11`/`f84f`/`fe08`）。
+  - **Method 21**：`[adreno methods]` 21 号 16834 次、失败 0；19 号、5 号 0 次，即用户态移植版对 cd78 内核全部走 Method 21。6 号有 237 次非零返回（待与旧镜像对比）。
+  - **WindowServer**：8 个线程优先级 79R。
+  - **驱动日志**：开机至今 emit 失败 0、命令缓冲错误 0（`org.unixnu.nativemetal` 子系统无拒绝记录）。
+  - **icon_render.js**：Music 4 / 活动监视器 15 / Safari 12（cd80c 是 7/16/13）。
+    - 加了 `SAVE_DIR` 和 `SIZE` 后看图：macOS 27 的 Music 图标是白底黑音符，Mac 参考也只有 9 个色桶。
+    - **但用未缓存尺寸（197 pt）新渲染的图标，白底和音符上有散落的白色斑点，Mac 渲染干净**。是移植改动引入还是上游底子本来就有，待比对。
+- 用户目视验收（台前调度、玻璃、黑块）：结果尚未报告。
+
 ## 注意
 
 - 外置盘 `12873` 和 `/Volumes/UniXNUBuild` 在用户换平板插口时断开了，构建镜像前要重新接上并 `hdiutil attach`。PR 的 `cargo` 构建目录放在会话 scratchpad。
