@@ -42,9 +42,9 @@ A. 小修复：
 2. ✅ `reinit-recycled-owned-bos`（65 + 61 的 (a) 部分）→ [#21](https://github.com/UniXNU/NativeMetal/pull/21)，head `ddfac71`。Rust 新测试先红后绿；`cargo test` 79/0；`.mm` 语法检查 0 错 0 警告（上游无 ObjC 测试框架）。
 3. ✅ `ro-write-declarations-as-reads`（68，不含命令缓冲错误日志那段，留给诊断 PR）→ [#22](https://github.com/UniXNU/NativeMetal/pull/22)，head `9730a7c`。`.mm` 语法检查 0/0；实机证据如实写成图标渲染检查与统一日志 0 错误。
 4. ✅ `rebind-vbs-on-raster-state-change`（61 的 (b) 部分）→ [#23](https://github.com/UniXNU/NativeMetal/pull/23)，head `03526a4`。上游核实：`setRenderPipelineState:` 已为同样原因置 VB 脏，三个光栅状态 setter 没有。代码审查发现，无单独实机复现。
-5. `texture-desc-cache-race`（29 里 `_cachedA740DescState` 那一段）
-6. `texture-unmapped-fmt-guard`（44 里 `NM_FMT_NONE` 那几行）
-7. `gmem-clear-srgb`（43 里 R8/RG8 GMEM 清屏 sRGB 与 `u8_unorm` NaN）
+5. ✅ `texture-desc-cache-race`（29 里 `_cachedA740DescState` 那一段，不带 plane1/swizzle 键）→ [#24](https://github.com/UniXNU/NativeMetal/pull/24)，head `c2d1e25`。核实上游所有纹理的 `_res` 都在 alloc 后立即赋值，只发布一次不会过期。`.mm` 语法检查 0/0。
+6. ✅ `texture-unmapped-fmt-guard`（44 里 `NM_FMT_NONE` 那几行）→ [#25](https://github.com/UniXNU/NativeMetal/pull/25)，head `240078e`。上游堆、IOSurface、buffer 路径本来就拒绝，补齐另外三处。`.mm` 语法检查 0/0。
+7. ✅ `gmem-clear-srgb`（43 里 R8/RG8 GMEM 清屏 sRGB 与 `u8_unorm` NaN）→ [#26](https://github.com/UniXNU/NativeMetal/pull/26)，head `b234ca9`。新测试在上游先红（R8 sRGB 断言），只修 sRGB 后 UBSan 报 NaN 转换，两处都修后绿；`cargo test` 78/0。
 8. `bindless-reflected-slot-bounds`（24）
 9. `shared-event-listener-cache`（24）
 10. `fb-fetch-fs-tex-ordering`（60：`SB6_FS_TEX` 放到 `SP_UPDATE_CNTL` 之后、融合缝处关 SDS；不带 A1BGR5）
