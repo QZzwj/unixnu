@@ -111,7 +111,11 @@
      - **基准** `scripts/nm-gpubench/`（`b4c26fb`、`91648c9`）：7 个场景，同一个 arm64e 4 KiB 页 ad-hoc 二进制两套镜像都能跑（放 `/private/tmp`）；`remote_gpubench_runner.sh` 在平板上 nohup 跑多轮，`compare.py` 出对比表。本机 Apple M5 7/7 PASS。与文档的差异见计划 T2。
      - **`cd80d-perf-w23`**：驱动 `NativeMetal` `d9c4841`（= `22076b8` + `NM_GPU_TIMESTAMPS=1` 时命令缓冲首尾读 `CP_ALWAYS_ON_COUNTER`，不设环境变量时行为与 cd80c 相同），CDHash `c15e209d4c0b9e6dda287810da89dd0e2b07f6af`（在 trustcache 内）；内核/种子/变体参数同 cd80c；镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd80d-perf-w23.img`，SHA-256 **`756bc0481dff4e75f1907ca965b39fb3cb318dfb2d0576fbbabaf3b35da587db`**；溯源 `cd80d-perf-w23{,-images}.json`。
      - **`cd80-m2v`**：`UniXNU` 工作树 `UniXNU-m2v-cd80`（分支 `local/m2v-cd80`，本地 main + `upstream/main` + #338 + #346）、`AdrenoMetal` 工作树 `AdrenoMetal-m2v-latest`（分支 `local/m2v-latest-prs-20261201` `b389546` = 上游 main + #79–#84，0096 补丁重排到 0095 之后）；`--gpu-backend m2v`，输出在 `/Volumes/UniXNUBuild/unixnu-out-m2v`；内核/种子/变体参数同 cd80c；镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd80-m2v.img`，SHA-256 **`30f083bb91e04c4f7be6f69bb90292991e681f101fe4bce043c257c3f602c78c`**。构建中碰到的三处问题与处理见计划 T3。
-     - **下一步（每次 `fastboot boot` 先得到用户当次同意）**：先启动 `cd80d`，平板后台退干净后跑 `remote_gpubench_runner.sh`（`NM_GPU_TIMESTAMPS=1` 与不设各 5 轮 × 60 次）；再启动 `cd80-m2v` 跑同样 5 轮；`compare.py` 出表，结果写进 `docs/` 与本条。
+     - **上机结果（On hardware，均经用户当次同意 RAM 启动）**：cd80d 16:47、cd80-m2v 17:17；报告 [`docs/reports/2026-12-01-nm-gpubench-nativemetal-vs-m2v.md`](docs/reports/2026-12-01-nm-gpubench-nativemetal-vs-m2v.md)。
+       - 正确性：NativeMetal 7/7；m2v 6/7，`fetch_blend_order`（单 draw 自重叠的帧缓冲读取混合）每轮错 261,575 px，是上游已记的 m2v 既有差异。
+       - GPU p50（NativeMetal / m2v）：1K 融合 0.150 / 0.256 ms，3K 模糊链 5.94 / 6.22 ms，720p×64 帧缓冲混合 11.01 / 11.00 ms；墙钟三项 NativeMetal 都不慢于 m2v；轮间差 < 2%。
+       - NativeMetal 录制 64 个 draw 的 CPU 时间是 m2v 的 2 倍（0.27 / 0.14 ms），其余两项是 m2v 的 1/3。
+     - **平板当前运行 `cd80-m2v`**（不是日常镜像）；回到 NativeMetal 需再启动 cd80c 或 cd80d（经用户同意）。
    - **（cd80c 之前的）下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
    - **（原）下一步**：经用户当次同意 `fastboot boot` 默认变体 → 按计划验收（台前调度、30 s 无黑块、`icon_render.js`、180 步拖窗、120 Hz 基准）→ 若仍有黑块换 `nm-off=0x13f` 变体按位二分；诊断日志里看 `command buffer error` 与 `nm-off kill mask` 两类行。
 
