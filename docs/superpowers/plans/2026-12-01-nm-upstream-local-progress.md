@@ -45,8 +45,8 @@ A. 小修复：
 5. ✅ `texture-desc-cache-race`（29 里 `_cachedA740DescState` 那一段，不带 plane1/swizzle 键）→ [#24](https://github.com/UniXNU/NativeMetal/pull/24)，head `c2d1e25`。核实上游所有纹理的 `_res` 都在 alloc 后立即赋值，只发布一次不会过期。`.mm` 语法检查 0/0。
 6. ✅ `texture-unmapped-fmt-guard`（44 里 `NM_FMT_NONE` 那几行）→ [#25](https://github.com/UniXNU/NativeMetal/pull/25)，head `240078e`。上游堆、IOSurface、buffer 路径本来就拒绝，补齐另外三处。`.mm` 语法检查 0/0。
 7. ✅ `gmem-clear-srgb`（43 里 R8/RG8 GMEM 清屏 sRGB 与 `u8_unorm` NaN）→ [#26](https://github.com/UniXNU/NativeMetal/pull/26)，head `b234ca9`。新测试在上游先红（R8 sRGB 断言），只修 sRGB 后 UBSan 报 NaN 转换，两处都修后绿；`cargo test` 78/0。
-8. `bindless-reflected-slot-bounds`（24）
-9. `shared-event-listener-cache`（24）
+8. `bindless-reflected-slot-bounds`（24 的反射上界部分；本地后来又被 38、59 改过，`reflectedMaxSlot` 进了 bindless 复用键，帧缓冲读取不再扩到 192..199）。上游切片大小只看已绑定资源的掩码（`_vsTexMaskLo` 等在绑定/解绑时增减），着色器引用但未绑定的槽会读到切片之外。移植要改上游整个 `emitStageBindless`，工作量最大，放到 10 之后。
+9. ✅ `shared-event-listener-cache`（24 的监听器部分）→ [#27](https://github.com/UniXNU/NativeMetal/pull/27)，head `93e1dec`。改用 `os_unfair_lock`（上游没有 `NMV2UnfairLockGuard`）。`.mm` 语法检查 0/0。说明里如实写下游只有内存压力测试覆盖，没有断言缓存本身。
 10. `fb-fetch-fs-tex-ordering`（60：`SB6_FS_TEX` 放到 `SP_UPDATE_CNTL` 之后、融合缝处关 SDS；不带 A1BGR5）
 
 B. 功能与诊断：
@@ -74,7 +74,7 @@ C. 性能（要对照 nm04a 重新设计，并补实机数据）：`gmem-unpadde
 - 已在上游：15、21、56–58。
 - 被上游方案取代：22、23、25、28、32、33；38 的 cpu_tag 同步；51 的 WS 异步提交（与 nm02 内联提交相反）；42 的 Rust slab（nm03 已有 ObjC slab）。
 - 只属于本地：59、67（宽限缓存）、62（二分开关）、61 的 (c) 部分（本地 RT 池）。
-- [ ] LLM-Docs 文档 PR。
+- [x] LLM-Docs 文档 PR → [UniXNU/LLM-Docs#8](https://github.com/UniXNU/LLM-Docs/pull/8)（分支 `docs/native-metal-desktop-fixes-2026-12-01`，工作树 `LLM-Docs-pr-nm-upstreaming`）：`native-metal/TODO_TRACKER.md` 中英文同步，§1 新增根因与 nm-gpubench 对照，§2 表加 `#20`–`#27`（待合并）。`#20`–`#27` 正文都已加“LLM-Docs 进度同步”互链。后续 PR 往这个分支追加提交。
 
 ## 注意
 

@@ -116,6 +116,11 @@
        - GPU p50（NativeMetal / m2v）：1K 融合 0.150 / 0.256 ms，3K 模糊链 5.94 / 6.22 ms，720p×64 帧缓冲混合 11.01 / 11.00 ms；墙钟三项 NativeMetal 都不慢于 m2v；轮间差 < 2%。
        - NativeMetal 录制 64 个 draw 的 CPU 时间是 m2v 的 2 倍（0.27 / 0.14 ms），其余两项是 m2v 的 1/3。
      - **平板当前运行 `cd80-m2v`**（不是日常镜像）；回到 NativeMetal 需再启动 cd80c 或 cd80d（经用户同意）。
+   - **把本地 NativeMetal 进度逐项提给上游（用户 2026-12-01 18:xx：“将本地所有进度一项一项往上合”）**：计划与逐项记录在 [`docs/superpowers/plans/2026-12-01-nm-upstream-local-progress.md`](docs/superpowers/plans/2026-12-01-nm-upstream-local-progress.md)。
+     - 已开 PR（`UniXNU/NativeMetal`，base `feat/a740-bringup`，从 fork `zus12873/NativeMetal` 的 `fix/…` 分支，工作树 `NativeMetal-pr-<主题>`）：#20 单层 UBWC 数组跨距、#21 回收 owned 池纹理重新初始化、#22 只读资源上的声明写当读、#23 光栅状态 setter 重绑顶点缓冲、#24 纹理描述符缓存竞争、#25 拒绝未映射格式、#26 R8/RG8 sRGB GMEM 清屏与 NaN、#27 复用 IOSurface 事件监听器。移植版都未上机。
+     - LLM-Docs：[UniXNU/LLM-Docs#8](https://github.com/UniXNU/LLM-Docs/pull/8)，与上面各 PR 互链。
+     - 另在 `UniXNU/AdrenoMetal#84` 留言说明它的 0096 补丁与 #83 的 0095 冲突（用户同意）。
+     - 下一个：`fb-fetch-fs-tex-ordering`（本地 31dbca3 的顺序部分），再往后按计划 B 组。
    - **（cd80c 之前的）下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
    - **（原）下一步**：经用户当次同意 `fastboot boot` 默认变体 → 按计划验收（台前调度、30 s 无黑块、`icon_render.js`、180 步拖窗、120 Hz 基准）→ 若仍有黑块换 `nm-off=0x13f` 变体按位二分；诊断日志里看 `command buffer error` 与 `nm-off kill mask` 两类行。
 
