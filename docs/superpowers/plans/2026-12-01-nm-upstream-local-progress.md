@@ -134,6 +134,27 @@ C. 性能（要对照 nm04a 重新设计，并补实机数据）：`gmem-unpadde
   3. 上机（每次启动先得到用户同意）跑桌面验收、nm-gpubench 和 Metal 小测试；
   4. 通过后一起推送、开 PR，并往 LLM-Docs #8 追加。
 
+## 集成验证（2026-12-01）
+
+- 集成分支 `local/integration-20261201`（工作树 `NativeMetal-integration`，只在本地），head `f163f51`。由上游 `87877ed` 加 32 次 `--no-ff` 合并（#20–#29 和全部新分支）再加 6 个修补提交组成。`kRevision` 统一为 `v18-a750r3`。
+- 修补提交及其归属（提交 PR 时由两者中后合并的那个分支带上）：
+
+  | 修补提交 | 内容 | 归属分支 |
+  |---|---|---|
+  | `d549a85` | 去掉重复的测试计时辅助函数 | ws-rt-sync（与 lease-cow 配对） |
+  | `d7ea57b` | 函数克隆时复制 `_maxReflectedBindlessSlot` | bindless-reflected-slot-bounds（与 library-spec-cache 配对） |
+  | `7b0de90` | 函数克隆时复制反射参数 | pipeline-reflection（与 library-spec-cache 配对） |
+  | `92fb96d` | 去掉统一日志分支里挡住 `_MTLDevice` 的共享纹理桩 | shared-texture-handle |
+  | `b5b172d` | 统一日志测试的探针改用 `newMTL4CommandQueue` | shared-texture-handle |
+  | `f163f51` | 异步反射和相交处理程序也按调用方 QoS 跑 | async-compile-qos |
+
+- 主机门禁（集成代理跑，我复跑 pm4 和带实 Mesa 的 ObjC 两项，结果一致）：
+  - `verify_schemas` PASS；`cargo test` 89/0（新目录，新增的 11 个 Rust 测试都跑了）；pm4 ASan/UBSan PASS。
+  - `run_objc_tests.py`：沙箱外不带 Mesa 26/0，带 Mesa 27/0。
+  - 实 Mesa `test_air_v6_unit` 26/0；ObjC 语法 0/0；`arm64e` `-O3 -Werror` 编译通过。
+  - 注意：共享纹理的两个交叉问题只在沙箱外跑 ObjC 测试才暴露（沙箱内会 SKIP）。
+- 下一步：用 `NATIVE_METAL_DIR=…/NativeMetal-integration` 构建镜像（复用 cd78 内核、同一 Data 种子与变体参数），上机验证。
+
 ## 注意
 
 - 外置盘 `12873` 和 `/Volumes/UniXNUBuild` 在用户换平板插口时断开了，构建镜像前要重新接上并 `hdiutil attach`。PR 的 `cargo` 构建目录放在会话 scratchpad。
