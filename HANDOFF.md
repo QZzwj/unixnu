@@ -124,6 +124,17 @@
      - 集成分支 `local/integration-20261201` `fb3ad88` 主机门禁全过。
      - 验证镜像 `cd81i-perf-w24`（`237325eb…`）已打包，待用户同意上机。
      - 细节、各分支 head、交叉修补的归属见计划文档。
+     - **cd81i 上机（2026-12-01 22:39，On hardware）**：
+       - 用户目视“没再出现问题”。
+       - nm-gpubench 5/5 PASS，720p×64 帧缓冲混合 GPU 时间 11.0 → 3.85 ms。
+       - 共享纹理往返成功，16 位格式与 Apple M5 逐值一致。
+       - Method 21 16834/0；WindowServer 8 个线程 79R；emit 失败 0。
+       - 未解决：未缓存尺寸新渲染的 Music 图标有散落白点，Mac 干净。来源未二分（用户未选择用 cd80c 比对），提交时作为已知问题写明。
+     - **提交前查重（2026-12-01 23:xx）**：上游新开 PR #30（breezeczz，A750 AAA bringup：Tier 2 bindless、BC1–BC7、Sysmem LRZ 等，+6597/−940）。逐项按内容核对，与我们的各项没有重复：
+       - 它的 `ACCESS_CAN_REORDER` 只作用于新 GlobalAddr 路径上的 `load_global`；我们改的是 SSBO / 常量缓冲读取，两者互补。
+       - 它没改单层 UBWC 数组跨距检查。
+       - `FxHashMap` 与我们的 plan arena 池是不同改动。
+       - 结论：与 #30 只会有文本冲突。
    - **（cd80c 之前的）下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
    - **（原）下一步**：经用户当次同意 `fastboot boot` 默认变体 → 按计划验收（台前调度、30 s 无黑块、`icon_render.js`、180 步拖窗、120 Hz 基准）→ 若仍有黑块换 `nm-off=0x13f` 变体按位二分；诊断日志里看 `command buffer error` 与 `nm-off kill mask` 两类行。
 
