@@ -1,6 +1,8 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-01 14:xx（平板最近一次实机仍是 `cd79-perf-w22`，**On hardware**，有闪黑块、台前调度缩略窗异常、局部异常渲染）。本轮按新计划 [`docs/superpowers/plans/2026-12-01-cd80-cd81-pr19-port.md`](docs/superpowers/plans/2026-12-01-cd80-cd81-pr19-port.md) 推进：先修桌面回归（`cd80-perf-w23`），再移植上游 `UniXNU/NativeMetal#19`（Metal 3 / Cyberpunk 2077，`cd81`）。`NativeMetal` `feat/a740-bringup` 已提交 7 个 cd80 修复（`21ad27b`..`7164538`，主机测试全过，**Not run on hardware**），正在打包 `cd80-perf-w23`（默认 + `nm-off` 二分变体）。详见“新 Agent 接手速览”第 0 条与文末最新记录。
+更新时间：2026-12-02 01:1x（**平板当前 RAM 启动 `cd81k-perf-w24`**：集成驱动 + 4:2:2 拷贝修复 + VideoToolbox `VTMTSComputeFunction` 临时绕开，On hardware）。**未解决：App Store 商品图、Photos 照片有线条，活动监视器小图标异常**。上游基线就有，不是 #20–#60 引入的。4:2:2 拷贝修复与 VTMTS 绕开在工具里都验证有效，但用户目视问题仍在。详见“待解决的新增实机问题记录”第 15 条与第 0 条“cd81i 新问题排查”。NativeMetal #31–#60 与 Adreno740 #33 已提交，待合并。
+
+> 上一版顶部说明：2026-12-01 14:xx（平板最近一次实机仍是 `cd79-perf-w22`，**On hardware**，有闪黑块、台前调度缩略窗异常、局部异常渲染）。本轮按新计划 [`docs/superpowers/plans/2026-12-01-cd80-cd81-pr19-port.md`](docs/superpowers/plans/2026-12-01-cd80-cd81-pr19-port.md) 推进：先修桌面回归（`cd80-perf-w23`），再移植上游 `UniXNU/NativeMetal#19`（Metal 3 / Cyberpunk 2077，`cd81`）。`NativeMetal` `feat/a740-bringup` 已提交 7 个 cd80 修复（`21ad27b`..`7164538`，主机测试全过，**Not run on hardware**），正在打包 `cd80-perf-w23`（默认 + `nm-off` 二分变体）。详见“新 Agent 接手速览”第 0 条与文末最新记录。
 
 > 上一版顶部说明：2026-12-01 10:50（**平板当前已 RAM 启动 `cd79-perf-w22`** [`c24a971b…`，复用 `cd78` 内核 `8c69e89f…` + `UniXNU-sheng` `e0fee8d` 零 `ca-free-wakeup` + `NativeMetal` `83b491d`，**On hardware**，用户当次同意 RAM 启动，`boot-sheng.py` 45s 观察期通过，`fastboot devices=0`，当前局域网 SSH 未扫通]：**用户实机目视反馈仍存在异常渲染、画面闪黑块、台前调度缩略窗口渲染异常**；随即开展 `cd77 (5f85ee60) -> cd79 (83b491d)` 全栈四线只读根因审计［**Track A 内核 `Adreno740` `4eaecdc` + `GopFramebuffer` `5ddf55a` 已独立复核清白**］，精确定位 **三大根因簇 / 5 处 `NativeMetal` 代码缺陷**：① **簇 A（闪黑块与离屏 RT 花屏）**：`A1` `nm04a` `reset_ubwc_flag_plane()` 受 SM8550 单向 IO-Coherency 限制不失效 GPU UCHE（残留 `0x00` 纯黑 Fast-Clear 标志）且未清零压缩像素区；`A2` `gmem_a740.cpp:2159` 非对齐子矩形 `Clear/DontCare` 先发 `BLIT_EVENT_LOAD` 且漏 `CCU_RESOLVE_CLEAN`（Turnip 从不这么做，而是直接精确矩形 `store_cp_blit`）；② **簇 B（台前调度缩略图与 `Music` 图标异常）**：`B1` `nm04a` 新增 14 处 `NM_V2_ERR_INVALID_ARG` 强行中止 `_gpuReadOnly` `IOSurface`（含 `generateMipmapsForTexture:` `:21297`）及自动探测 `PROT_READ` `Assets.car` `bytesNoCopy`；`B2` `cd78` 2.0s `Volatile` `IOSurface` 宽限缓存未重验 `_vmObjectId`；③ **簇 C**：`C1` `emitter.cpp:2389->2940` GMEM Pass 融合回退 SYSMEM 时原地污染 P1 `rp`/`store_action`。已将完整修复设计方案落盘至 [`docs/superpowers/plans/2026-12-01-cd80-black-blocks-stage-manager-plan.md`](docs/superpowers/plans/2026-12-01-cd80-black-blocks-stage-manager-plan.md)（**`cd80-perf-w23`，Not implemented yet**，未修改任何代码仓库），下一步直接按该方案实施并验证 `cd80-perf-w23`。详见“新 Agent 接手速览”第 0 条与文末最新记录。）
 
@@ -1694,6 +1696,66 @@
     - 代码与测试：`AppleKeyStoreState` `31fd30e`、`UniXNU-sheng` `b203323`、`UniXNU` `458aae2`；主机 ASan/UBSan 套件（`test_closed_boundary.py`、`check-aks-diag-export-host.py`）与全套单测通过。
     - 产物：内核 `e93aa279`（XNU `__TEXT` 剩 `3,112 B`），镜像 `boot-v4-payload.bigwin-cd40-oc.img`（`4eb9e4f5`）与 `boot-v4-payload.bigwin-cd40-music.img`（`e98cea79`），**Not run on hardware**。
     - 上机验收步骤（取得用户当次同意后启动 `cd40-music` 或 `cd40-oc`）：① 先读 `sysctl -n kern.unixnu_aks_diag` 基线并跑只读小探针验证 `-3` 回 `0`、`-501` 回 `0xe00002f0`；② 对 `Privacy & Security`、锁屏与 `Resume Data Sync` 严格按 `sudo -k` → 空密码必拒 → 错密码必拒 → 正确密码通过 的顺序测试，每步前后对比 `kern.unixnu_aks_diag`（`selectors:` 与 `recent:`）；③ 改密码后验旧密码必拒、新密码通过，再改回原密码。
+
+### 15. App Store 商品图、Photos 照片上有线条；活动监视器里小图标渲染异常（cd81i 起，2026-12-02 用户报告；**未解决**）
+
+- **现象**（用户目视）：
+  - App Store 商品图、Photos 照片上有成行的线条。
+  - 活动监视器里的小图标渲染异常。
+  - 更早还看到：Music 图标在 IconServices 没缓存过的尺寸重新渲染时有零散白点，Activity Monitor 图标高光处有几道短竖线。
+- **截图特征**（cd81b 上 `screencapture`，SSH 里可用）：线条是很多行里逐像素交替的品红/绿点，其余行正常，像是色度被读错或者残留的旧内存。
+- **跟哪个版本有关**：
+
+  | 镜像 | 驱动 | 线条 | 来源 |
+  |---|---|---|---|
+  | cd80c / cd80d | 下游 | 没有 | 用户说 |
+  | cd81b | 上游 `87877ed` + #31 | 有 | 用户说 |
+  | cd81i | 集成 `fb3ad88` | 有 | 用户报告 |
+  | cd81j | 集成 + 4:2:2 拷贝修复 `924ceb2` | 有 | 用户说 |
+  | cd81k | 集成 + VTMTS 绕开 `39f82ad` | 有 | 用户说“问题仍然存在” |
+
+  所以不是 #20–#60 这批 PR 引入的，上游基线就有；下游驱动没有。
+- **确定的两个缺陷**（都与线条有关联，但修了这两处线条仍在）：
+  1. **4:2:2 纹理的 GPU 拷贝整批失败**：
+     - 拷贝格式表缺 GBGR422/BGRG422，命令缓冲 status 5。
+     - 已修：`fix/a740-ycbcr422-blit-copy` `345544f`，基于上游，未推送。
+     - 实机验证：cd81j 上 `blitctl.js`、`ycbcr422_sample.js` 通过。
+  2. **VideoToolbox 的 YCbCr→RGB 计算核 `VTMTSComputeFunction` 在 GPU 上漏写一部分输出像素**：
+     - 每次漏的位置不同；漏写形状每 8 行一组，像所有线程在同一个错误的循环次数上提前结束。
+     - HEIF 解码（App Store 美术图就是 HEIF）走这个核。平板上用 `sips` 解码同一个文件就复现，Mac 干净。
+     - 下游当时这个核编译失败，VideoToolbox 改走 CPU，所以干净。
+     - 根因未定位；排除项见第 0 条“cd81i 新问题排查”。
+- **临时绕开及结果**：
+  - cd81k 驱动拒绝编译这个核（`NATIVE_METAL_ALLOW_VTMTS=1` 可在单个进程里放开）。
+  - 工具结果：
+    - `vt_transfer` 三次结果一致、没有漏写。
+    - `sips` 解码与 Mac 差 >40 的像素从 8.1% 降到 0.09%，裁剪对比看不到点行。
+    - 统一日志里 `VTDecoderXPCService`、`WallpaperAerialsExtension`、`UURemote` 都记了 “AIR compile refused”，即这些进程确实改走了 CPU。
+  - **但用户目视：App Store/Photos 里问题仍然存在。**
+- **还没弄清的**：为什么工具里干净了，App 里还有线条。可能的原因（都未验证）：
+  - App 内还有别的 GPU 路径。比如 Core Animation 直接显示 YCbCr 的 IOSurface，或者 App Store/Photos 自己的 Metal 代码、Core Image 路径。这些没被 `sips`/`vt_transfer` 覆盖。
+  - 缓存里还是旧的坏图：Photos 的衍生缩略图/预览图存在图库里；App Store 可能还有解码后的图片缓存（`fsCachedData` 里只看到原始 HEIF 和 JSON）。
+  - 线条不止一个来源。
+- **活动监视器小图标**：还没单独查。
+  - 图标在 `iconservicesagent` 里渲染（IconRendering + RenderBox），环境变量进不去（SIP 下不能 kickstart，SSH 里的 `launchctl setenv` 落在别的域）。
+  - 上游基线上图标是另一种坏法：前景填色整层缺失，#22 修。所以白点/竖线在基线上有没有，看不出来。
+  - IconServices 缓存跨开机保留，判断时要用没渲染过的尺寸。
+- **下一步建议**：
+  1. 在 cd81k 上请用户打开 App Store/Photos 时截屏（`screencapture` 可用），确认现在的线条和 cd81b 上的形态是否相同。
+  2. 对 App Store/Photos 进程看统一日志里编译/拒绝了哪些核，以及有没有命令缓冲错误。
+  3. 清掉或绕开 Photos 衍生图缓存后再看。
+  4. 继续用 `NATIVE_METAL_ALLOW_VTMTS=1` + `vt_transfer` 在进程内定位 GPU 漏写的根因。
+- **工具**（`scripts/nm-ca-harness/`）：
+  - `ci_render_compare.js` + `raw_diff.py`（Core Image 链）
+  - `preamble_rebind.js`（只读缓冲/前导）
+  - `ycbcr422_sample.js`（4:2:2 采样与拷贝）
+  - `ca_image_layer.m`（CARenderer 图层）
+  - `vt_transfer.m`（VideoToolbox 420f→BGRA，可加延时）
+  - `cs_iosurface.m`（compute 写 IOSurface）
+  - `cs_gridstride.m`（网格内建值）
+  - 各 `build_*.sh` 出 arm64e、4 KiB 页的二进制，平板和 Mac 都能跑。
+  - VideoToolbox 的 metallib 只在会话 scratchpad 里分析过，不入库。
+- **平板当前**：cd81k（`UniXNU/out/flash/boot-v4-payload.bigwin-cd81k-perf-w24.img`，`b4d2dea7…`），2026-12-02 01:01 从内存启动。
 
 ## 接下来
 
