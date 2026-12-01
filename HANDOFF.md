@@ -81,7 +81,8 @@
      - **驱动文件日志从 cd76/cd77 起就满了**（`runtime-stderr.log` 到 256 KiB 后不再写），所以 cd78–cd80 的问题在文件里都查不到；里面 650 条 `nm_v2_batch_set_graphics_bindless_at failed` 来自 `a634105` 已删的老路径，与现在无关。统一日志（`log show --last 50m --predicate 'subsystem == "org.unixnu.nativemetal"'`，加看门狗）才有本次数据。
      - **本次统一日志的关键发现**：WindowServer 在 50 分钟里有 300 多个命令缓冲区因 `nm_pm4_a740_emit_batch_inprocess status=-12`（`NM_EMIT_ERR_UNSUPPORTED_FEATURE`）整批丢弃（每批 50–160 个 draw、35–92 个 GMEM pass），`iconservicesagent` 也有同类失败；这正对应“窗口内容消失”。`com.apple.WebKit.GPU` 另有几条 IOSurface 导入 `IoKitErr`。−12 共有 61 个返回点，日志没说是哪个。
      - **处理**：`NativeMetal` `1d0f0ee` 给 61 个返回点加上 `file:line`/命令序号记录、在错误信息里输出，并把每个进程前 3 个失败批次连同 emit 配置转储到 `/private/var/tmp/NativeAdrenoMetal.cache/emit-fail-<pid>-<n>.bin`；文件日志满了改为轮转到 `.1`。主机回放工具 `scripts/nm-diag/replay_emit_dump.cpp`（`build_replay.sh` 编译，`aa2672b`）。转储不入库。
-   - **下一步**：用 `1d0f0ee` 打 `cd80b` → 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
+   - **`cd80b-perf-w23` 已打包（Not run on hardware）**：驱动 `1d0f0ee`，CDHash `da830a43936078e35c0a28eec59d4ffe63977b11`（在 trustcache 内），内核/种子同 cd80；镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd80b-perf-w23.img`，SHA-256 **`0ad745e4aebc7f2261b02a812c4d756f6b4ef7a703896a5e1e31be7c086debbb`**（载荷 `e3f3257f…`，五项参数同 cd80）；溯源 `UniXNU/out/provenance/cd80b-perf-w23{,-images}.json`。
+   - **下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
    - **（原）下一步**：经用户当次同意 `fastboot boot` 默认变体 → 按计划验收（台前调度、30 s 无黑块、`icon_render.js`、180 步拖窗、120 Hz 基准）→ 若仍有黑块换 `nm-off=0x13f` 变体按位二分；诊断日志里看 `command buffer error` 与 `nm-off kill mask` 两类行。
 
    > 上一版速览第 0 条（2026-12-01 10:4x）如下：
