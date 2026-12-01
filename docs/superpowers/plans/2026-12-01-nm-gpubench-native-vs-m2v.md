@@ -36,7 +36,7 @@ Date: 2026-12-01
 ## 进度
 
 - [x] T1 `NativeMetal` `d9c4841`：`NM_GPU_TIMESTAMPS=1` 时命令缓冲首尾采样 `CP_ALWAYS_ON_COUNTER`；主机测试 pm4/ObjC 3/3/Rust 104/0 全过（主机后端不执行 GPU 工作，只验证命令与状态）；Not run on hardware。
-- [ ] T2 `scripts/nm-gpubench/`（子代理编写中，先在本机 Apple GPU 验证）。
+- [x] T2 `scripts/nm-gpubench/`（`b4c26fb`）：7 个场景，arm64/arm64e `-Werror` 编译通过，arm64e 4 KiB 页 ad-hoc 签名；本机 Apple M5 `--iters 20` 7/7 PASS（max_err 0），GPU p50：1K 融合 ~0.40 ms、720p×64 fb-fetch ~1.7 ms、3K 模糊链 2.3–3.1 ms（本机忙，跨次抖动）；六个故意出错的变体均报 FAIL。与文档的差异：fb-fetch 改为逐 draw 仿射映射（0.875 衰减 64 次后起始图低于 1 LSB，跳 draw 看不出）；fusion_matrix 的 31×29 渲染区在 Apple GPU 上按 32×32 tile 清/存，halo 允许清色；模糊链多查右下角裁块；boundary 多一个 11×11 blit。Not run on hardware。
 - [~] T3 m2v：`AdrenoMetal` 工作树 `AdrenoMetal-m2v-latest` 分支 `local/m2v-latest-prs-20261201` = `53f8319`（`origin/main` `a4f768f` + #80–#83 + #79 + #84，#84 与 #83 在 `bridge/NativeMetalObjects.rs` 测试模块处冲突，保留两边）；`UniXNU` 工作树 `UniXNU-m2v-cd80` 分支 `local/m2v-cd80` = `20a8891`（本地 main `2dcc8f2` + `upstream/main` `4765758` + #338（含 #335–#337）+ #346；`Adreno740`/`GopFramebuffer`/`DarwinBoot` 保留本地版本（前两者已包含上游 #32/#13），桥接脚本与 `adreno-compiler-inputs.json` 取上游，补丁列表 0001–0014 + 0090–0096 共 21 个均存在）。输出目录用隔离的 `/Volumes/UniXNUBuild/unixnu-out-m2v`，其中内核换成 cd78 `8c69e89f…`（原 cd70 内核改名 `.cd70-f1f4139e`），Data 种子与固件和主线相同。
   - 第一次构建失败：#84 的 `0096-consumer-worker-start.patch` 与 #83 的 0093/0095 都改 `metal2vulkan-runtime/src/device.rs` 的 `Core` 结构体，按顺序 `git apply` 不上（两个 PR 各自基于 main）。在 0001–0095 应用后的树上 `git apply -3` 无冲突，据此重新生成 0096（AdrenoMetal `b389546`），21 个补丁按序 `git apply --cached` 全过；UniXNU 分支 `9889090` 改指向它。重新构建中。
 - [ ] T4 上机对比。
