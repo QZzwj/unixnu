@@ -162,7 +162,13 @@
        - **统一日志**（平板上 zsh 的 `log` 是内建命令，要用 `/usr/bin/log`）：
          - Photos 申请 4080 宽 BC7 纹理（`mtlFmt=152`）返回 nil。上游基线没有 BC1–BC7（留给 #19/#30），下游有。这可能和 Photos 的线条有关，未验证。
          - App Store 和 iconservicesagent 只有 `MTLBinaryArchive is unsupported`（退回现场编译，无害）。
-       - **下一步**：对照镜像 `cd81b-upstream-base`（上游 `87877ed` + #31 构建修复，其余同 cd81i）正在构建，经用户当次同意后上机，在新尺寸渲染图标、看 Photos/App Store。
+       - 用户说 cd80c/cd80d（下游驱动）上这几处没出现过。
+       - **对照镜像 `cd81b-upstream-base` 已打包（Not run on hardware）**：
+         - 驱动 `e73e76d`（上游 `87877ed` + #31），CDHash `ddc122ca533ebf3b7cacfbaa93235b0af29f6d94`（在 trustcache 内）。
+         - 内核（`8c69e89f…`，密封后 `25faab1f…`）、Data 种子 `39f9ad3f…`、五项变体参数都与 cd81i 相同，只有驱动和 trustcache 不同。
+         - 镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd81b-upstream-base.img`，SHA-256 `086c3f2864d9cf659b95240b2d839c77002fd0ebcf9391fae76c0e1cedc86bf7`；溯源 `cd81b-upstream-base{,-images}.json`。
+         - 构建时运行时脚本在外置盘上挂 OS 镜像报 Permission denied；先把 `141-22233-021.dmg` 只读挂到 `/tmp/unixnu-os-26C5035r`（脚本会复用），构建后已卸载。
+       - **下一步**：经用户当次同意上机，在新尺寸渲染图标、看 Photos/App Store。注意 IconServices 缓存跨开机保留，cd81i 下渲染过的尺寸会直接出旧图；Photos 网格缩略图也可能是旧的。
          - 基线也有：不是这批 PR 引入的。
          - 基线干净：再在 #20–#60 里二分。
    - **（cd80c 之前的）下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
