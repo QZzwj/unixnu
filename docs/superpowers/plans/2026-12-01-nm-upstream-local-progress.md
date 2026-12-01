@@ -61,10 +61,10 @@ B. 功能与诊断：
 11. ✅ `gpu-cb-timestamps`（71）+ nm-gpubench 工具 → [#28](https://github.com/UniXNU/NativeMetal/pull/28)，head `5eb8133`（两个提交：`491bc9f` 时间戳，`5eb8133` `tools/nm-gpubench`，README 去掉沙箱工具名、加 SPDX）。核实上游 emitter 已把 `NM_CMD_WRITE_TIMESTAMP` 降为 `CP_REG_TO_MEM`。FFI 新测试先编译失败后通过；`cargo test` 79/0；`.mm` 语法检查 0/0；基准在本机 7/7。LLM-Docs #8 已追加 #28 行。
 12. ✅ `emit-failure-diagnostics`（69）+ 回放工具 → [#29](https://github.com/UniXNU/NativeMetal/pull/29)，head `5713f75`（`44d4e74` pm4+ffi，上游 57 处返回点全包；`5713f75` `tools/nm-emit-replay`）。转储头改为 `NMEMITF2`（多存 `chip_id`，上游支持 A750），回放工具兼容 `NMEMITF1`。不带本地诊断日志轮转（上游日志设计不同，需 `NATIVE_METAL_DIAG_LOG`）。pm4 测试覆盖 descriptors/sysmem_3d 两处记录与清除；`cargo test` 78/0。下游转储因 CommandBatch 布局不同在上游被校验拒绝（-1），已在 PR 说明。
 13. `linked-functions-groups`（35）
-14. `air-sibling-visible-functions`（36 + 37 的 Itanium 名字；不带 exact-math 改动）
-15. `air-sccp-fc-pruning`（39）
-16. `air-mesa-init-lock`（37 的锁；不带 NIR pass 裁剪和 mediump 回退）
-17. `air-resource-array-args`（26 + 48 的 opaque-ptr 保护）
+14. 🟡 `air-sibling-visible-functions` → 分支 `fix/air-sibling-visible-functions` `0d3c900`（36 兄弟 MTLB 解析与缓存键 + 37 Itanium/特化名；`kRevision` `v14-a750r3`）。实 Mesa `test_air_v6_unit` 19 过 / 1 败（败的是上游既有的过时测试，见 27）。
+15. 🟡 `air-sccp-fc-pruning` → `fix/air-sccp-fc-pruning` `69bc240`（叠在 14 上；`v15`）。**收益比计划窄**：上游 `883de8f` 已能在环路区折叠常量分支，39 原有测试在上游就能过。真正的缺口只有“函数常量经环路 PHI 才到达死调用守卫”（新测试 #4，上游 -9）和错误信息字段，代价约 550 行。**提交前请用户定是否要。**
+16. ⛔ `air-mesa-init-lock`：不提。Mesa 85fda3b 的 glsl 类型单例、`ir3_compiler_create` 全局初始化、Darwin `simple_mtx` 都已线程安全；上游每设备只建一个编译器。8 线程约 3.1 万次创建/销毁 + 62 次并发真编译，ASan/UBSan 0 失败。
+17. 🟡 `air-resource-array-args` → `fix/air-resource-array-args` `c593ebb`（26 原样 + 48 的 `is_opaque_ptr` 保护；`v16`）。上游 a–d 子测试红；没有保护时 opaque 指针测试 ASan 栈溢出。我复跑实 Mesa 19 过 / 1 既有失败。
 18. 🟡 `packed16-pixel-formats`（2 的格式部分 + 60 的 A1BGR5）：本地已提交未推送，分支 `feat/packed16-pixel-formats` `d20c9a8`。
     - `384ed96`：B5G6R5/A1BGR5/ABGR4/BGR5A1（schema 40–43），线性 A1BGR5 按 Mesa 采样为 `FMT6_1_5_5_5_UNORM`+WXYZ，GMEM 帧缓冲读取描述符为 `FMT6_5_5_5_1_UNORM`（未在实机验证）。
     - `d20c9a8`：上游已有格式的清屏打包（RGB9E5 按 Mesa `float3_to_rgb9e5`，SNORM16），原来 GMEM 清成 0。
@@ -77,7 +77,10 @@ B. 功能与诊断：
 23. `library-spec-cache`（38 的缓存部分）
 24. `binary-archive-imagefilter-spi`（3 的其余部分）
 25. `coreimage-stitch-declared-constants`（5 + 6；先确认上游确实会错拼）
-26. `air-fc-manifest`（48 的其余部分）
+26. 🟡 `air-fc-manifest` → `feat/air-fc-manifest` `1412be3`（叠在 14 上，共用夹具）。`--fc-manifest` / `NM_AIR_FC_MANIFEST` 与可选的 `NM_AIR_HARVEST_FC_LOG`（记录只含 slice SHA、函数名、FC 字节，测试断言无 `/`，0600 + CLOEXEC）；去掉了默认自动加载 `fc_seed_manifest.json`。端到端：采集 → 预编译 → 运行时命中 hit=1。
+
+27. 🟡（新增）`air-null-const-load-test` → `test/air-null-const-load-expectation` `af3437c`。上游 `test_air_v6_unit` 本身 17 过 / 1 败：16c 仍期待旧的“invalid pointer”报错，而 `883de8f`/`60f4f9f` 已有意把常量空指针读写当成零/空操作。改测试期望后上游 18/0。
+28. 🟡 性能项 30 `air-readonly-ssbo-half2` → `perf/air-readonly-ssbo-half2` `052f9f1`（`v17`）。只带只读缓冲 `ACCESS_CAN_REORDER`：constant 地址空间总是；device 只读缓冲仅在着色器没有任何缓冲/图像写或原子操作时。half2 部分在上游生成的 IR3 与原来相同，未带。主机 IR3 对比：大常量缓冲 2×`ldib` → preamble `stc` + `isam.v`；纯读片元着色器 5×`ldib` → 1×`isam.v`，nop 34 → 12。性能要实机数据。
 
 C. 性能（要对照 nm04a 重新设计，并补实机数据）：`gmem-unpadded-linear-rt`（27+66）、`onedraw-sysmem-fastpath`（31+34）、`gmem-scissor-clip`（52）、`pm4-state-elision`（46）、`pm4-zero-alloc`（43 其余）、Rust（42 其余，先要 Adreno740 Method 21 内核 PR；45；53）、ObjC（47）、`air-readonly-ssbo-half2`（30，去掉 fast-math、保留 fsync）、`ws-rt-sync`（54+55，先过许可审查）。
 
