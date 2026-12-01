@@ -56,7 +56,7 @@
 
 ## 新 Agent 接手速览（先读这段）
 
-0. **当前状态（2026-12-01 14:xx，以本条为准；下面是更早的记录）**
+0. **当前状态（2026-12-01 16:xx，以本条为准；下面是更早的记录）**
    - **计划**：[`docs/superpowers/plans/2026-12-01-cd80-cd81-pr19-port.md`](docs/superpowers/plans/2026-12-01-cd80-cd81-pr19-port.md)（文末有逐项进度）。用户 2026-12-01 定：先修桌面回归（`cd80`），再移植 PR #19 的 Metal 3 能力（`cd81`）；本轮不上 2077（可见内存 9.44 GiB，低于官方 16 GB），用小型 Metal 3 测试验证。
    - **上游查重（2026-12-01 12:xx）**：`UniXNU/NativeMetal` 分支仍 `87877ed`；新开 PR **#19**（breezeczz，基于 `87877ed`，4 个提交，在 SM8650/A750 上跑 2077），已拉成本地 ref `upstream/pr/19`；`UniXNU/LLM-Docs` 仍 `41d2ec4`（#3–#7 为 m2v/Genshin 文档）；`UniXNU/UniXNU` `4765758`；`steelbrain/metal2vulkan` 无相关 PR。本地 `feat/a740-bringup` 与上游分叉（超前 64 / 落后 54），只能逐项移植。
    - **`NativeMetal` 本轮提交（作者 `huanmeng`，零 AI 署名，未推送）**：
@@ -106,7 +106,13 @@
      - **抖动来源（同日 15:31 拆分计时，2 轮 × 30 次）**：每次迭代“提交前 CPU 时间”≈ 总时间（模糊 7.2–11.2 ms、混合 16.4–17.7 ms P50），提交→完成只有 0.04–0.36 ms——这套 JXA 微基准测的几乎全是 CPU 侧（JXA 桥 + CoreImage 现场建图 + 驱动录制；nm02 内联提交让 GPU 在录制期间就开始执行）。两轮里都在第 ~12 次出现阶跃（混合 12.5→18.5 ms、20.5→16.5 ms），像 CPU 大小核迁移/调频切换；测试时后台还有 `XProtectRemediatorPirrit` 占 99% CPU。所以抖动不是 GPU 抖动，这套数字也不能和 Obs5Bench（文档里模糊 2.26 ms，GPU 占主导）比。`GPUStartTime/GPUEndTime` 在驱动里是 CPU 提交/观察到完成的时刻，不是 GPU 时间戳。
      - **Obs5Bench 是否开源（2026-12-01 15:3x 查过）**：GitHub 全站代码搜索只有引用，没有源码——`UniXNU/UniXNU` `patches/mesa/turnip-phase1-observation.patch` 与 `UniXNU/AdrenoMetal` `bridge/patches/0002-runtime-obs5-correlation-and-fusion.patch`、`NativeAdrenoMetalPlugin.mm` 只按进程名 `Obs5Bench` / 环境变量 `SHENG_PHASE1_OUT` 识别观测角色；`filename:Obs5Bench.mm` 无结果；UniXNU 组织 36 个公开仓库都没有。LLM-Docs `reviews/NM03_AUDIT_AND_NM04_PLAN.md` 引用了 `Obs5Bench.mm:1024-1146`；`NativeMetal` 的 `gpu-debug-harness` 分支（`GpuDebugRunner.mm`，另一套验证程序）README 写明它与 `PATCH/bot-debug` 分开——Obs5Bench 应在上游维护者本地的 `UniXNU-build/PATCH/bot-debug` 里，未公开。
      - 可直接引用的同口径数据：LLM-Docs `native-metal/NATIVE_METAL_BRINGUP_REPORT_2026-11-30.md` §3.1 有上游 NativeMetal `nm01`–`nm04a` 跑 Obs5Bench 的结果（`nm04a`：模糊链 `2.373 ms` vs m2v `2.256`、`fetch_blend_heavy` `2.474` vs `5.424`、`pass_fusion_plain_1k` `0.249` vs `0.372`、`liquid_glass_drag` `35.98 fps`、`window_drag` `11.82 fps`、Wired 起始 `1207 MiB`），那是上游 8 GiB 机器上的 `nm04a`，不是我们的 `cd80c`。
-   - **下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
+   - **NativeMetal vs 最新 m2v 对比测分（2026-12-01 16:xx，计划 [`docs/superpowers/plans/2026-12-01-nm-gpubench-native-vs-m2v.md`](docs/superpowers/plans/2026-12-01-nm-gpubench-native-vs-m2v.md)，镜像均 Not run on hardware）**：
+     - 用户要求：按 LLM-Docs `M2V_REFERENCE_BASELINE.md` 的场景定义自写基准（Obs5Bench 未开源），原生 ObjC++ + Metal、管线预建、配合驱动 GPU 时间戳；再构建一个 m2v 最新进度镜像，两套 GPU 各跑一遍。m2v 版本用户选“上游 main + 全部开放 PR”。
+     - **基准** `scripts/nm-gpubench/`（`b4c26fb`、`91648c9`）：7 个场景，同一个 arm64e 4 KiB 页 ad-hoc 二进制两套镜像都能跑（放 `/private/tmp`）；`remote_gpubench_runner.sh` 在平板上 nohup 跑多轮，`compare.py` 出对比表。本机 Apple M5 7/7 PASS。与文档的差异见计划 T2。
+     - **`cd80d-perf-w23`**：驱动 `NativeMetal` `d9c4841`（= `22076b8` + `NM_GPU_TIMESTAMPS=1` 时命令缓冲首尾读 `CP_ALWAYS_ON_COUNTER`，不设环境变量时行为与 cd80c 相同），CDHash `c15e209d4c0b9e6dda287810da89dd0e2b07f6af`（在 trustcache 内）；内核/种子/变体参数同 cd80c；镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd80d-perf-w23.img`，SHA-256 **`756bc0481dff4e75f1907ca965b39fb3cb318dfb2d0576fbbabaf3b35da587db`**；溯源 `cd80d-perf-w23{,-images}.json`。
+     - **`cd80-m2v`**：`UniXNU` 工作树 `UniXNU-m2v-cd80`（分支 `local/m2v-cd80`，本地 main + `upstream/main` + #338 + #346）、`AdrenoMetal` 工作树 `AdrenoMetal-m2v-latest`（分支 `local/m2v-latest-prs-20261201` `b389546` = 上游 main + #79–#84，0096 补丁重排到 0095 之后）；`--gpu-backend m2v`，输出在 `/Volumes/UniXNUBuild/unixnu-out-m2v`；内核/种子/变体参数同 cd80c；镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd80-m2v.img`，SHA-256 **`30f083bb91e04c4f7be6f69bb90292991e681f101fe4bce043c257c3f602c78c`**。构建中碰到的三处问题与处理见计划 T3。
+     - **下一步（每次 `fastboot boot` 先得到用户当次同意）**：先启动 `cd80d`，平板后台退干净后跑 `remote_gpubench_runner.sh`（`NM_GPU_TIMESTAMPS=1` 与不设各 5 轮 × 60 次）；再启动 `cd80-m2v` 跑同样 5 轮；`compare.py` 出表，结果写进 `docs/` 与本条。
+   - **（cd80c 之前的）下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
    - **（原）下一步**：经用户当次同意 `fastboot boot` 默认变体 → 按计划验收（台前调度、30 s 无黑块、`icon_render.js`、180 步拖窗、120 Hz 基准）→ 若仍有黑块换 `nm-off=0x13f` 变体按位二分；诊断日志里看 `command buffer error` 与 `nm-off kill mask` 两类行。
 
    > 上一版速览第 0 条（2026-12-01 10:4x）如下：
