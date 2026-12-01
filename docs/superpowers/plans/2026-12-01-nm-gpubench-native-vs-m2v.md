@@ -1,0 +1,34 @@
+# 计划：自写 Obs5Bench 风格 GPU 基准（nm-gpubench），在 NativeMetal 与最新 m2v 上对比测分
+
+Date: 2026-12-01
+用户要求（原话要点）：按 LLM-Docs `M2V_REFERENCE_BASELINE.md` 的场景定义自己重写一个基准（1K 4-pass 融合、720p×64 帧缓冲混合、3K 7-pass×60 模糊链、8 组 64×64 融合矩阵、越界哨兵、混合顺序），原生 ObjC++ + Metal，管线提前建好，配合驱动新加的 GPU 时间戳计时；再构建一个 m2v 最新进度的镜像，两套 GPU 各跑一遍出分。m2v 版本：用户选“上游 main + 全部开放 PR”。
+
+## 已确认的前提（2026-12-01）
+
+- Obs5Bench 未开源（见 HANDOFF 当日记录），只能按文档描述重写；数字只能接近上游，不会完全一致。
+- **平板能直接跑本地编译、ad-hoc 签名（`codesign --pagesize 4096`）的 arm64e / arm64 程序**，并能加载 NativeMetal 驱动（`/private/tmp/nmprobe` 实测 `device=Qualcomm Adreno 740 (NativeMetal V2)`）。基准不用进镜像 trustcache，两套镜像跑同一个二进制。
+- m2v 的 `GPUStartTime/GPUEndTime` 是真实 GPU 时间：metal2vulkan 在命令缓冲首尾各写一个 Vulkan 时间戳（`vkCmdWriteTimestamp2`），Turnip 底层读 `CP_ALWAYS_ON_COUNTER`（19.2 MHz，`tu_device.cc:1146`）。
+- NativeMetal 的 `GPUStartTime/GPUEndTime` 目前是 CPU 提交/观察到完成的时刻；PM4 层已有 `NM_CMD_WRITE_TIMESTAMP`（`CP_REG_TO_MEM` 读 `CP_ALWAYS_ON_COUNTER`），planner 有 `write_timestamp`，缺 FFI 与运行时接入。
+
+## 任务
+
+### T1 NativeMetal：可选的真实 GPU 时间戳（`NM_GPU_TIMESTAMPS=1`）
+- 只在设置了环境变量的进程里启用，WindowServer 等系统进程不受影响。
+- FFI 新增 `nm_v2_batch_write_timestamp(batch, tok…, offset)`。
+- 运行时：设备级一块共享时间戳 BO（槽位环）；命令缓冲创建时在首个 batch 开头写起始时间戳，`commit` 时在最后一个 batch 末尾先等 GPU 空闲再写结束时间戳；完成时读两值，`GPUEndTime` = 观察到完成的主机时刻，`GPUStartTime` = `GPUEndTime − (end−start)/19.2 MHz`（与 m2v 一样保证跨度是 GPU 自己的跨度）。
+- 主机测试：开关打开时 batch 里出现两条时间戳命令与等待；关闭时与现在完全一致。
+- 产出镜像 `cd80d`（= cd80c + T1），内核/种子不变。
+
+### T2 基准程序 `scripts/nm-gpubench/`（ObjC++，arm64e，ad-hoc 4K 签名）
+- 场景（按文档 §2.2 定义）：`pass_fusion_plain_1k`、`fetch_blend_heavy`（1280×720×64 draw，帧缓冲读取）、`blur_chain_offscreen`（3048×2032，7 pass，迭代 60 次）、`pass_fusion_matrix`（8 组 64×64，逐像素比对）、`optc_boundary_sentinel` / `optc_rt_sentinel`（越界哨兵与金丝雀字节）、`fetch_blend_order`（单 draw 自重叠的混合顺序错像素数）。
+- 每场景：预热后 N 次，每次一个命令缓冲；记 GPU 时间（`GPUEndTime − GPUStartTime`）与墙钟（提交→完成）P50/P95/P99；正确性项给错像素数。输出 JSON。
+- 先在本机（Apple GPU）跑通作参照，再上平板。
+
+### T3 m2v 最新进度镜像 `cd80-m2v`
+- AdrenoMetal：从上游 main（`a4f768f6`）合入开放 PR #79–#84，放在本地分支 `local/m2v-latest-prs-20261201`。
+- UniXNU：在独立工作树里从本地 `main` 合入 #338（含 #335–#337）与 #346，`drivers/AdrenoMetal` 指向上面的合并结果。
+- `--gpu-backend m2v` 构建，复用 cd78 内核与同一 Data 种子，保证两套镜像只差 GPU 用户态。
+
+### T4 上机对比（每次 `fastboot boot` 先得到用户当次同意）
+- 两套镜像各启动一次，后台清干净后跑 `nm-gpubench`（每项多轮取中位数），并复跑既有 JXA 微基准与静止遥测作补充。
+- 结果按“主机测试 / 单独编译 / 上机”分开写进 HANDOFF，对比表另存 `docs/`。
