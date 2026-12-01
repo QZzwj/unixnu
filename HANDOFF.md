@@ -168,7 +168,22 @@
          - 内核（`8c69e89f…`，密封后 `25faab1f…`）、Data 种子 `39f9ad3f…`、五项变体参数都与 cd81i 相同，只有驱动和 trustcache 不同。
          - 镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd81b-upstream-base.img`，SHA-256 `086c3f2864d9cf659b95240b2d839c77002fd0ebcf9391fae76c0e1cedc86bf7`；溯源 `cd81b-upstream-base{,-images}.json`。
          - 构建时运行时脚本在外置盘上挂 OS 镜像报 Permission denied；先把 `141-22233-021.dmg` 只读挂到 `/tmp/unixnu-os-26C5035r`（脚本会复用），构建后已卸载。
-       - **下一步**：经用户当次同意上机，在新尺寸渲染图标、看 Photos/App Store。注意 IconServices 缓存跨开机保留，cd81i 下渲染过的尺寸会直接出旧图；Photos 网格缩略图也可能是旧的。
+       - **cd81b 上机（2026-12-02 00:05，On hardware，用户说“进fastboot了”后 RAM 启动）**：
+         - 预检 slot a、retry 5、unbootable no、4396 mV。
+         - 在用驱动 `/Library/GPUBundles/NativeAdrenoMetal.bundle` CDHash `ddc122ca…`，确为基线。
+         - **用户：Photos/App Store 的线条“这一版也有”**，所以不是这批 PR 引入的；下游 cd80c/cd80d 没有。
+         - 截图（`screencapture` 在 SSH 里可用）放大后看到：App Store 横幅图里很多行是逐像素交替的品红/绿点，其余行正常，是色度被读错的特征。
+         - 基线上新尺寸渲染的图标是另一种坏法：前景填色整层缺失（Music 1 色桶），即 #22 修的那个已知问题。所以 cd81i 的白点/竖线在基线上有没有，从这里看不出。
+       - **定位到一个确定的上游缺陷：4:2:2 纹理的 GPU 拷贝整批失败**（新脚本 `ycbcr422_sample.js`、`ca_image_layer.m`）：
+         - 采样本身没问题：GBGR422/BGRG422（MTLPixelFormat 240/241）`replaceRegion` 后采样，通道与 Apple M5 一致。唯一差别是 Adreno 在像素对之间不插值色度，差 ≤10。
+         - 进程内用 CARenderer 合成 JPEG/HEIC 图层，与 Mac 一致（最大差 24–27，来自缩放，超阈值 3 个像素）。
+         - **但 `copyFromBuffer:…toTexture:` 到 4:2:2 纹理，命令缓冲直接失败（status 5，`wrc=-4 nm_v2_batch_commit failed`）**。RGBA8/BGRA8/RG8 都成功，Mac 全部成功。
+         - 根因：`emitter.cpp` 的拷贝格式表 `map_pixel_format`/`pixel_format_bpp` 没有 4:2:2，返回 `UNSUPPORTED_FEATURE`，整批丢弃。纹理描述符那边是上游 A750 bring-up（`557a44f`/`889869a`/`768806b`）加的 4:2:2，拷贝这边没跟上。下游根本不支持 4:2:2 纹理（建纹理返回 nil），应用会走别的格式，所以下游干净。
+         - 查重：上游 `feat/a740-bringup` `87877ed`、`main`、PR #19、PR #30 的 emitter 都没有 4:2:2；`gh search prs` 搜 "422"/"YCbCr" 无结果。
+         - **修复** `fix/a740-ycbcr422-blit-copy` `345544f`（工作树 `NativeMetal-pr-ycbcr422-blit`，基于上游）：拷贝时 4:2:2 按 `FMT6_8_8_UNORM`、每像素 2 字节原样搬（Turnip 的 4:2:2 图像总是线性，`tiling_possible()` 为假），只用于两种拷贝，清屏和 mipmap 不变。
+         - 新测试 `test_ycbcr422_blit_copies_are_raw_16bit` 在上游代码上失败、修改后通过；`pm4_a740_test` ASan/UBSan 全过；`verify_schemas` PASS；arm64e `-O3 -Werror` 编译 `emitter.cpp` 通过。Not run on hardware。
+         - 线条是不是就是这个原因还没证实：需要上机看修复后 App Store/Photos 是否干净。
+       - **验证镜像 `cd81j-perf-w24` 构建中**：集成分支 `924ceb2` = cd81i（`fb3ad88`）+ 上面的修复。合并时与 #34 在 `pixel_format_bpp` 的 `return 2u` 列表有文本冲突，两边都保留。合并后 pm4 测试全过。
          - 基线也有：不是这批 PR 引入的。
          - 基线干净：再在 #20–#60 里二分。
    - **（cd80c 之前的）下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
