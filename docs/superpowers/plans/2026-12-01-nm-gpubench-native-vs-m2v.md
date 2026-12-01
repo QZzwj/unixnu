@@ -32,3 +32,10 @@ Date: 2026-12-01
 ### T4 上机对比（每次 `fastboot boot` 先得到用户当次同意）
 - 两套镜像各启动一次，后台清干净后跑 `nm-gpubench`（每项多轮取中位数），并复跑既有 JXA 微基准与静止遥测作补充。
 - 结果按“主机测试 / 单独编译 / 上机”分开写进 HANDOFF，对比表另存 `docs/`。
+
+## 进度
+
+- [x] T1 `NativeMetal` `d9c4841`：`NM_GPU_TIMESTAMPS=1` 时命令缓冲首尾采样 `CP_ALWAYS_ON_COUNTER`；主机测试 pm4/ObjC 3/3/Rust 104/0 全过（主机后端不执行 GPU 工作，只验证命令与状态）；Not run on hardware。
+- [ ] T2 `scripts/nm-gpubench/`（子代理编写中，先在本机 Apple GPU 验证）。
+- [~] T3 m2v：`AdrenoMetal` 工作树 `AdrenoMetal-m2v-latest` 分支 `local/m2v-latest-prs-20261201` = `53f8319`（`origin/main` `a4f768f` + #80–#83 + #79 + #84，#84 与 #83 在 `bridge/NativeMetalObjects.rs` 测试模块处冲突，保留两边）；`UniXNU` 工作树 `UniXNU-m2v-cd80` 分支 `local/m2v-cd80` = `20a8891`（本地 main `2dcc8f2` + `upstream/main` `4765758` + #338（含 #335–#337）+ #346；`Adreno740`/`GopFramebuffer`/`DarwinBoot` 保留本地版本（前两者已包含上游 #32/#13），桥接脚本与 `adreno-compiler-inputs.json` 取上游，补丁列表 0001–0014 + 0090–0096 共 21 个均存在）。输出目录用隔离的 `/Volumes/UniXNUBuild/unixnu-out-m2v`，其中内核换成 cd78 `8c69e89f…`（原 cd70 内核改名 `.cd70-f1f4139e`），Data 种子与固件和主线相同。构建中。
+- [ ] T4 上机对比。
