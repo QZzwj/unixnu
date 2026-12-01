@@ -42,4 +42,17 @@ Date: 2026-12-01
   - 第二次失败：Mesa 校验 `Recorded Mesa patch sequence differs: turnip-darwin-fence-watcher-qos.patch`。不是冲突：`.cache/mesa-work` 与 cd70-m2v 同一 Mesa 提交，不算 fresh，还停在旧的 35 个补丁。备份其 diff 后复位，36 个补丁从干净源码按序全过。
   - 第三次失败：插件编译 `cannot use '@try' with Objective-C exceptions disabled`。本地 main 的 `837be21` 给插件加了 `-fno-objc-exceptions`，只适用于 NativeMetal 侧；cd70-m2v 当时把 `build-adreno-metal-plugin.py`、`check-turnip-darwin-host.py`、`turnip-darwin-timeline-wait-many.patch` 换回上游版本，这次照做（`fdfda0d`），Mesa 复位重打。
   - **构建通过**（2026-12-01 16:13）。payload 基础启动参数与 cd80c 逐项相同，密封内核 `25faab1f…`、Data 种子 `39f9ad3f…` 相同；ADT 只差 `chosen/random-seed`。变体参数同 cd80c（`enable-jobs=com.openssh.sshd gpu-owned-coherent=1 vsync-fixed=1 gpu-dcvs-min=8 phase1-obs=1`）。镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd80-m2v.img`（210,907,136 B），SHA-256 **`30f083bb91e04c4f7be6f69bb90292991e681f101fe4bce043c257c3f602c78c`**，`bootimg-contents.py --payload` 一致；溯源 `cd80-m2v.json`、`cd80-m2v-images.json`。Not run on hardware。
-- [ ] T4 上机对比。
+- [~] T4 上机对比。
+  - **cd80d（2026-12-01 16:47 经用户同意 RAM 启动，On hardware）**：预检 slot a、retry 5、unbootable no、4024 mV；`boot-sheng.py` 45 s 通过。用户登录并退干净后台（load 1.5）后，`/private/var/tmp/nmgb-cd80d` 跑 `NM_GPU_TIMESTAMPS=1` 与不设各 5 轮 × 60 次（数据 `UniXNU/out/nm-perf/cd80d-gpubench/`，不入库）。
+    - 正确性：10 轮全部 7/7 PASS，错像素 0，哨兵 0/15788 字节被改（A740 线性对齐 256 B，每行比 Apple 宽）。
+    - 每轮 p50 的中位数（括号内为 5 轮最小..最大）：
+
+      | 场景 | GPU 时间戳 GPU ms | GPU 时间戳 墙钟 ms | 不设 “GPU” ms（CPU 观察） | 不设 墙钟 ms |
+      |---|---|---|---|---|
+      | `pass_fusion_plain_1k` | 0.150 (0.150..0.150) | 0.319 | 0.194 | 0.308 |
+      | `fetch_blend_heavy` | 11.013 (10.818..11.034) | 11.441 | 11.142 | 11.368 |
+      | `blur_chain_offscreen` | 5.941 (5.938..5.944) | 6.405 | 6.163 | 6.483 |
+
+    - 轮间差 < 2%，抖动远小于原 JXA 微基准（那套主要测 CPU 侧）。时间戳开关本身对墙钟影响在噪声内（+0.01..−0.08 ms）。1K 融合的 GPU 样本 0.1495–0.1507 ms 之间有 10–12 个不同值，不是卡住的常数。
+    - 注意：`/private/tmp` 在开机时钟跳变（11-26 → 12-01）后会被系统清理掉“旧”文件，基准输出改放 `/private/var/tmp`。
+  - [ ] cd80-m2v 同样 5 轮（待用户同意启动）。
