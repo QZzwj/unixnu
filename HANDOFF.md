@@ -103,6 +103,7 @@
      - 静止桌面 15 s：0 次翻页（不再空转）、WindowServer 1.77% CPU（cd78 是 69.9%）；内存 Wired 2032.7 / Compressed 400.3 / Swap 141.8 / BO live 508 MiB。
      - 拖窗（重写的 `window_drag_bench.js`，原脚本没留存，不能和 cd77/cd78 的 56.9/84.7 直接比）：移动期 198 次翻页 / 2.96 s = **66.9 FPS**（按含开窗关窗的 sysctl 窗口算 44.2 FPS）。
      - `icon_render.js`：Music 7、Activity Monitor 16、Safari 13 色桶，**回到 cd77 水平**（cd78/cd79 是 2/8/4）。
+     - **抖动来源（同日 15:31 拆分计时，2 轮 × 30 次）**：每次迭代“提交前 CPU 时间”≈ 总时间（模糊 7.2–11.2 ms、混合 16.4–17.7 ms P50），提交→完成只有 0.04–0.36 ms——这套 JXA 微基准测的几乎全是 CPU 侧（JXA 桥 + CoreImage 现场建图 + 驱动录制；nm02 内联提交让 GPU 在录制期间就开始执行）。两轮里都在第 ~12 次出现阶跃（混合 12.5→18.5 ms、20.5→16.5 ms），像 CPU 大小核迁移/调频切换；测试时后台还有 `XProtectRemediatorPirrit` 占 99% CPU。所以抖动不是 GPU 抖动，这套数字也不能和 Obs5Bench（文档里模糊 2.26 ms，GPU 占主导）比。`GPUStartTime/GPUEndTime` 在驱动里是 CPU 提交/观察到完成的时刻，不是 GPU 时间戳。
    - **下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
    - **（原）下一步**：经用户当次同意 `fastboot boot` 默认变体 → 按计划验收（台前调度、30 s 无黑块、`icon_render.js`、180 步拖窗、120 Hz 基准）→ 若仍有黑块换 `nm-off=0x13f` 变体按位二分；诊断日志里看 `command buffer error` 与 `nm-off kill mask` 两类行。
 
