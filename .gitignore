@@ -64,3 +64,6 @@ logs/
 .DS_Store
 Thumbs.db
 *-wip-*/
+
+# host build products of the replay tool
+/scripts/nm-diag/out/
