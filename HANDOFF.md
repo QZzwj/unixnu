@@ -141,6 +141,30 @@
        - 叠加关系与交叉合并说明见各 PR 的 “Depends on” / “Merge notes”。
        - 平板当前运行集成镜像 cd81i。
        - 下一步：跟进评审意见；二分图标白点（先用 cd80c 在新尺寸渲染比对，再看是否需要上游纯基线镜像）。
+     - **cd81i 新问题排查（2026-12-02，进行中，平板仍是 cd81i）**：
+       - 用户报：Photos 照片和 App Store 商品图有线条；活动监视器里的小图标渲染异常。
+       - **实机复现**：
+         - `icon_render.js` 在 IconServices 没缓存过的尺寸重新渲染时，Music 有零散白点。
+         - Activity Monitor 波形末端的高光点上方有几道短竖线。
+         - 两个图标的异常都在相同的相对位置（高光区）。Mac 上同样渲染是干净的。
+         - 与像素对齐无关：96/112/160 pt（2x 后 16×4 对齐）也有。
+         - 截图在 `UniXNU/out/nm-perf/cd81i-gpubench/{al*,am*,v*}`，不入库。
+       - **图标在 `iconservicesagent` 里渲染**（IconRendering + RenderBox），不在调用进程里：
+         - 对 osascript 设的环境变量（FORCE_SYSMEM、DISABLE_UBWC、NM_DISABLE_SDS）对图标没有作用，那组对照作废。
+         - SIP 下 `launchctl kickstart` 被拒；SSH 里 `launchctl setenv` 落在别的域，进不了 agent。
+         - `ISIcon` 客户端 API 也是让 agent 渲染。
+         - 所以图标问题没法在进程内用开关二分，GMEM/UBWC/SDS 对图标**没有排除**。
+       - **已排除（实机进程内，与 Mac 逐像素比）**：
+         - Core Image 九条滤镜链与 Mac 一致（最大差 ≤5），开关全部无影响。用的是新脚本 `scripts/nm-ca-harness/ci_render_compare.js` + `raw_diff.py`。传输要校验 md5：第一次 tar 被断连截断，出现过假的 255 差值。
+         - #44 的几种可疑机制都过了（新脚本 `preamble_rebind.js`，7 种情形）。具体是：同一管线每次 draw 换缓冲/偏移/下标；render→compute 改写→render、render→blit 改写→render（同一命令缓冲）；CPU 在两个命令缓冲之间改写。
+         - `IR3_SHADER_DEBUG=disasm` 确认片元前导里确实是 `isam.v` + `stc`。它们是 0 early-preamble（`isam` 写 GPR，不符合 early 条件），所以“early preamble 读到旧描述符”的假设不成立。
+         - A740 上 Turnip 也只用一个 R16_UINT 描述符走 16/32 位 `isam.v`，NativeMetal 的 SSBO 描述符与之一致。
+       - **统一日志**（平板上 zsh 的 `log` 是内建命令，要用 `/usr/bin/log`）：
+         - Photos 申请 4080 宽 BC7 纹理（`mtlFmt=152`）返回 nil。上游基线没有 BC1–BC7（留给 #19/#30），下游有。这可能和 Photos 的线条有关，未验证。
+         - App Store 和 iconservicesagent 只有 `MTLBinaryArchive is unsupported`（退回现场编译，无害）。
+       - **下一步**：对照镜像 `cd81b-upstream-base`（上游 `87877ed` + #31 构建修复，其余同 cd81i）正在构建，经用户当次同意后上机，在新尺寸渲染图标、看 Photos/App Store。
+         - 基线也有：不是这批 PR 引入的。
+         - 基线干净：再在 #20–#60 里二分。
    - **（cd80c 之前的）下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
    - **（原）下一步**：经用户当次同意 `fastboot boot` 默认变体 → 按计划验收（台前调度、30 s 无黑块、`icon_render.js`、180 步拖窗、120 Hz 基准）→ 若仍有黑块换 `nm-off=0x13f` 变体按位二分；诊断日志里看 `command buffer error` 与 `nm-off kill mask` 两类行。
 
