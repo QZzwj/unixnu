@@ -186,6 +186,24 @@
        - **验证镜像 `cd81j-perf-w24` 已打包（Not run on hardware）**：集成分支 `924ceb2` = cd81i（`fb3ad88`）+ 上面的修复。合并时与 #34 在 `pixel_format_bpp` 的 `return 2u` 列表有文本冲突，两边都保留。合并后 pm4 测试全过。
          - 驱动 `924ceb2`，CDHash `92ad9344a9ef4041ef97f008f00632d39d39544a`（在 trustcache 内）；内核、种子、五项参数同 cd81i。
          - 镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd81j-perf-w24.img`，SHA-256 `625647a5ec33ddf3b0c1671a3ce85a352a6ba07c1b1d8ec5529447adc98a9a3f`；溯源 `cd81j-perf-w24{,-images}.json`。
+       - **cd81j 上机（2026-12-02 00:34，On hardware，用户说“进fastboot了”后 RAM 启动）**：
+         - 预检 slot a、retry 5、unbootable no、4345 mV；在用驱动 CDHash `92ad9344…`。
+         - **4:2:2 拷贝修复实机通过**：`blitctl.js` 五种格式 × shared/private 全部 status 4（基线上 4:2:2 四项是 status 5）；`ycbcr422_sample.js` 分条 blit 上传与 `replaceRegion` 逐 texel 一致。
+         - **但用户：App Store/Photos 的线条“当前依旧存在”**，所以 4:2:2 拷贝失败不是线条的原因（它本身是真缺陷，修复照样提）。
+       - **线条的真正来源：HEIF 解码里 VideoToolbox 的 Metal 计算核 `VTMTSComputeFunction` 有一部分输出像素没被写**：
+         - 不是缓存：App Store 缓存的是原始 HEIF 下载（`fsCachedData`）。平板上用命令行 `sips` 解码同一个文件就出现同样的品红点行，Mac 上干净。
+         - `sips` 解码时走我们的驱动（16 次 compute dispatch）。`NM_AIR_HARVEST_FC_LOG` 记下编译的是 `VTMTSComputeFunction` 两个变体：`420f→BGRA`（带 BT.601 系数）和 `BGRA→BGRA`。
+         - **每次运行结果都不同**。合成输入的 `vt_transfer`（`VTPixelTransferSession` 420f→BGRA）复现了：Mac 三次完全一致，平板三次分别差 2.9 万 / 3.9 万像素；其中约 2.9 万个像素是全黑，即新缓冲区里**没被写到的像素**。解码器复用旧缓冲区时，这些像素就是残留的乱码点。
+         - 没写到的像素形状：每 8 行一组重复，0–1 行从 x=256 起全缺，2–3 行缺一半，4–5 行几乎不缺，6–7 行完整；起点按 8 像素对齐。
+         - **已排除**：
+           - CPU 读早了：转换返回后等 200 ms 再读仍缺 1.3–1.5 万像素。
+           - 一致性/提交开关：`NM_V2_DISABLE_CPU_TAG`、`PRESENT_CPU_SYNC`、`DISABLE_INLINE_COMMIT`、`DISABLE_PM4_RING`、`DISABLE_UBWC` 都无效。
+           - 基本的 compute 写 IOSurface 再由 CPU 读：新工具 `cs_iosurface`，平板 4 轮 × 三种读法都是 0 错。
+           - 编译器把访问变成读 0/丢写：用主机实 Mesa 编同一变体（`nm_air_precompile --fc-manifest` + 临时打点，只在 scratchpad），零次命中。
+           - 寄存器溢出：反汇编里没有 `stp`/`ldp`。
+         - 下游 cd80c/cd80d 干净的原因：那里这个核编译失败（`load from invalid/untracked pointer origin`），VideoToolbox 改用 CPU 转换。上游后来让它能编译（`air_to_nir.cpp:1893` 的注释点名了这个核），从此走 GPU，结果不对。
+         - 核的结构：前导里用 `isam` 读参数缓冲、`resinfo` 取尺寸，写进 `c[16..30]`；主体两层循环，每线程一次 `stib.b.typed.2d.u32.4` 写一个像素。缺的像素像是部分线程的循环提前结束，或者部分写丢了，还没定位到。
+       - 新工具（`scripts/nm-ca-harness/`）：`vt_transfer.m` + `build_vt_transfer.sh`、`cs_iosurface.m` + `build_cs_iosurface.sh`。VideoToolbox 的 metallib 只拷到会话 scratchpad 做分析，不入库。
          - 基线也有：不是这批 PR 引入的。
          - 基线干净：再在 #20–#60 里二分。
    - **（cd80c 之前的）下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
