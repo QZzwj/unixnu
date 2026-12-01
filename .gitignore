@@ -67,3 +67,6 @@ Thumbs.db
 
 # host build products of the replay tool
 /scripts/nm-diag/out/
+
+# m2v comparison build worktrees (UniXNU / AdrenoMetal)
+/*-m2v-*/
