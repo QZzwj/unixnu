@@ -76,6 +76,26 @@ C. 性能（要对照 nm04a 重新设计，并补实机数据）：`gmem-unpadde
 - 只属于本地：59、67（宽限缓存）、62（二分开关）、61 的 (c) 部分（本地 RT 池）。
 - [x] LLM-Docs 文档 PR → [UniXNU/LLM-Docs#8](https://github.com/UniXNU/LLM-Docs/pull/8)（分支 `docs/native-metal-desktop-fixes-2026-12-01`，工作树 `LLM-Docs-pr-nm-upstreaming`）：`native-metal/TODO_TRACKER.md` 中英文同步，§1 新增根因与 nm-gpubench 对照，§2 表加 `#20`–`#27`（待合并）。`#20`–`#27` 正文都已加“LLM-Docs 进度同步”互链。后续 PR 往这个分支追加提交。
 
+## 第二阶段：剩余各项先做完、验证完再一起提交（用户 2026-12-01 原话：“将剩下的做完验证之后一起提交”）
+
+- 剩余各项都在 `NativeMetal-pr-<主题>` 工作树里移植并在本地提交。验证完之前**不推送、不开 PR**。
+- 按代码区域分给子代理，我审查。同一代理里有依赖的项叠在一起（报告里写清 base 分支）。ObjC 改动等测试框架（#1 的 `objc-runtime-harness`）落地后叠在它上面，以便带测试。
+  - 第一批：
+    - A = pm4 功能：10 `fb-fetch-fs-tex-ordering`、18 `packed16-pixel-formats`
+    - B = AIR 编译器：14、15、16、17、26，以及性能项 30
+    - C = ObjC 一：20 测试框架 + macOS 27 选择器、21、13、22、23
+  - 第二批（C 的测试框架完成后）：
+    - D = ObjC 二：8 bindless 反射上界、19 管线反射、24、25、47、54+55（先做许可审查）
+    - E = pm4 性能：27+66、31+34、52、46、43
+    - F = Rust 性能：42、45、53，以及 Method 21 需要的 Adreno740 内核改动
+- Cargo 共用一个构建目录：会话 scratchpad 下的 `nm-target-pr`（内部盘只剩约 40 GiB）。
+- 实 Mesa 的 `test_air_v6_unit` 和镜像构建都要外置盘 `12873`（`/Volumes/UniXNUBuild`）。
+- 全部完成后验证：
+  1. 集成分支 = `upstream/feat/a740-bringup` + #20–#29 + 新分支；
+  2. 用 `NATIVE_METAL_DIR` 指向它构建镜像；
+  3. 上机（每次启动先得到用户同意）跑桌面验收、nm-gpubench 和 Metal 小测试；
+  4. 通过后一起推送、开 PR，并往 LLM-Docs #8 追加。
+
 ## 注意
 
 - 外置盘 `12873` 和 `/Volumes/UniXNUBuild` 在用户换平板插口时断开了，构建镜像前要重新接上并 `hdiutil attach`。PR 的 `cargo` 构建目录放在会话 scratchpad。
