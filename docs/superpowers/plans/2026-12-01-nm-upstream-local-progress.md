@@ -39,9 +39,9 @@ Date: 2026-12-01
 
 A. 小修复：
 1. ✅ `single-layer-array-pitch`（70）→ #20
-2. `reinit-recycled-owned-bos`（65 + 61 的 (a) 部分：回收的 owned 池纹理清零）
-3. `ro-write-declarations-as-reads`（68）
-4. `rebind-vbs-on-raster-state-change`（61 的 (b) 部分）
+2. ✅ `reinit-recycled-owned-bos`（65 + 61 的 (a) 部分）→ [#21](https://github.com/UniXNU/NativeMetal/pull/21)，head `ddfac71`。Rust 新测试先红后绿；`cargo test` 79/0；`.mm` 语法检查 0 错 0 警告（上游无 ObjC 测试框架）。
+3. ✅ `ro-write-declarations-as-reads`（68，不含命令缓冲错误日志那段，留给诊断 PR）→ [#22](https://github.com/UniXNU/NativeMetal/pull/22)，head `9730a7c`。`.mm` 语法检查 0/0；实机证据如实写成图标渲染检查与统一日志 0 错误。
+4. ✅ `rebind-vbs-on-raster-state-change`（61 的 (b) 部分）→ [#23](https://github.com/UniXNU/NativeMetal/pull/23)，head `03526a4`。上游核实：`setRenderPipelineState:` 已为同样原因置 VB 脏，三个光栅状态 setter 没有。代码审查发现，无单独实机复现。
 5. `texture-desc-cache-race`（29 里 `_cachedA740DescState` 那一段）
 6. `texture-unmapped-fmt-guard`（44 里 `NM_FMT_NONE` 那几行）
 7. `gmem-clear-srgb`（43 里 R8/RG8 GMEM 清屏 sRGB 与 `u8_unorm` NaN）
