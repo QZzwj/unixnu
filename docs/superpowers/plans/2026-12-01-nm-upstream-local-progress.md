@@ -47,7 +47,13 @@ A. 小修复：
 7. ✅ `gmem-clear-srgb`（43 里 R8/RG8 GMEM 清屏 sRGB 与 `u8_unorm` NaN）→ [#26](https://github.com/UniXNU/NativeMetal/pull/26)，head `b234ca9`。新测试在上游先红（R8 sRGB 断言），只修 sRGB 后 UBSan 报 NaN 转换，两处都修后绿；`cargo test` 78/0。
 8. `bindless-reflected-slot-bounds`（24 的反射上界部分；本地后来又被 38、59 改过，`reflectedMaxSlot` 进了 bindless 复用键，帧缓冲读取不再扩到 192..199）。上游切片大小只看已绑定资源的掩码（`_vsTexMaskLo` 等在绑定/解绑时增减），着色器引用但未绑定的槽会读到切片之外。移植要改上游整个 `emitStageBindless`，工作量最大，放到 10 之后。
 9. ✅ `shared-event-listener-cache`（24 的监听器部分）→ [#27](https://github.com/UniXNU/NativeMetal/pull/27)，head `93e1dec`。改用 `os_unfair_lock`（上游没有 `NMV2UnfairLockGuard`）。`.mm` 语法检查 0/0。说明里如实写下游只有内存压力测试覆盖，没有断言缓存本身。
-10. `fb-fetch-fs-tex-ordering`（60：`SB6_FS_TEX` 放到 `SP_UPDATE_CNTL` 之后、融合缝处关 SDS；不带 A1BGR5）
+10. 🟡 `fb-fetch-fs-tex-ordering`（60：`SB6_FS_TEX` 放到 `SP_UPDATE_CNTL` 之后、融合缝处关 SDS；不带 A1BGR5）：本地已提交未推送，分支 `fix/fb-fetch-fs-tex-ordering` `8616728`（工作树 `NativeMetal-pr-fb-fetch-fs-tex-ordering`）。
+    - SYSMEM：每次绑定帧缓冲读取管线后立即加载。
+    - GMEM：在每次绑定后切开主体，每个 tile 从 IB1 重载，长于 8 dw 的块仍走 IB2。
+    - 融合缝：P1 留下 SDS 组时关闭。
+    - 新测试按执行顺序展开 IB2，在上游上红、修后绿（我复跑 pm4 ASan/UBSan 通过）；`cargo test` 78/0。
+    - 预 VSC 守卫调参未带，需要 nm-gpubench 数据。
+    - 硬件敏感，等集成镜像上机。
 
 B. 功能与诊断：
 11. ✅ `gpu-cb-timestamps`（71）+ nm-gpubench 工具 → [#28](https://github.com/UniXNU/NativeMetal/pull/28)，head `5eb8133`（两个提交：`491bc9f` 时间戳，`5eb8133` `tools/nm-gpubench`，README 去掉沙箱工具名、加 SPDX）。核实上游 emitter 已把 `NM_CMD_WRITE_TIMESTAMP` 降为 `CP_REG_TO_MEM`。FFI 新测试先编译失败后通过；`cargo test` 79/0；`.mm` 语法检查 0/0；基准在本机 7/7。LLM-Docs #8 已追加 #28 行。
@@ -57,7 +63,11 @@ B. 功能与诊断：
 15. `air-sccp-fc-pruning`（39）
 16. `air-mesa-init-lock`（37 的锁；不带 NIR pass 裁剪和 mediump 回退）
 17. `air-resource-array-args`（26 + 48 的 opaque-ptr 保护）
-18. `packed16-pixel-formats`（2 的格式部分 + 60 的 A1BGR5）
+18. 🟡 `packed16-pixel-formats`（2 的格式部分 + 60 的 A1BGR5）：本地已提交未推送，分支 `feat/packed16-pixel-formats` `d20c9a8`。
+    - `384ed96`：B5G6R5/A1BGR5/ABGR4/BGR5A1（schema 40–43），线性 A1BGR5 按 Mesa 采样为 `FMT6_1_5_5_5_UNORM`+WXYZ，GMEM 帧缓冲读取描述符为 `FMT6_5_5_5_1_UNORM`（未在实机验证）。
+    - `d20c9a8`：上游已有格式的清屏打包（RGB9E5 按 Mesa `float3_to_rgb9e5`，SNORM16），原来 GMEM 清成 0。
+    - 红绿都有；我复跑 pm4 通过；`cargo test` 80/0。
+    - 与 #29 在 `descriptors_a740.cpp` 一行冲突（保留 `layout` 参数与 `NM_EMIT_FAIL`）。
 19. `pipeline-reflection`（41 + 44 的反射部分；先和 PR #19 的反射对照）
 20. `objc-runtime-harness` + `macos27-selector-coverage`（1）
 21. `unified-log-diagnostics`（13，改在上游 `nm_v2_oslog_err` 之上）
