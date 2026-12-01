@@ -153,7 +153,20 @@ C. 性能（要对照 nm04a 重新设计，并补实机数据）：`gmem-unpadde
   - `run_objc_tests.py`：沙箱外不带 Mesa 26/0，带 Mesa 27/0。
   - 实 Mesa `test_air_v6_unit` 26/0；ObjC 语法 0/0；`arm64e` `-O3 -Werror` 编译通过。
   - 注意：共享纹理的两个交叉问题只在沙箱外跑 ObjC 测试才暴露（沙箱内会 SKIP）。
-- 下一步：用 `NATIVE_METAL_DIR=…/NativeMetal-integration` 构建镜像（复用 cd78 内核、同一 Data 种子与变体参数），上机验证。
+- 构建时发现：本地 UniXNU 的 `build-native-metal-plugin.py`（上游 UniXNU 没有这个脚本）用 `-fno-exceptions`，而上游 `emitter.cpp` 有两处 `try`。本地分支在 `937b69e` 里用 `#if defined(__EXCEPTIONS)` 包过，packed16 移植时没带。
+  - 新开分支 `build/pm4-allow-fno-exceptions` `e73e76d`：两处都包上；pm4 照常通过；arm64e `-O3 -fno-exceptions -Werror` 能编过。
+  - 已并进集成分支，集成 head 为 `fb3ad88`。
+- **验证镜像 `cd81i-perf-w24`**（Not run on hardware）：
+  - 驱动 `fb3ad88`，CDHash `b92f0b64e6f258520cad6b26cbdd79751115eeea`（在 trustcache 内）。
+  - 内核 cd78 `25faab1f…`，Data 种子 `39f9ad3f…`，变体参数同 cd80c。
+  - 镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd81i-perf-w24.img`，SHA-256 **`237325eb58312781e9323b9530bb890a5295289084a8e39ece3042aa61ce3ad3`**，`bootimg-contents.py` 一致；溯源 `cd81i-perf-w24{,-images}.json`。
+- 上机验证项（每次启动先得到用户同意）：
+  1. 台前调度缩回/恢复、玻璃层、30 s 静止 + 拖窗无黑块。
+  2. 统一日志：emit 失败、命令缓冲错误、`org.unixnu.nativemetal` 新子系统的拒绝记录。
+  3. `icon_render.js`。
+  4. nm-gpubench 5 轮 × 60 次（`NM_GPU_TIMESTAMPS=1`），与 cd80d 对比。
+  5. `scripts/nm-ca-harness/upstream_feature_checks.js`：共享纹理往返与四种 16 位格式清屏，与 Apple M5 参考值对比（B5G6R5 `fc08`、A1BGR5 `fc11`、ABGR4 `f84f`、BGR5A1 `fe08`）。
+  6. WindowServer 实时执行线程是否生效（线程调度策略）、Method 21 使用比例（`native_adreno_method_stats`）。
 
 ## 注意
 
