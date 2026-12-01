@@ -186,6 +186,46 @@ C. 性能（要对照 nm04a 重新设计，并补实机数据）：`gmem-unpadde
     - **但用未缓存尺寸（197 pt）新渲染的图标，白底和音符上有散落的白色斑点，Mac 渲染干净**。是移植改动引入还是上游底子本来就有，待比对。
 - 用户目视验收（台前调度、玻璃、黑块）：结果尚未报告。
 
+## 提交（2026-12-01 23:xx，用户：“测完后，将最新进度提远端pr”）
+
+- 用户对 cd81i 目视回复“没再出现问题”，未选择用 cd80c 比对图标斑点；斑点作为未二分的已知问题写进 PR 和 LLM-Docs。
+- **NativeMetal #31–#60**（从 fork `zus12873/NativeMetal` 同名分支提到 `feat/a740-bringup`）。说明由各分支自己的提交说明、主机验证、集成镜像实机结果、依赖与合并注意事项组成（生成脚本在会话 scratchpad `prs/`，不入库）。
+
+  - #31 `build/pm4-allow-fno-exceptions`
+  - #32 `test/air-null-const-load-expectation`
+  - #33 `fix/fb-fetch-fs-tex-ordering`
+  - #34 `feat/packed16-pixel-formats`
+  - #35 `perf/gmem-unpadded-linear-rt`
+  - #36 `perf/onedraw-sysmem-load-store`
+  - #37 `perf/gmem-scissor-clip`
+  - #38 `perf/pm4-bo-ref-index`
+  - #39 `perf/pm4-packet-fast-path`
+  - #40 `fix/air-sibling-visible-functions`
+  - #41 `fix/air-sccp-fc-pruning`
+  - #42 `feat/air-fc-manifest`
+  - #43 `fix/air-resource-array-args`
+  - #44 `perf/air-readonly-ssbo-half2`
+  - #45 `test/objc-runtime-harness`
+  - #46 `fix/macos27-selector-coverage`
+  - #47 `feat/unified-log-diagnostics`
+  - #48 `fix/linked-functions-groups`
+  - #49 `fix/linked-functions-preloaded-libs`
+  - #50 `perf/library-spec-cache`
+  - #51 `feat/shared-texture-handle`
+  - #52 `fix/bindless-reflected-slot-bounds`
+  - #53 `feat/pipeline-reflection`
+  - #54 `fix/coreimage-imagefilter-spi`
+  - #55 `perf/objc-lease-cow`
+  - #56 `perf/air-compiler-lock`
+  - #57 `perf/async-compile-qos`
+  - #58 `perf/ws-rt-sync`
+  - #59 `perf/rust-plan-arena-pool`
+  - #60 `feat/submit-manifest-flex`
+- **UniXNU/Adreno740 #33**：`feat/submit-manifest-flex`（`124a74f` + `2e63cfe`），对应 NativeMetal #60。内核态 `build-arm-driver.py` 未跑，已在说明里写明。
+- #20–#29 说明里补了“集成镜像上机”一节；LLM-Docs #8 加了 #31–#60 和 Adreno740 #33 的行与实机结果（`c1fc438`）。
+- 提交前查重：上游新开的 #30（A750 AAA）逐项核对过，没有重复（见 HANDOFF）。
+- 构建卷在提交期间自己掉了一次（附件失效，`verifyVolume` 报 superblock invalid）。detach 后重新 attach 就正常挂上了，数据都在。
+
 ## 注意
 
 - 外置盘 `12873` 和 `/Volumes/UniXNUBuild` 在用户换平板插口时断开了，构建镜像前要重新接上并 `hdiutil attach`。PR 的 `cargo` 构建目录放在会话 scratchpad。
