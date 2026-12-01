@@ -50,7 +50,7 @@ A. 小修复：
 10. `fb-fetch-fs-tex-ordering`（60：`SB6_FS_TEX` 放到 `SP_UPDATE_CNTL` 之后、融合缝处关 SDS；不带 A1BGR5）
 
 B. 功能与诊断：
-11. `gpu-cb-timestamps`（71）+ nm-gpubench 工具
+11. ✅ `gpu-cb-timestamps`（71）+ nm-gpubench 工具 → [#28](https://github.com/UniXNU/NativeMetal/pull/28)，head `5eb8133`（两个提交：`491bc9f` 时间戳，`5eb8133` `tools/nm-gpubench`，README 去掉沙箱工具名、加 SPDX）。核实上游 emitter 已把 `NM_CMD_WRITE_TIMESTAMP` 降为 `CP_REG_TO_MEM`。FFI 新测试先编译失败后通过；`cargo test` 79/0；`.mm` 语法检查 0/0；基准在本机 7/7。LLM-Docs #8 已追加 #28 行。
 12. `emit-failure-diagnostics`（69）+ 回放工具
 13. `linked-functions-groups`（35）
 14. `air-sibling-visible-functions`（36 + 37 的 Itanium 名字；不带 exact-math 改动）
