@@ -183,7 +183,9 @@
          - **修复** `fix/a740-ycbcr422-blit-copy` `345544f`（工作树 `NativeMetal-pr-ycbcr422-blit`，基于上游）：拷贝时 4:2:2 按 `FMT6_8_8_UNORM`、每像素 2 字节原样搬（Turnip 的 4:2:2 图像总是线性，`tiling_possible()` 为假），只用于两种拷贝，清屏和 mipmap 不变。
          - 新测试 `test_ycbcr422_blit_copies_are_raw_16bit` 在上游代码上失败、修改后通过；`pm4_a740_test` ASan/UBSan 全过；`verify_schemas` PASS；arm64e `-O3 -Werror` 编译 `emitter.cpp` 通过。Not run on hardware。
          - 线条是不是就是这个原因还没证实：需要上机看修复后 App Store/Photos 是否干净。
-       - **验证镜像 `cd81j-perf-w24` 构建中**：集成分支 `924ceb2` = cd81i（`fb3ad88`）+ 上面的修复。合并时与 #34 在 `pixel_format_bpp` 的 `return 2u` 列表有文本冲突，两边都保留。合并后 pm4 测试全过。
+       - **验证镜像 `cd81j-perf-w24` 已打包（Not run on hardware）**：集成分支 `924ceb2` = cd81i（`fb3ad88`）+ 上面的修复。合并时与 #34 在 `pixel_format_bpp` 的 `return 2u` 列表有文本冲突，两边都保留。合并后 pm4 测试全过。
+         - 驱动 `924ceb2`，CDHash `92ad9344a9ef4041ef97f008f00632d39d39544a`（在 trustcache 内）；内核、种子、五项参数同 cd81i。
+         - 镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd81j-perf-w24.img`，SHA-256 `625647a5ec33ddf3b0c1671a3ce85a352a6ba07c1b1d8ec5529447adc98a9a3f`；溯源 `cd81j-perf-w24{,-images}.json`。
          - 基线也有：不是这批 PR 引入的。
          - 基线干净：再在 #20–#60 里二分。
    - **（cd80c 之前的）下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
