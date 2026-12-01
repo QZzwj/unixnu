@@ -210,6 +210,10 @@
        - **镜像 `cd81k-perf-w24`（Not run on hardware）**：驱动 `39f82ad`（= cd81j + 绕开），镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd81k-perf-w24.img`，SHA-256 `b4d2dea741dbac0c97359d65e2b061d0542ac6095087341afd99df6b3782ab5c`，溯源 `cd81k-perf-w24{,-images}.json`。
        - **根因继续排除**（cd81j 平板，新工具 `cs_gridstride.m`）：网格步进循环（`threads_per_grid`、`threadgroups_per_grid × threads_per_threadgroup`），同一编码器里连续几次不同网格大小的 dispatch，平板全部写满，即每次 dispatch 的网格内建值都正确刷新，“陈旧驱动常量导致循环提前结束”不成立。
          - 顺带发现：`dispatchThreads` 非整组（60×15，组 16×8）时，平板会执行网格外的补齐线程，Apple 不会（Mac 上那 85,200 个像素保持未写）。偏离 Metal 语义，但只会多写不会少写，跟这次的问题无关，另记。
+       - **cd81k 上机（2026-12-02 01:01，On hardware，用户说“进fastboot了”后 RAM 启动）**：预检 slot a、retry 5、unbootable no、4314 mV；在用驱动 CDHash `8f90ada9…`。
+         - `vt_transfer`：默认（绕开）3 次都只有 1 个黑像素（Mac 也是 1 个，本来就黑），三次结果一致；`NATIVE_METAL_ALLOW_VTMTS=1` 时问题重现（缺 1.2k–16k 像素，每次不同），开关有效。
+         - 同一个 App Store HEIF 用 `sips` 解码：与 Mac 差 >40 的像素从 8.1% 降到 0.09%，裁剪对比看不到点行；剩下的是 CPU 转换和 Apple 硬件的取整差别。
+         - 待用户目视 App Store/Photos。Photos 网格缩略图是之前生成并存在图库里的，坏的那些可能要等 Photos 重新生成才会变好。
          - 基线也有：不是这批 PR 引入的。
          - 基线干净：再在 #20–#60 里二分。
    - **（cd80c 之前的）下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
