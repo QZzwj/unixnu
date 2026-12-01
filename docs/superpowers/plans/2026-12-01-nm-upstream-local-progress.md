@@ -51,7 +51,7 @@ A. 小修复：
 
 B. 功能与诊断：
 11. ✅ `gpu-cb-timestamps`（71）+ nm-gpubench 工具 → [#28](https://github.com/UniXNU/NativeMetal/pull/28)，head `5eb8133`（两个提交：`491bc9f` 时间戳，`5eb8133` `tools/nm-gpubench`，README 去掉沙箱工具名、加 SPDX）。核实上游 emitter 已把 `NM_CMD_WRITE_TIMESTAMP` 降为 `CP_REG_TO_MEM`。FFI 新测试先编译失败后通过；`cargo test` 79/0；`.mm` 语法检查 0/0；基准在本机 7/7。LLM-Docs #8 已追加 #28 行。
-12. `emit-failure-diagnostics`（69）+ 回放工具
+12. ✅ `emit-failure-diagnostics`（69）+ 回放工具 → [#29](https://github.com/UniXNU/NativeMetal/pull/29)，head `5713f75`（`44d4e74` pm4+ffi，上游 57 处返回点全包；`5713f75` `tools/nm-emit-replay`）。转储头改为 `NMEMITF2`（多存 `chip_id`，上游支持 A750），回放工具兼容 `NMEMITF1`。不带本地诊断日志轮转（上游日志设计不同，需 `NATIVE_METAL_DIAG_LOG`）。pm4 测试覆盖 descriptors/sysmem_3d 两处记录与清除；`cargo test` 78/0。下游转储因 CommandBatch 布局不同在上游被校验拒绝（-1），已在 PR 说明。
 13. `linked-functions-groups`（35）
 14. `air-sibling-visible-functions`（36 + 37 的 Itanium 名字；不带 exact-math 改动）
 15. `air-sccp-fc-pruning`（39）
