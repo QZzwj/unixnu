@@ -90,6 +90,19 @@
    - **`cd80c-perf-w23` 已打包（Not run on hardware）**：驱动 `22076b8`，CDHash `cb19994cb58b520fc19a48a92bb79bd68eeb6bac`（在 trustcache 内），内核/种子同 cd80；镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd80c-perf-w23.img`，SHA-256 **`d07a23e46eea4bf0d7a2b02155dbf5affb810e8c40bcd5f7cef73be799249154`**；诊断仍在，若还有失败会记 `site=` 并转储。
    - **`cd80c` 上机验证（2026-12-01 15:08，On hardware，用户说“进fastboot了”后启动）**：用户实测台前调度缩回/恢复、玻璃效果“目前没问题了”；本次开机驱动统一日志（`--last 7m`，开机 7 分钟）**emit 失败 0、`CB complete error` 0**，WindowServer（pid 176）未生成新转储。注意：平板开机时钟未校准，`kern.boottime` 显示 1970，按开机时间过滤会读到全部历史，要用 `--last <开机分钟数>m`。
      - 历史日志（多次开机累计，非本次）里还有待查项，留给后续：`Photos` 425 条 `graphics set 1 texture slot 0 descriptor pack failed fmt=0`；`WallpaperAgent`/`Music` 的 `VTMTSComputeFunction` AIR 编译失败 `load from invalid/untracked pointer origin`（buffer 里取出的 64 位指针，正是 PR #19 `904c638` GlobalAddr 要解决的，归入 cd81）；`com.apple.WebKit.GPU` IOSurface 导入 `IoKitErr`。
+   - **`cd80c` 基准（2026-12-01 15:21–15:26，On hardware，同一次开机；数据 `UniXNU/out/nm-perf/cd80c-perf-w23-*`，不入库）**：
+     - 方法：用 `run_nm_120hz_bench.sh` 里同一份 `nm_microbench.js`（与 cd78 那次逐字节相同），但改成在平板上 `nohup` 独立运行（`scripts/nm-perf/remote_bench_runner.sh` / `remote_ab_runner.sh`，`623c8dc`），因为平板网络会断。`NM_OFF` 只设在 osascript 进程上，同一次开机内 A/B。
+     - 第一次测时 Music 占 150% CPU，结果失真（Linear 填充 2.40 GPix/s），作废；用户退出后台后重测：
+       | | 默认 | 默认（重复） | `0x2` RT 回收关 | `0x1` 旧段尾刷新 | `0x20` 不走精确写回 |
+       |---|---|---|---|---|---|
+       | 3K 7-pass 模糊 P50 ms | 10.058 | 9.993 | 7.855 | 12.413 | 12.223 |
+       | 720p×64 混合 P50 ms | 19.859 | 12.798 | 12.720 | 18.767 | 20.037 |
+       | 3K Private / Linear GPix/s | 19.24 / 19.92 | 24.80 / 17.46 | 25.59 / 17.02 | 19.21 / 19.46 | 19.25 / 19.41 |
+       两次默认之间混合差 19.9↔12.8 ms、Private 填充差 19.2↔24.8，**噪声比各开关之间的差还大**，看不出 cd80 改动带来的回退或收益；要下结论需每项多跑几轮取中位数。
+     - 对照（同一套 JXA 脚本）：cd78 `9.963 / 18.077 / 18.69·19.71`，cd77 `10.565 / 16.023 / 21.27·17.60`，同内核 m2v（`cd70-m2v`）`10.667 / 19.041 / 17.216`。LLM-Docs `M2V_REFERENCE_BASELINE.md` 里的 `Obs5Bench`（模糊 2.26 ms、混合 5.42 ms）是另一套工具，本地没有源码，数值口径不同，不能直接比。
+     - 静止桌面 15 s：0 次翻页（不再空转）、WindowServer 1.77% CPU（cd78 是 69.9%）；内存 Wired 2032.7 / Compressed 400.3 / Swap 141.8 / BO live 508 MiB。
+     - 拖窗（重写的 `window_drag_bench.js`，原脚本没留存，不能和 cd77/cd78 的 56.9/84.7 直接比）：移动期 198 次翻页 / 2.96 s = **66.9 FPS**（按含开窗关窗的 sysctl 窗口算 44.2 FPS）。
+     - `icon_render.js`：Music 7、Activity Monitor 16、Safari 13 色桶，**回到 cd77 水平**（cd78/cd79 是 2/8/4）。
    - **下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
    - **（原）下一步**：经用户当次同意 `fastboot boot` 默认变体 → 按计划验收（台前调度、30 s 无黑块、`icon_render.js`、180 步拖窗、120 Hz 基准）→ 若仍有黑块换 `nm-off=0x13f` 变体按位二分；诊断日志里看 `command buffer error` 与 `nm-off kill mask` 两类行。
 
