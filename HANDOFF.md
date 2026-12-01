@@ -88,6 +88,8 @@
      - **修复 `NativeMetal` `22076b8`**：单层纹理不再要求数组跨距与 UBWC 层大小一致、也不再要求 4 KiB 对齐（单层根本不用数组跨距，描述符本来就用布局自己的层大小）；多层仍严格检查。新测试 `test_cd80_sysmem_fbfetch_ubwc_array_pitch` 先红后绿；三个转储回放全部成功（18k/60k/41k dwords，1 段）。
      - 另记：`com.apple.WebKit.GPU` 有 7 条 IOSurface 导入 `IoKitErr`（Safari 网页内容），未查。
    - **`cd80c-perf-w23` 已打包（Not run on hardware）**：驱动 `22076b8`，CDHash `cb19994cb58b520fc19a48a92bb79bd68eeb6bac`（在 trustcache 内），内核/种子同 cd80；镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd80c-perf-w23.img`，SHA-256 **`d07a23e46eea4bf0d7a2b02155dbf5affb810e8c40bcd5f7cef73be799249154`**；诊断仍在，若还有失败会记 `site=` 并转储。
+   - **`cd80c` 上机验证（2026-12-01 15:08，On hardware，用户说“进fastboot了”后启动）**：用户实测台前调度缩回/恢复、玻璃效果“目前没问题了”；本次开机驱动统一日志（`--last 7m`，开机 7 分钟）**emit 失败 0、`CB complete error` 0**，WindowServer（pid 176）未生成新转储。注意：平板开机时钟未校准，`kern.boottime` 显示 1970，按开机时间过滤会读到全部历史，要用 `--last <开机分钟数>m`。
+     - 历史日志（多次开机累计，非本次）里还有待查项，留给后续：`Photos` 425 条 `graphics set 1 texture slot 0 descriptor pack failed fmt=0`；`WallpaperAgent`/`Music` 的 `VTMTSComputeFunction` AIR 编译失败 `load from invalid/untracked pointer origin`（buffer 里取出的 64 位指针，正是 PR #19 `904c638` GlobalAddr 要解决的，归入 cd81）；`com.apple.WebKit.GPU` IOSurface 导入 `IoKitErr`。
    - **下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
    - **（原）下一步**：经用户当次同意 `fastboot boot` 默认变体 → 按计划验收（台前调度、30 s 无黑块、`icon_render.js`、180 步拖窗、120 Hz 基准）→ 若仍有黑块换 `nm-off=0x13f` 变体按位二分；诊断日志里看 `command buffer error` 与 `nm-off kill mask` 两类行。
 
