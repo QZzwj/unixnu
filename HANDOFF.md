@@ -69,7 +69,13 @@
      - `7164538` 只读资源上“只是声明要写”（`useResource:`、无反射绑定）当读处理，确定的写仍拒绝；命令缓冲错误前 64 条写诊断日志。
      - C1（GMEM 融合回退）核对后不改，原因见计划文末。
    - **主机测试（当回合）**：`run_cpp_tests.py` pm4/compiler_shim/C11 PASS；`cargo test --workspace`（除 `runner-tablet`/`backend-linux-msm`）104/0；`run_objc_tests.py` 通过。注意：`run_objc_tests.py` 有**基线就有**的计时类偶发失败（`owned_word_wake…no_port_leak`、`presentTasks >= 1`；在未改动的 `83b491d` 导出上 6 次失败 3 次），要多跑几次看是否只剩这两条；沙箱里 `NSTemporaryDirectory()` 不可写、`harness-host` 要绑本地端口，这两个套件要关沙箱跑。
-   - **下一步**：打包 `cd80-perf-w23` 两个变体 → 经用户当次同意 `fastboot boot` 默认变体 → 按计划验收（台前调度、30 s 无黑块、`icon_render.js`、180 步拖窗、120 Hz 基准）→ 若仍有黑块换 `nm-off=0x13f` 变体按位二分；诊断日志里看 `command buffer error` 与 `nm-off kill mask` 两类行。
+   - **`cd80-perf-w23` 已打包（2026-12-01 13:39，Not run on hardware）**：`UNIXNU_BOOT_MENU_THEME=oc-like NATIVE_METAL_DIR=<工作区>/NativeMetal ./unixnu build payload --os macos-27`（OS 镜像先只读挂 `/tmp/unixnu-os-26C5035r`，构建后已卸载；日志 `UniXNU/out/build-logs/cd80-perf-w23-payload-build.log`）。
+     - 驱动包 `driver_rev 7164538a…`、CDHash **`2ecf1dde800539be4206efc2e44e9af925b50808`**（已在载荷 `kernel.macho.trustcache` 内）、`air_cache_entries 308`、`objc_sync_imports 0`；内核复用 `cd78` `8c69e89f…`（密封后 `25faab1f…`，与 cd79 相同），Data 种子 `39f9ad3f…` 不变。
+     - 基础载荷 `payload.cd80-perf-w23-base.img` `1745a116…`；变体参数与 cd79 相同五项（`enable-jobs=com.openssh.sshd gpu-owned-coherent=1 vsync-fixed=1 gpu-dcvs-min=8 phase1-obs=1`）。
+     - **默认镜像** `UniXNU/out/flash/boot-v4-payload.bigwin-cd80-perf-w23.img`：`210,907,136` B，SHA-256 **`8f339e0355d82b9e5bb984a44265817de76d7fae0efcfe3bbd040917e2aae9ef`**（载荷 `362a80ab…`，参数行 930 B）。
+     - **二分镜像** `UniXNU/out/flash/boot-v4-payload.bigwin-cd80-perf-w23-nmoff.img`：SHA-256 **`b59a4a91452a92d7a2e35348f09cbf4aa8806002376b783e59ebe3d86c1dca00`**（载荷 `d4a0980a…`，多 `nm-off=0x13f`，参数行 943 B）。
+     - 固件段仍 `e8c690a1…`；溯源 `UniXNU/out/provenance/cd80-perf-w23{,-images}.json`。
+   - **下一步**：经用户当次同意 `fastboot boot` 默认变体 → 按计划验收（台前调度、30 s 无黑块、`icon_render.js`、180 步拖窗、120 Hz 基准）→ 若仍有黑块换 `nm-off=0x13f` 变体按位二分；诊断日志里看 `command buffer error` 与 `nm-off kill mask` 两类行。
 
    > 上一版速览第 0 条（2026-12-01 10:4x）如下：
 
