@@ -1,6 +1,8 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-01 10:50（**平板当前已 RAM 启动 `cd79-perf-w22`** [`c24a971b…`，复用 `cd78` 内核 `8c69e89f…` + `UniXNU-sheng` `e0fee8d` 零 `ca-free-wakeup` + `NativeMetal` `83b491d`，**On hardware**，用户当次同意 RAM 启动，`boot-sheng.py` 45s 观察期通过，`fastboot devices=0`，当前局域网 SSH 未扫通]：**用户实机目视反馈仍存在异常渲染、画面闪黑块、台前调度缩略窗口渲染异常**；随即开展 `cd77 (5f85ee60) -> cd79 (83b491d)` 全栈四线只读根因审计［**Track A 内核 `Adreno740` `4eaecdc` + `GopFramebuffer` `5ddf55a` 已独立复核清白**］，精确定位 **三大根因簇 / 5 处 `NativeMetal` 代码缺陷**：① **簇 A（闪黑块与离屏 RT 花屏）**：`A1` `nm04a` `reset_ubwc_flag_plane()` 受 SM8550 单向 IO-Coherency 限制不失效 GPU UCHE（残留 `0x00` 纯黑 Fast-Clear 标志）且未清零压缩像素区；`A2` `gmem_a740.cpp:2159` 非对齐子矩形 `Clear/DontCare` 先发 `BLIT_EVENT_LOAD` 且漏 `CCU_RESOLVE_CLEAN`（Turnip 从不这么做，而是直接精确矩形 `store_cp_blit`）；② **簇 B（台前调度缩略图与 `Music` 图标异常）**：`B1` `nm04a` 新增 14 处 `NM_V2_ERR_INVALID_ARG` 强行中止 `_gpuReadOnly` `IOSurface`（含 `generateMipmapsForTexture:` `:21297`）及自动探测 `PROT_READ` `Assets.car` `bytesNoCopy`；`B2` `cd78` 2.0s `Volatile` `IOSurface` 宽限缓存未重验 `_vmObjectId`；③ **簇 C**：`C1` `emitter.cpp:2389->2940` GMEM Pass 融合回退 SYSMEM 时原地污染 P1 `rp`/`store_action`。已将完整修复设计方案落盘至 [`docs/superpowers/plans/2026-12-01-cd80-black-blocks-stage-manager-plan.md`](docs/superpowers/plans/2026-12-01-cd80-black-blocks-stage-manager-plan.md)（**`cd80-perf-w23`，Not implemented yet**，未修改任何代码仓库），下一步直接按该方案实施并验证 `cd80-perf-w23`。详见“新 Agent 接手速览”第 0 条与文末最新记录。）
+更新时间：2026-12-01 14:xx（平板最近一次实机仍是 `cd79-perf-w22`，**On hardware**，有闪黑块、台前调度缩略窗异常、局部异常渲染）。本轮按新计划 [`docs/superpowers/plans/2026-12-01-cd80-cd81-pr19-port.md`](docs/superpowers/plans/2026-12-01-cd80-cd81-pr19-port.md) 推进：先修桌面回归（`cd80-perf-w23`），再移植上游 `UniXNU/NativeMetal#19`（Metal 3 / Cyberpunk 2077，`cd81`）。`NativeMetal` `feat/a740-bringup` 已提交 7 个 cd80 修复（`21ad27b`..`7164538`，主机测试全过，**Not run on hardware**），正在打包 `cd80-perf-w23`（默认 + `nm-off` 二分变体）。详见“新 Agent 接手速览”第 0 条与文末最新记录。
+
+> 上一版顶部说明：2026-12-01 10:50（**平板当前已 RAM 启动 `cd79-perf-w22`** [`c24a971b…`，复用 `cd78` 内核 `8c69e89f…` + `UniXNU-sheng` `e0fee8d` 零 `ca-free-wakeup` + `NativeMetal` `83b491d`，**On hardware**，用户当次同意 RAM 启动，`boot-sheng.py` 45s 观察期通过，`fastboot devices=0`，当前局域网 SSH 未扫通]：**用户实机目视反馈仍存在异常渲染、画面闪黑块、台前调度缩略窗口渲染异常**；随即开展 `cd77 (5f85ee60) -> cd79 (83b491d)` 全栈四线只读根因审计［**Track A 内核 `Adreno740` `4eaecdc` + `GopFramebuffer` `5ddf55a` 已独立复核清白**］，精确定位 **三大根因簇 / 5 处 `NativeMetal` 代码缺陷**：① **簇 A（闪黑块与离屏 RT 花屏）**：`A1` `nm04a` `reset_ubwc_flag_plane()` 受 SM8550 单向 IO-Coherency 限制不失效 GPU UCHE（残留 `0x00` 纯黑 Fast-Clear 标志）且未清零压缩像素区；`A2` `gmem_a740.cpp:2159` 非对齐子矩形 `Clear/DontCare` 先发 `BLIT_EVENT_LOAD` 且漏 `CCU_RESOLVE_CLEAN`（Turnip 从不这么做，而是直接精确矩形 `store_cp_blit`）；② **簇 B（台前调度缩略图与 `Music` 图标异常）**：`B1` `nm04a` 新增 14 处 `NM_V2_ERR_INVALID_ARG` 强行中止 `_gpuReadOnly` `IOSurface`（含 `generateMipmapsForTexture:` `:21297`）及自动探测 `PROT_READ` `Assets.car` `bytesNoCopy`；`B2` `cd78` 2.0s `Volatile` `IOSurface` 宽限缓存未重验 `_vmObjectId`；③ **簇 C**：`C1` `emitter.cpp:2389->2940` GMEM Pass 融合回退 SYSMEM 时原地污染 P1 `rp`/`store_action`。已将完整修复设计方案落盘至 [`docs/superpowers/plans/2026-12-01-cd80-black-blocks-stage-manager-plan.md`](docs/superpowers/plans/2026-12-01-cd80-black-blocks-stage-manager-plan.md)（**`cd80-perf-w23`，Not implemented yet**，未修改任何代码仓库），下一步直接按该方案实施并验证 `cd80-perf-w23`。详见“新 Agent 接手速览”第 0 条与文末最新记录。）
 
 > 上一版顶部说明：2026-12-01 09:2x（**平板当前仍在跑 `cd78-perf-w21`** [`69d299fc…`，**On hardware**，`bootsessionuuid=E3F9878D-C351-4539-8D3C-E33C05C944F2`]；已完成针对实机暴露的 `Activity Monitor`/`Music` 边框渲染抖动+异常渲染、`icon_render.js` 退化、`720p FB-Fetch` WFI 回退与 `ca-free-wakeup=1` 拍频抖动的全栈热修复、打包与 `@verifier` `#350` `[cd79-audit-pass]` 独立终审，产出 **`cd79-perf-w22`** [`UniXNU/out/flash/boot-v4-payload.bigwin-cd79-perf-w22.img`，`210,907,136` B，SHA-256 **`c24a971b…`**，**Not run on hardware**]，待用户当次同意后 `fastboot boot` 实机验收。）
 
@@ -54,7 +56,24 @@
 
 ## 新 Agent 接手速览（先读这段）
 
-0. **当前状态（2026-12-01 10:4x，以本条为准；下面第 1 条起是更早的记录）**
+0. **当前状态（2026-12-01 14:xx，以本条为准；下面是更早的记录）**
+   - **计划**：[`docs/superpowers/plans/2026-12-01-cd80-cd81-pr19-port.md`](docs/superpowers/plans/2026-12-01-cd80-cd81-pr19-port.md)（文末有逐项进度）。用户 2026-12-01 定：先修桌面回归（`cd80`），再移植 PR #19 的 Metal 3 能力（`cd81`）；本轮不上 2077（可见内存 9.44 GiB，低于官方 16 GB），用小型 Metal 3 测试验证。
+   - **上游查重（2026-12-01 12:xx）**：`UniXNU/NativeMetal` 分支仍 `87877ed`；新开 PR **#19**（breezeczz，基于 `87877ed`，4 个提交，在 SM8650/A750 上跑 2077），已拉成本地 ref `upstream/pr/19`；`UniXNU/LLM-Docs` 仍 `41d2ec4`（#3–#7 为 m2v/Genshin 文档）；`UniXNU/UniXNU` `4765758`；`steelbrain/metal2vulkan` 无相关 PR。本地 `feat/a740-bringup` 与上游分叉（超前 64 / 落后 54），只能逐项移植。
+   - **`NativeMetal` 本轮提交（作者 `huanmeng`，零 AI 署名，未推送）**：
+     - `21ad27b` `nm-off=` / `NM_OFF` 位掩码开关（`schema/include/native_metal/kill_switch.h`）：同一构建换 boot-arg 即可在实机二分；位定义见头文件，`0x13f` 关掉全部嫌疑路径。
+     - `e7ad916` IB1 段 / 批次结束清 CCU color/depth + blit cache（`CCU_RESOLVE_CLEAN`）+ `CACHE_FLUSH7`（Mesa `tu_EndCommandBuffer`）；内核 fence（`NativeAdrenoRing.cpp:291-298`）与下一段开头都会 invalidate CCU，原来不清就丢脏行。**本轮首要嫌疑**。
+     - `93a2c04` 无模板平面时强制关模板（PR #19）；noCopy/slab 子缓冲的写跟踪按根 BO 记（PR #19）。
+     - `38e6fbb` 回收的 UBWC4 RT 与新分配一致（标志 0xFF + 像素区清零）。
+     - `89c1d30` 1x 颜色附件 Clear/DontCare + 对齐越界改精确矩形 CP_BLIT 写回，不再预读（Turnip 做法）。
+     - `dbb4912` 只缓存 NonVolatile 的 IOSurface 根（回到 cd77 策略）。
+     - `7164538` 只读资源上“只是声明要写”（`useResource:`、无反射绑定）当读处理，确定的写仍拒绝；命令缓冲错误前 64 条写诊断日志。
+     - C1（GMEM 融合回退）核对后不改，原因见计划文末。
+   - **主机测试（当回合）**：`run_cpp_tests.py` pm4/compiler_shim/C11 PASS；`cargo test --workspace`（除 `runner-tablet`/`backend-linux-msm`）104/0；`run_objc_tests.py` 通过。注意：`run_objc_tests.py` 有**基线就有**的计时类偶发失败（`owned_word_wake…no_port_leak`、`presentTasks >= 1`；在未改动的 `83b491d` 导出上 6 次失败 3 次），要多跑几次看是否只剩这两条；沙箱里 `NSTemporaryDirectory()` 不可写、`harness-host` 要绑本地端口，这两个套件要关沙箱跑。
+   - **下一步**：打包 `cd80-perf-w23` 两个变体 → 经用户当次同意 `fastboot boot` 默认变体 → 按计划验收（台前调度、30 s 无黑块、`icon_render.js`、180 步拖窗、120 Hz 基准）→ 若仍有黑块换 `nm-off=0x13f` 变体按位二分；诊断日志里看 `command buffer error` 与 `nm-off kill mask` 两类行。
+
+   > 上一版速览第 0 条（2026-12-01 10:4x）如下：
+
+   **当前状态（2026-12-01 10:4x，以本条为准；下面第 1 条起是更早的记录）**
    - **平板当前正在运行**：**`cd79-perf-w22`**（`UniXNU/out/flash/boot-v4-payload.bigwin-cd79-perf-w22.img`，`210,907,136` B，SHA-256 **`c24a971bee774257f1f0e27aafa4ce3351d2bd936cdda91355e0f9bf9d908a10`**，**On hardware**，2026-12-01 09:30 经用户当次同意 RAM 启动；预检 `slot a`、`unbootable=no`、`retry=5`、`4314 mV`，`boot-sheng.py` 45s 观察期通过且 `fastboot devices=0`，当前局域网未扫通 SSH 22 端口）：
      - **用户实机目视反馈**：仍存在 **异常渲染（`存在异常渲染`）**、**画面闪黑块（`画面闪黑块`）**、**台前调度缩略窗口渲染异常（`台前调度缩略窗口渲染异常`）**（上述三类现象在 `cd77-perf-w20` `5f85ee60` 上均不存在）。
    - **四线只读根因审计结论与落盘方案（`cd80-perf-w23`，Not implemented yet）**：
