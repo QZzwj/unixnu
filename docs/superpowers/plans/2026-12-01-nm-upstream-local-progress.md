@@ -33,7 +33,9 @@ Date: 2026-12-01
     - 本地 ObjC 用 #3 引入的 `NMV2UnfairLockGuard`，上游用 `NMV2_LOCK`，移植时要改锁。
     - air-to-nir 的测试依赖 #36 的 `cleanroom_sibling_mtlb_fixture.hpp`；上游 `kRevision` 是 `v13-a750r3`，要往后升。
     - 没有 12 GiB / 9 GiB 窗口相关内容；但测试名和注释里普遍有 `cdNN`、`wave`、`Phase5` 之类本地名字，提交前要清掉。
-  - **授权风险**：#54/#55 的 OwnedWord/ChangeWord 据子代理比对是照 GPL-2.0 的 ios-on-switch `word_wait.h`/`objc_layout.h` 写的（另见 AdrenoMetal）。上游之前先做许可审查，不能直接搬代码。
+  - **授权核查（2026-12-01 已做）**：#54/#55 的 OwnedWord/ChangeWord 与 ios-on-switch `drivers/TegraGM20BMetal/word_wait.h` 结构一致（本地注释称经 `UniXNU/AdrenoMetal` PR #66 引入）。
+    - 该仓库根目录 LICENSE 是 GPL-2.0，但 `word_wait.h` 与 `objc_layout.h` 文件头都声明 `SPDX-License-Identifier: MIT`（同目录也有 GPL 文件，如 `argument_layout.h`、`program_stores.h`）。
+    - 结论：只借用这两个 MIT 文件的内容可以，要在代码注释和 PR 说明里注明出处（`brunostjohn/ios-on-switch-lmao` `2f29f78ff`，文件名与 MIT）。不能碰同目录 GPL 文件的代码。
 
 ### PR 顺序（小而独立、上游确有同样问题的先做）
 
