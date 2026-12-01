@@ -60,7 +60,7 @@ A. 小修复：
 B. 功能与诊断：
 11. ✅ `gpu-cb-timestamps`（71）+ nm-gpubench 工具 → [#28](https://github.com/UniXNU/NativeMetal/pull/28)，head `5eb8133`（两个提交：`491bc9f` 时间戳，`5eb8133` `tools/nm-gpubench`，README 去掉沙箱工具名、加 SPDX）。核实上游 emitter 已把 `NM_CMD_WRITE_TIMESTAMP` 降为 `CP_REG_TO_MEM`。FFI 新测试先编译失败后通过；`cargo test` 79/0；`.mm` 语法检查 0/0；基准在本机 7/7。LLM-Docs #8 已追加 #28 行。
 12. ✅ `emit-failure-diagnostics`（69）+ 回放工具 → [#29](https://github.com/UniXNU/NativeMetal/pull/29)，head `5713f75`（`44d4e74` pm4+ffi，上游 57 处返回点全包；`5713f75` `tools/nm-emit-replay`）。转储头改为 `NMEMITF2`（多存 `chip_id`，上游支持 A750），回放工具兼容 `NMEMITF1`。不带本地诊断日志轮转（上游日志设计不同，需 `NATIVE_METAL_DIAG_LOG`）。pm4 测试覆盖 descriptors/sysmem_3d 两处记录与清除；`cargo test` 78/0。下游转储因 CommandBatch 布局不同在上游被校验拒绝（-1），已在 PR 说明。
-13. `linked-functions-groups`（35）
+13. 🟡 `linked-functions-groups` → `fix/linked-functions-groups` `16136bf`（新测试在上游红：`names1.count == 3`）。
 14. 🟡 `air-sibling-visible-functions` → 分支 `fix/air-sibling-visible-functions` `0d3c900`（36 兄弟 MTLB 解析与缓存键 + 37 Itanium/特化名；`kRevision` `v14-a750r3`）。实 Mesa `test_air_v6_unit` 19 过 / 1 败（败的是上游既有的过时测试，见 27）。
 15. 🟡 `air-sccp-fc-pruning` → `fix/air-sccp-fc-pruning` `69bc240`（叠在 14 上；`v15`）。**收益比计划窄**：上游 `883de8f` 已能在环路区折叠常量分支，39 原有测试在上游就能过。真正的缺口只有“函数常量经环路 PHI 才到达死调用守卫”（新测试 #4，上游 -9）和错误信息字段，代价约 550 行。**提交前请用户定是否要。**
 16. ⛔ `air-mesa-init-lock`：不提。Mesa 85fda3b 的 glsl 类型单例、`ir3_compiler_create` 全局初始化、Darwin `simple_mtx` 都已线程安全；上游每设备只建一个编译器。8 线程约 3.1 万次创建/销毁 + 62 次并发真编译，ASan/UBSan 0 失败。
@@ -71,10 +71,12 @@ B. 功能与诊断：
     - 红绿都有；我复跑 pm4 通过；`cargo test` 80/0。
     - 与 #29 在 `descriptors_a740.cpp` 一行冲突（保留 `layout` 参数与 `NM_EMIT_FAIL`）。
 19. `pipeline-reflection`（41 + 44 的反射部分；先和 PR #19 的反射对照）
-20. `objc-runtime-harness` + `macos27-selector-coverage`（1）
-21. `unified-log-diagnostics`（13，改在上游 `nm_v2_oslog_err` 之上）
-22. `linked-functions-preloaded-libs`（38 的预载部分 + 40）
-23. `library-spec-cache`（38 的缓存部分）
+20. 🟡 `objc-runtime-harness` + `macos27-selector-coverage`（1）：ObjC 一组是一条直线叠加的分支：上游 → 20a → 20b → 21 → 13 → 22 → 23。我在栈顶用独立构建目录复跑 `run_objc_tests.py`，结果 ALL PASSED。
+    - 20a `test/objc-runtime-harness` `c70ef8f`：`host-mock` 特性、`nm_v2_create_host_test_device()`、`run_objc_tests.py`（`-Werror`、测试名过滤），9 个对已合并行为的测试。
+    - 20b `fix/macos27-selector-coverage` `39c09d2`：上游缺 57 个选择器和 `NMV2ResidencySet`（新测试在上游红）。能力回答改为如实：细分曲面、ICB 报 NO。只对 required 选择器做协议编码回退，避免约 25 个 SPI 变成静默空操作。FP-config SPI 返回 0，没沿用本地的 0x3d。
+21. 🟡 `unified-log-diagnostics` → `feat/unified-log-diagnostics` `efd6760`（子系统 `org.unixnu.nativemetal`，每个原因只记一次；“前 64 个命令缓冲错误”那段不带，因为上游完成时已记）。测试用 OSLogStore，沙箱内会 SKIP。
+22. 🟡 `linked-functions-preloaded-libs` → `6dc2b11`（`NMV2DynamicLibrary`、`newDynamicLibrary`、预载库和编译选项库参与链接；`insertLibraries` 在 macOS 27 与 `preloadedLibraries` 同一存储，不单独做）。端到端只能上机看。
+23. 🟡 `library-spec-cache` → `perf/library-spec-cache` `593c830`（按函数名 + FC 哈希在库内缓存，上限 512；有克隆覆盖全部 ivar 的检查）。未测量。38 的沙箱缓存目录问题在上游不存在，不带。
 24. `binary-archive-imagefilter-spi`（3 的其余部分）
 25. `coreimage-stitch-declared-constants`（5 + 6；先确认上游确实会错拼）
 26. 🟡 `air-fc-manifest` → `feat/air-fc-manifest` `1412be3`（叠在 14 上，共用夹具）。`--fc-manifest` / `NM_AIR_FC_MANIFEST` 与可选的 `NM_AIR_HARVEST_FC_LOG`（记录只含 slice SHA、函数名、FC 字节，测试断言无 `/`，0600 + CLOEXEC）；去掉了默认自动加载 `fc_seed_manifest.json`。端到端：采集 → 预编译 → 运行时命中 hit=1。
@@ -103,7 +105,7 @@ C. 性能（要对照 nm04a 重新设计，并补实机数据）：`gmem-unpadde
     - D = ObjC 二：8 bindless 反射上界、19 管线反射、24、25、47、54+55（先做许可审查）
     - E = pm4 性能：27+66、31+34、52、46、43
     - F = Rust 性能：42、45、53，以及 Method 21 需要的 Adreno740 内核改动
-- Cargo 共用一个构建目录：会话 scratchpad 下的 `nm-target-pr`（内部盘只剩约 40 GiB）。
+- **Cargo 构建目录不能跨工作树复用**：不论并发还是先后，换工作树后 cargo 都可能沿用别的工作树编出来的 crate（按 mtime 和相对路径判断新旧）。实际遇到过：并发时测到别人的 `metal-plan`；先后复用时，18 新增的 Rust 测试根本没跑。每个工作树的最终验证都要用它专属的新构建目录，并确认新测试名出现在输出里。复查结果：10 为 78/0，18 为 80/0（两个新测试都 ok）。
 - 实 Mesa 的 `test_air_v6_unit` 和镜像构建都要外置盘 `12873`（`/Volumes/UniXNUBuild`）。
 - 全部完成后验证：
   1. 集成分支 = `upstream/feat/a740-bringup` + #20–#29 + 新分支；
