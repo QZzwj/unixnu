@@ -193,3 +193,10 @@ Disassembled `Tungsten.framework` (`PXGMetalRenderer`, `PXGMetalTextureConverter
 - `cd81m-perf-w24`：集成分支 `16c84c0`，内核、种子、五项参数同 cd81l。构建结果见 HANDOFF。
 - 构建脚本移进工作区：`scripts/build-nm-image.sh`（原在会话临时目录）。
 - 上机验收按 §3.3 第 2 条：统一日志 `mtlFmt=152` 拒绝为 0；用户目视相册网格各缩放级别与双击原图。
+
+### 4.4 上机结果与追加修复（2026-12-02）
+
+- cd81m 上机：BC 能力、创建、图集往返、采样、行距都与 Apple GPU 一致，`mtlFmt=152` 拒绝为 0。但相册网格只部分恢复。
+- 原因：从下游原样移植的块对齐规则要求区域尺寸是 4 的倍数，或者到达纹理边缘。Apple 驱动只要求原点在块边界，尺寸按覆盖到的块向上取整。相册 4532（`AspectLong120_BC7`）的缩略图尺寸随照片比例变化，所以大多数被拒。
+  - 对照：`scripts/nm-ca-harness/bc_partial_region.js`，本机 11040/11040，平板 0/11040，blit 的命令缓冲出错。
+- 修复：集成分支 `900c1a7`；镜像 `cd81n-perf-w24`。

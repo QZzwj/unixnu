@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-02 1x:xx（平板仍是 `cd81l-perf-w24`，On hardware）。按 agy 的方案 [`2026-12-02-cd81m-photos-bc7-thumbnails-plan.md`](docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md) 把桌面 BC1–BC7 移植进 `NativeMetal-integration`（`3df5b7c`/`97eb073`/`16c84c0`），主机测试全过，已打包 **`cd81m-perf-w24`**（`371f3883…`，**Not run on hardware**），待用户当次同意后上机验收相册网格缩略图。
+更新时间：2026-12-02 1x:xx（**平板当前 RAM 启动 `cd81m-perf-w24`**，On hardware）。cd81m 上相册网格只部分恢复：区域尺寸不是整块的 BC7 上传被拒绝，已在本机和平板复现，修复为集成分支 `900c1a7`。已打包 **`cd81n-perf-w24`**（`eb30e09e…`，**Not run on hardware**），待用户当次同意后上机。活动监视器小图标仍异常（第 15 条）。
 
 > 上一版顶部说明：2026-12-02 10:3x（**平板当前 RAM 启动 `cd81l-perf-w24`**［`3ed54265…`，`NativeMetal-integration` `f7736e2`，`CDHash=8122065e…`，`bootsessionuuid=252BAC0B-32A2-4E42-A091-A27CBEDA8BAF`，**On hardware**］：用户实机目视确认 **Photos 双击点开原图已恢复正常显示**，实机进程内 GPU `VTPixelTransferSession`［1:1 30 轮 + 缩放重采样 × 毒化目标缓冲］**全数 `0` 坏点**；针对用户反馈 **“相册中缩略图的问题仍然存在，双击点开原图正常显示”**，已完成统一日志、图库衍生文件 `mtime`/魔数与 `Tungsten.framework` 全链路反汇编根因取证并归档至 [`docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md`](docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md)——锁定 `NativeMetal-integration` 为协调上游 `#19` 枚举名暂缓移植桌面 `BC1–BC7`，致 `Photos` 无条件使用的 `4532.ithmb`［`144 MB`，`fd 20r`］`4080×240` `BC7_RGBAUnorm`［`mtlFmt=152`］图集创建返回 `nil`，而 `PXGMetalTextureAtlas` 在 `_texture == nil` 时仍返回非空对象［`isOpaque=YES`、`texSize=(0,0)`］丢弃上传并绑定空纹理绘制异常/黑块；同时排除了磁盘缩略图缓存污染、`PXG` `.nmir3` 着色器差异、奇偶高 `IOSurface` 采样与线性 mipmap 生成。下一步按归档方案移植与 `#19` 同名的 `BC1–BC7` 14 种格式并构建 `cd81m-perf-w24`［**Not implemented yet**］。NativeMetal #31–#60 与 Adreno740 #33 已提交，待合并。）
 
@@ -277,6 +277,32 @@
            1. 看统一日志 `mtlFmt=152` 拒绝是否为 0。
            2. 用户目视相册网格各缩放级别和双击原图。
            3. 顺带回归 App Store 图片与图标。
+       - **cd81m 上机（2026-12-02 11:09，用户当次同意后 RAM 启动）**：
+         - 启动前检查：槽位 a，`slot-retry-count:a = 5`，`slot-unbootable:a = no`，4267 mV。平板上驱动 CDHash `84113529…`，与构建一致。
+         - **`scripts/nm-ca-harness/bc_texture_check.js`**：平板输出与本机 Apple M5 逐项相同。
+           - 14 种格式都能创建；4080×240 BC7 Managed 图集往返正确；BC7 sRGB 视图可建。
+           - BC1/BC3/BC7 四色块采样颜色正确。
+           - 4080 宽 BC7 的第 0/1/255/256/1019 块列、两个块行采样都正确（行距对）。
+         - 统一日志：`mtlFmt=152` 拒绝 **0**；Photos 进程 **0** 条驱动错误。
+         - **用户目视（照片）：相册网格“部分恢复”**：少数缩略图正确（看起来是 4:3 的相机照片），多数是品红/青色块状花屏。
+         - **用户目视（活动监视器）**：小图标仍异常，是第 15 条的老问题，cd81m 没有处理。
+         - **根因（已在本机和平板复现）**：`scripts/nm-ca-harness/bc_partial_region.js` 往 4080×240 BC7 里写尺寸不是 4 的倍数、也不到边的区域（120×90、90×120、121×61）。
+           - 本机 Apple GPU：`replaceRegion:` 与 buffer→texture blit 都写满覆盖到的全部块（11040/11040 字节，7936/7936 字节）。
+           - cd81m：`replaceRegion:` 静默丢弃（0 字节）；blit 让整个命令缓冲失败（status=5，`destination rect out of bounds`）。
+           - 相册的 4532 格式是 `AspectLong120_BC7`：长边固定，短边随照片比例（例如 240×150），只有 4:3 这类恰好整块的缩略图能写进去，正好对上用户看到的现象。
+           - 这个限制是从下游 `7a50ab2`/`edda7c9`/`6623774` 原样移植来的（下游 `d9c4841` 里也有）。agy 说相册网格在 cd80d 上正常，未经核实。
+         - **修复** `900c1a7` `fix(objc,plan,pm4-a740)`：ObjC、batch builder、emitter 三处只保留“原点在块边界”和像素越界检查。字节数本来就按块向上取整。
+           - 主机测试（当回合）：三处新测试都先红后绿（Rust 在精灵批次处失败，pm4 在精灵 emit 处失败，ObjC 在 240×150 `replaceRegion` 读回处失败）。
+           - 修复后：`cargo test` 工作区全过，`pm4_a740_test` ASan/UBSan PASS，`run_objc_tests.py` 29 项 PASS，`verify_schemas` PASS。
+           - 主机不执行 PM4，所以 GPU 路径在主机上只验证“被接受”，数据要靠平板上的 `bc_partial_region.js` 验。
+         - **镜像 `cd81n-perf-w24`（Not run on hardware）**：
+           - 驱动 `900c1a7`，CDHash `5751aff44e73d1fd32c601c568545d7f2c30e95d`（在 trustcache 内），构建日志 0 警告 0 错误。
+           - 内核、种子、参数同 cd81m。
+           - 镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd81n-perf-w24.img`，SHA-256 `eb30e09e28f5f4f244a99cd949d12f280dc548c7553b1e219d68aa5e3941efab`。
+         - **下一步**：经用户当次同意启动 cd81n。
+           1. 平板上跑 `bc_partial_region.js`，应与本机一致。
+           2. 用户目视相册网格。
+           3. 活动监视器图标另查（第 15 条）。
    - **（cd80c 之前的）下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
    - **（原）下一步**：经用户当次同意 `fastboot boot` 默认变体 → 按计划验收（台前调度、30 s 无黑块、`icon_render.js`、180 步拖窗、120 Hz 基准）→ 若仍有黑块换 `nm-off=0x13f` 变体按位二分；诊断日志里看 `command buffer error` 与 `nm-off kill mask` 两类行。
 
