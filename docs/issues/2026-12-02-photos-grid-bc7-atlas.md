@@ -122,10 +122,13 @@
   - **实机探针全绿**：`fs_prefetch_pso_switch.js` **5/5 `allPass: true`**（全 `status=4, bad=0/4096`）、`bc_partial_region.js` 3/3 满写 `status=4`、`bc_sample_quad.js` 5/5 `0/2280`、`icon_render.js` **8/8 正常**（`Music 7`/`Activity Monitor 16`/`Photos 32`/`Safari 13`）。
   - **用户目视确认**：Photos 相册网格缩略图与原图、活动监视器小图标及 App Store 图片全部恢复；`Photos` 驱动统一日志 0 错误，0 GPU/`WindowServer`/`Photos` `.ips` 崩溃；已清理平板 `Photos` 临时目录残留的 14 份 `cd81o-diag` 转储文件。
 
-## 下一步
+## 上游提交（已完成）
 
-1. **征求用户同意后向上游提交 PR**：
-   - 从 `UniXNU/NativeMetal` 最新 `upstream/feat/a740-bringup` 在独立工作树开 `fix/pm4-invalidate-fs-prefetch-on-pipe-bind` 提交 `5abe866`（及经用户确认的 `cd81l`–`cd81n` 独立修复），并按项目规则同步进度到 `UniXNU/LLM-Docs`。
+- 已将本轮全部修复（含 BC1–BC7 + 非整块上传与 `last_pf_valid` 清零）连同此前 40 个分散 PR 精简整合为 3 个子系统 PR：
+  - [UniXNU/NativeMetal#61](https://github.com/UniXNU/NativeMetal/pull/61)（`air-to-nir` 编译器）
+  - [UniXNU/NativeMetal#62](https://github.com/UniXNU/NativeMetal/pull/62)（`schema` + `pm4-a740` + `rust` + `nm-emit-replay`，含 `last_pf_valid` 清零与 BC1–BC7 底层）
+  - [UniXNU/NativeMetal#63](https://github.com/UniXNU/NativeMetal/pull/63)（`objc` 运行时 + 主机测试 + `nm-gpubench`，树与 `cd81q-perf-w24` 零字节差异）
+- 原 `#20`–`#29`、`#31`–`#60` 已全部标注替代 PR 并关闭；[UniXNU/LLM-Docs#8](https://github.com/UniXNU/LLM-Docs/pull/8)（`db0e0b5`）已同步更新中英文进度表。
 
 ## 相关但没查的
 
