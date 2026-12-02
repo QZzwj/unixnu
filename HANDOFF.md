@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-02 1x:xx（**平板当前 RAM 启动 `cd81o-diag`**，On hardware）。Photos 网格仍全部花屏：图集内容在平板 GPU 上解码正确，问题在 Photos 画图集精灵这一步（片元输出纯饱和色，按三角形分半）；驱动和 ir3 开关 A/B 都无效，新增的合成检查都与本机一致。已打包 **`cd81p-diag`**（`8138267c…`，Not run on hardware），用来记录这类绘制的完整状态；活动监视器小图标仍异常（第 15 条）。
+更新时间：2026-12-02 1x:xx（**平板当前 RAM 启动 `cd81o-diag`**，On hardware）。Photos 网格仍全部花屏：图集内容在平板 GPU 上解码正确，问题在 Photos 画图集精灵这一步（片元输出纯饱和色，按三角形分半）；驱动和 ir3 开关 A/B 都无效，新增的合成检查都与本机一致。已打包 **`cd81p-diag`**（`8138267c…`，Not run on hardware），用来记录这类绘制的完整状态；问题记录见 [`docs/issues/2026-12-02-photos-grid-bc7-atlas.md`](docs/issues/2026-12-02-photos-grid-bc7-atlas.md)；活动监视器小图标仍异常（第 15 条）。
 
 > 上一版顶部说明：2026-12-02 10:3x（**平板当前 RAM 启动 `cd81l-perf-w24`**［`3ed54265…`，`NativeMetal-integration` `f7736e2`，`CDHash=8122065e…`，`bootsessionuuid=252BAC0B-32A2-4E42-A091-A27CBEDA8BAF`，**On hardware**］：用户实机目视确认 **Photos 双击点开原图已恢复正常显示**，实机进程内 GPU `VTPixelTransferSession`［1:1 30 轮 + 缩放重采样 × 毒化目标缓冲］**全数 `0` 坏点**；针对用户反馈 **“相册中缩略图的问题仍然存在，双击点开原图正常显示”**，已完成统一日志、图库衍生文件 `mtime`/魔数与 `Tungsten.framework` 全链路反汇编根因取证并归档至 [`docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md`](docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md)——锁定 `NativeMetal-integration` 为协调上游 `#19` 枚举名暂缓移植桌面 `BC1–BC7`，致 `Photos` 无条件使用的 `4532.ithmb`［`144 MB`，`fd 20r`］`4080×240` `BC7_RGBAUnorm`［`mtlFmt=152`］图集创建返回 `nil`，而 `PXGMetalTextureAtlas` 在 `_texture == nil` 时仍返回非空对象［`isOpaque=YES`、`texSize=(0,0)`］丢弃上传并绑定空纹理绘制异常/黑块；同时排除了磁盘缩略图缓存污染、`PXG` `.nmir3` 着色器差异、奇偶高 `IOSurface` 采样与线性 mipmap 生成。下一步按归档方案移植与 `#19` 同名的 `BC1–BC7` 14 种格式并构建 `cd81m-perf-w24`［**Not implemented yet**］。NativeMetal #31–#60 与 Adreno740 #33 已提交，待合并。）
 
@@ -1839,7 +1839,7 @@
     - 产物：内核 `e93aa279`（XNU `__TEXT` 剩 `3,112 B`），镜像 `boot-v4-payload.bigwin-cd40-oc.img`（`4eb9e4f5`）与 `boot-v4-payload.bigwin-cd40-music.img`（`e98cea79`），**Not run on hardware**。
     - 上机验收步骤（取得用户当次同意后启动 `cd40-music` 或 `cd40-oc`）：① 先读 `sysctl -n kern.unixnu_aks_diag` 基线并跑只读小探针验证 `-3` 回 `0`、`-501` 回 `0xe00002f0`；② 对 `Privacy & Security`、锁屏与 `Resume Data Sync` 严格按 `sudo -k` → 空密码必拒 → 错密码必拒 → 正确密码通过 的顺序测试，每步前后对比 `kern.unixnu_aks_diag`（`selectors:` 与 `recent:`）；③ 改密码后验旧密码必拒、新密码通过，再改回原密码。
 
-### 15. App Store 商品图、Photos 照片上有线条；活动监视器里小图标渲染异常（cd81i 起，2026-12-02 用户报告；**未解决**）
+### 15. App Store 商品图、Photos 照片上有线条；活动监视器里小图标渲染异常（cd81i 起，2026-12-02 用户报告；**未解决**；相册网格单独成文：[`docs/issues/2026-12-02-photos-grid-bc7-atlas.md`](docs/issues/2026-12-02-photos-grid-bc7-atlas.md)）
 
 - **现象**（用户目视）：
   - App Store 商品图、Photos 照片上有成行的线条。
@@ -1900,7 +1900,14 @@
   - VideoToolbox 的 metallib 只在会话 scratchpad 里分析过，不入库。
 - **2026-12-02 04:3x 根因定位与 `cd81l-perf-w24` 修复打包（2026-12-02 08:xx 已上机，On hardware）**：全部根因已定位并修复于 `NativeMetal-integration`（`11a1455` 局部间接数组展开/降级消除 A740 `r<a0.x+K> -> hr` 半精度 +4 周期冒险并恢复 GPU `VTMTSComputeFunction`；`5aae69c` + `f7736e2` 补齐下游 `e7ad916`/`93a2c04` IB1 段尾/批尾 CCU+Blit Cache+UCHE 清理、`_noCopyRoot`/`_smallSlab` 根 token 跟踪、无模板平面关模板及非整组 `dispatchThreads:` `SP_CS_NDRANGE_7` + 屏障波数上限反射），主机全量测试全绿，打包 `UniXNU/out/flash/boot-v4-payload.bigwin-cd81l-perf-w24.img`（SHA-256 `3ed54265…`）。详见第 0 条末尾“cd81l 根因定位与修复”及方案 [`docs/superpowers/plans/2026-12-02-cd81l-rendering-root-causes-fix.md`](docs/superpowers/plans/2026-12-02-cd81l-rendering-root-causes-fix.md)。
 - **2026-12-02 10:3x `cd81l` 上机反馈与 `Photos.app` 相册缩略图根因取证归档（On hardware；修复方案 Not implemented yet）**：实机确认 **Photos 双击点开原图已完全正常** 且 GPU `VTPixelTransferSession` 1:1/缩放全测试 `0` 坏点；针对剩余的 **相册网格缩略图异常**，经统一日志（唯一报错 `nmv2-err #0: newTextureWithDescriptor: -> nil ... mtlFmt=152 4080x240`）、`4532.ithmb`（`144 MB`，`fd 20r`）与 48h `mtime` 审计（排除磁盘缓存污染）及 `Tungsten.framework` 反汇编与实机验证，锁定根因为 `NativeMetal-integration` 暂缓移植桌面 `BC1–BC7` 触发 `PXGMetalTextureAtlas` `_texture == nil` 静默空纹理绘制缺陷。完整取证与 `cd81m-perf-w24` 实施计划已归档至 [`docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md`](docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md)。
-- **平板当前**：`cd81l-perf-w24`（`UniXNU/out/flash/boot-v4-payload.bigwin-cd81l-perf-w24.img`，`3ed54265…`，`CDHash=8122065e…`，`bootsessionuuid=252BAC0B-32A2-4E42-A091-A27CBEDA8BAF`，**On hardware**）。
+- **2026-12-02 cd81m–cd81o-diag：相册网格换了一种坏法，根因未定位**（完整记录：[`docs/issues/2026-12-02-photos-grid-bc7-atlas.md`](docs/issues/2026-12-02-photos-grid-bc7-atlas.md)；逐次上机记录在第 0 条）：
+  - 已修两处：集成驱动补上 BC1–BC7（`16c84c0`，cd81m）；接受尺寸不是整块的 BC 上传（`900c1a7`，cd81n）。
+  - 现在：cd81n 起网格全部花屏。缩略图外形、圆角和心形角标正确；颜色 97% 是纯饱和色（品红为主）；每张沿对角线分成花样不同的两半。
+  - 上传侧已排除：112 次 `replaceRegion:` 全部写入；图集转储在本机解码正确，在平板 GPU 上解码与本机 0 块不同。
+  - 驱动开关、着色器缓存、Mesa `IR3_SHADER_DEBUG` 的 A/B 都无效；10 个合成检查平板都与本机一致。
+  - 下一步：`cd81p-diag`（`8138267c…`，Not run on hardware）上机取绘制时状态；经用户同意用现成的 `cd80d` 核实下游驱动上网格是否正常。
+  - 活动监视器小图标仍异常，没单独查；App Store 线条 cd81l 之后没复查。
+- **平板当前**：`cd81o-diag`（`UniXNU/out/flash/boot-v4-payload.bigwin-cd81o-diag.img`，`85269b39…`，`CDHash=261578dc…`，**On hardware**）。
 
 ## 接下来
 
