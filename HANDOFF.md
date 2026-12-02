@@ -1,6 +1,8 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-02 14:5x（**平板当前仍 RAM 启动 `cd81o-diag`**，On hardware，已恢复干净默认 `Photos` 进程）。**Photos 相册网格缩略图花屏根因已 100% 实机确证并完成修复与打包**：问题位于上游既有 PM4 发射器缺陷 `cpp/pm4-a740/src/emitter.cpp:906`——`NM_CMD_BIND_RENDER_PIPELINE` 在 SDS/非 SDS 与 GMEM/SYSMEM 下均会内联重置 `SP_PS_INITIAL_TEX_LOAD_CNTL(.count = 0)`，却漏置 `pstate.last_pf_valid = false;`，致同一渲染通道切换到另一条具相同 `_fsPrefetch` 载荷的管线（或经无预取管线切回、或改 cull/winding/fill/depth-bias 重发管线状态）时 `NM_CMD_SET_FS_PREFETCH` 命中 `memcmp == 0` 被静默省略、片元读未初始化 SP 寄存器垃圾输出 `{0, 255}` 饱和色与对角分半；实机 `cd81o-diag` 双 PSO 复现 `34/34` 坏并通过 `count=2` 桥接验证降为 `0/17` 与 Apple M5 逐像素一致。已在 `NativeMetal-integration` 分支 `local/integration-20261201` 提交 **`5abe866`**（主机全套测试全过，含新增 7 模式 `test_fs_prefetch_reemitted_after_pipeline_bind` 先红后绿）并打包 **`cd81q-perf-w24`**（`UniXNU/out/flash/boot-v4-payload.bigwin-cd81q-perf-w24.img`，SHA-256 **`f74939f5…`**，`CDHash=ae6fa9ba…`，**Not run on hardware**），待用户当次同意后 `fastboot boot` 上机验收；详见第 0 条 `cd81q` 与 [`docs/issues/2026-12-02-photos-grid-bc7-atlas.md`](docs/issues/2026-12-02-photos-grid-bc7-atlas.md)；活动监视器小图标仍待验收确认（第 15 条）。
+更新时间：2026-12-02 15:0x（**平板当前 RAM 启动 `cd81q-perf-w24`**［`f74939f5…`，`NativeMetal-integration` `local/integration-20261201` @ **`5abe866`**，`CDHash=ae6fa9ba…`，`bootsessionuuid=07BF4658-46EF-4998-AD1D-2048C1F7A6BD`，**On hardware**］）：**`Photos.app` 相册网格缩略图与原图、活动监视器小图标及 App Store 图片实机目视确认全部恢复正常（第 15 条全项关闭）**。实机探针 `fs_prefetch_pso_switch.js` 5/5（`0/4096`）、`bc_partial_region.js` 3/3、`bc_sample_quad.js` 5/5（`0/2280`）、`icon_render.js` 8/8 全部通过，`Photos` 驱动错误 0 条，0 GPU/`WindowServer`/`Photos` `.ips` 崩溃；平板 `Photos` 临时目录遗留的 14 份 `cd81o-diag` 转储文件已清理。详见第 0 条 `cd81q`、第 15 条与 [`docs/issues/2026-12-02-photos-grid-bc7-atlas.md`](docs/issues/2026-12-02-photos-grid-bc7-atlas.md)。下一步待用户确认是否向 `UniXNU/NativeMetal` 提交独立上游 PR 并同步 `UniXNU/LLM-Docs`。
+
+> 上一版顶部说明：2026-12-02 14:5x（**平板当前仍 RAM 启动 `cd81o-diag`**，On hardware，已恢复干净默认 `Photos` 进程）。**Photos 相册网格缩略图花屏根因已 100% 实机确证并完成修复与打包**：问题位于上游既有 PM4 发射器缺陷 `cpp/pm4-a740/src/emitter.cpp:906`——`NM_CMD_BIND_RENDER_PIPELINE` 在 SDS/非 SDS 与 GMEM/SYSMEM 下均会内联重置 `SP_PS_INITIAL_TEX_LOAD_CNTL(.count = 0)`，却漏置 `pstate.last_pf_valid = false;`，致同一渲染通道切换到另一条具相同 `_fsPrefetch` 载荷的管线（或经无预取管线切回、或改 cull/winding/fill/depth-bias 重发管线状态）时 `NM_CMD_SET_FS_PREFETCH` 命中 `memcmp == 0` 被静默省略、片元读未初始化 SP 寄存器垃圾输出 `{0, 255}` 饱和色与对角分半；实机 `cd81o-diag` 双 PSO 复现 `34/34` 坏并通过 `count=2` 桥接验证降为 `0/17` 与 Apple M5 逐像素一致。已在 `NativeMetal-integration` 分支 `local/integration-20261201` 提交 **`5abe866`**（主机全套测试全过，含新增 7 模式 `test_fs_prefetch_reemitted_after_pipeline_bind` 先红后绿）并打包 **`cd81q-perf-w24`**（`UniXNU/out/flash/boot-v4-payload.bigwin-cd81q-perf-w24.img`，SHA-256 **`f74939f5…`**，`CDHash=ae6fa9ba…`，**Not run on hardware**），待用户当次同意后 `fastboot boot` 上机验收；详见第 0 条 `cd81q` 与 [`docs/issues/2026-12-02-photos-grid-bc7-atlas.md`](docs/issues/2026-12-02-photos-grid-bc7-atlas.md)；活动监视器小图标仍待验收确认（第 15 条）。
 
 > 上一版顶部说明：2026-12-02 1x:xx（**平板当前 RAM 启动 `cd81o-diag`**，On hardware）。Photos 网格仍全部花屏：图集内容在平板 GPU 上解码正确，问题在 Photos 画图集精灵这一步（片元输出纯饱和色，按三角形分半）；驱动和 ir3 开关 A/B 都无效，新增的合成检查都与本机一致。已打包 **`cd81p-diag`**（`8138267c…`，Not run on hardware），用来记录这类绘制的完整状态；问题记录见 [`docs/issues/2026-12-02-photos-grid-bc7-atlas.md`](docs/issues/2026-12-02-photos-grid-bc7-atlas.md)；活动监视器小图标仍异常（第 15 条）。
 
@@ -378,11 +380,15 @@
            - `run_objc_tests.py`：ALL PASS；
            - `xcrun clang++ -std=c++20 -O3 -fno-exceptions -Wall -Wextra -Werror -arch arm64e` 编译 `emitter.cpp`：PASS；
            - 新增回归探针 `scripts/nm-ca-harness/fs_prefetch_pso_switch.js`：本机 Apple M5 5/5 PASS（`0/4096` 误差）。
-         - **验证镜像 `cd81q-perf-w24`（Not run on hardware）**：
+         - **验证镜像 `cd81q-perf-w24`（已于 2026-12-02 15:0x 上机通过，On hardware）**：
            - 驱动 `5abe86688f6dc78e1e68142d130eeacd358eafe8`，CDHash **`ae6fa9bac9a2142e54edf3693783630754fd530e`**（`driver cdhash in trustcache: True`，`objc_sync_imports=0`，`air_cache_entries=308`，构建日志 `UniXNU/out/build-logs/cd81q-perf-w24-payload-build.log` 0 警告 0 错误，`/tmp/unixnu-os-26C5035r` 已卸载）。
            - 复用 `cd78` 内核（`8c69e89f…`）、Data 种子（`39f9ad3f…`）与五项变体参数；基础载荷 `60476d9e…`，变体载荷 `payload.cd81q-perf-w24.img`（`209,715,200` B，SHA-256 `85c9c8f2e677de8dcae8958bcf555fd56184f0176c32373b92345389e31465a2`）。
            - 启动镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd81q-perf-w24.img`：`210,907,136` B，SHA-256 **`f74939f5c5e4433e943e3839e0ac59925ec6069632ffcfd25bb67b35dabd2d1a`**（`bootimg-contents.py --payload` 通过）；溯源 `UniXNU/out/provenance/cd81q-perf-w24{,-images}.json`。
-         - **下一步**：经用户当次同意后 RAM 启动 `cd81q-perf-w24` → ① 核对驱动 CDHash `ae6fa9ba…` 并跑 `scripts/nm-ca-harness/fs_prefetch_pso_switch.js` 验 5/5 `bad=0`；② 用户目视验证 `Photos.app` 相册网格与原图及活动监视器小图标；③ 清理平板 `nm-bc-*.bin` 与 `NativeAdrenoMetalV2-air-cache.bak-cd81o`，经用户同意后向 `UniXNU/NativeMetal` 提交独立 PR 并同步 `UniXNU/LLM-Docs`。
+         - **`cd81q-perf-w24` 上机验收（2026-12-02 15:00–15:08，On hardware，用户说“进fastboot了”后 RAM 启动）**：
+           - 预检槽位 a、`slot-unbootable:a = no`、`slot-retry-count:a = 5`、`3826 mV`；`boot-sheng.py` 45 s 观察期通过，`bootsessionuuid = 07BF4658-46EF-4998-AD1D-2048C1F7A6BD`，实机核对在用驱动 `CDHash = ae6fa9bac9a2142e54edf3693783630754fd530e`、`driver_rev = 5abe8668…`。
+           - **实机探针全绿**：`fs_prefetch_pso_switch.js` **5/5 `allPass: true`**（`single_b`/`same_pf_switch`/`via_nopf_switch`/`diff_pf_switch`/`cull_change_same_pso` 全 `status=4, bad=0/4096`）、`bc_partial_region.js` 3/3 满写 `status=4`、`bc_sample_quad.js` 5/5 `0/2280`、`icon_render.js` **8/8 正常**（`Music 7`/`Activity Monitor 16`/`Photos 32`/`Safari 13`）。
+           - **用户实机目视确认**：“当前都恢复了”（`Photos.app` 相册网格缩略图与原图、活动监视器小图标及 App Store 图片全部恢复正常）。`Photos` 驱动统一日志 0 条错误，0 GPU/`WindowServer`/`Photos` `.ips` 崩溃；已清理平板 `Photos` 临时目录残留的 14 份 `cd81o-diag` 转储文件（`14 -> 0`）。
+         - **下一步**：征求用户同意后，将 `5abe866`（及本轮 `cd81l`–`cd81q` 中尚未提 PR 的修复）整理为基于最新 `upstream/feat/a740-bringup` 的独立 PR 提交至 `UniXNU/NativeMetal`，并同步更新 `UniXNU/LLM-Docs`。
    - **（cd80c 之前的）下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
    - **（原）下一步**：经用户当次同意 `fastboot boot` 默认变体 → 按计划验收（台前调度、30 s 无黑块、`icon_render.js`、180 步拖窗、120 Hz 基准）→ 若仍有黑块换 `nm-off=0x13f` 变体按位二分；诊断日志里看 `command buffer error` 与 `nm-off kill mask` 两类行。
 
@@ -1862,7 +1868,7 @@
     - 产物：内核 `e93aa279`（XNU `__TEXT` 剩 `3,112 B`），镜像 `boot-v4-payload.bigwin-cd40-oc.img`（`4eb9e4f5`）与 `boot-v4-payload.bigwin-cd40-music.img`（`e98cea79`），**Not run on hardware**。
     - 上机验收步骤（取得用户当次同意后启动 `cd40-music` 或 `cd40-oc`）：① 先读 `sysctl -n kern.unixnu_aks_diag` 基线并跑只读小探针验证 `-3` 回 `0`、`-501` 回 `0xe00002f0`；② 对 `Privacy & Security`、锁屏与 `Resume Data Sync` 严格按 `sudo -k` → 空密码必拒 → 错密码必拒 → 正确密码通过 的顺序测试，每步前后对比 `kern.unixnu_aks_diag`（`selectors:` 与 `recent:`）；③ 改密码后验旧密码必拒、新密码通过，再改回原密码。
 
-### 15. App Store 商品图、Photos 照片上有线条；活动监视器里小图标渲染异常（cd81i 起，2026-12-02 用户报告；**未解决**；相册网格单独成文：[`docs/issues/2026-12-02-photos-grid-bc7-atlas.md`](docs/issues/2026-12-02-photos-grid-bc7-atlas.md)）
+### 15. App Store 商品图、Photos 照片上有线条；活动监视器里小图标渲染异常（cd81i 起，2026-12-02 用户报告；**已于 `cd81q-perf-w24` 实机全部解决，On hardware**；相册网格详细排查见 [`docs/issues/2026-12-02-photos-grid-bc7-atlas.md`](docs/issues/2026-12-02-photos-grid-bc7-atlas.md)）
 
 - **现象**（用户目视）：
   - App Store 商品图、Photos 照片上有成行的线条。
@@ -1879,6 +1885,8 @@
   | cd81j | 集成 + 4:2:2 拷贝修复 `924ceb2` | 有 | 用户说 |
   | cd81k | 集成 + VTMTS 绕开 `39f82ad` | 有 | 用户说“问题仍然存在” |
   | cd81l | 集成 + 局部间接数组展开 + IB1 段尾清缓存 `f7736e2` | **双击原图正常**（GPU `VTMTS` 0 坏点）；**相册网格缩略图仍异常**（缺 `BC7` `mtlFmt=152`） | 用户说 + 实机日志取证 |
+  | cd81m / cd81n / cd81o-diag | 集成 + BC1–BC7 (`16c84c0`) + 非整块上传 (`900c1a7`) | 图集上传与解码全绿，但相册网格仍饱和花屏、活动监视器小图标仍异常 | 用户 + 截图 + 实机二分 |
+  | **cd81q-perf-w24** | 集成 + PM4 `NM_CMD_BIND_RENDER_PIPELINE` 清 `last_pf_valid` (`5abe866`) | **全部恢复**（Photos 相册网格与原图、活动监视器小图标、App Store 图片均恢复；`fs_prefetch_pso_switch.js` 5/5、`bc_partial_region.js` 3/3、`bc_sample_quad.js` 5/5、`icon_render.js` 8/8 全绿） | **用户目视确认 + 实机探针（On hardware）** |
 
   所以不是 #20–#60 这批 PR 引入的，上游基线就有；下游驱动没有。
 - **确定的两个缺陷**（都与线条有关联，但修了这两处线条仍在）：

@@ -1,8 +1,8 @@
 # 问题记录：相册网格缩略图花屏（BC7 图集精灵）
 
-- 建立：2026-12-02 14:xx；更新：2026-12-02 14:5x
-- 状态：**已定位并落地修复，待 `cd81q-perf-w24` 上机验收**。
-- 平板当前：`cd81o-diag`（On hardware，已恢复干净默认 `Photos` 进程）。修复镜像 **`cd81q-perf-w24`**（`f74939f5…`，Not run on hardware）已打包；此前的诊断镜像 `cd81p-diag`（`8138267c…`，`diag/bc-trace` @ `d5c202e`）保留未动，不再必须上机。
+- 建立：2026-12-02 14:xx；更新：2026-12-02 15:0x
+- 状态：**已解决，实机验收全项通过（`cd81q-perf-w24`，On hardware）**。
+- 平板当前：**`cd81q-perf-w24`**（`f74939f5…`，`CDHash=ae6fa9ba…`，`bootsessionuuid=07BF4658-46EF-4998-AD1D-2048C1F7A6BD`，On hardware）。用户实机目视确认 **Photos 相册网格缩略图与原图、活动监视器小图标及 App Store 图片全部恢复正常**；`Photos` 临时目录遗留的 14 份 `cd81o-diag` 转储文件已清理完毕。
 - 相关记录：
   - [`HANDOFF.md`](../../HANDOFF.md) 顶部摘要、第 0 条 `cd81l`–`cd81q` 逐次记录及第 15 条“待解决的新增实机问题记录”（细节冲突时以 `HANDOFF.md` 为准）。
   - 早期方案 [`docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md`](../superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md)：它定位的根因（集成驱动没有 BC7）`cd81m` 已修，之后暴露了不整块上传（`cd81n` 已修）以及本轮定位并修复的 PM4 FS 预取缓存未失效缺陷（`cd81q`）。
@@ -50,7 +50,7 @@
 |---|---|---|
 | cd81l | 集成驱动没有 BC1–BC7，图集创建返回 `nil`（agy 定位） | 已修（`16c84c0`，cd81m 上 `mtlFmt=152` 拒绝为 0） |
 | cd81m | 尺寸不是整块的 BC 上传被拒（`replaceRegion:` 丢弃，blit 让命令缓冲失败），与 Apple 不一致 | 已修（`900c1a7`，cd81n 上 `bc_partial_region.js` 与本机一致） |
-| cd81n 起 | 同一渲染通道切换管线时 PM4 `NM_CMD_BIND_RENDER_PIPELINE` 内联重置 `SP_PS_INITIAL_TEX_LOAD_CNTL(.count=0)` 却漏清 `pstate.last_pf_valid`，致后续同预取描述的 `NM_CMD_SET_FS_PREFETCH` 被静默省略、片元读未初始化 SP 寄存器垃圾 | **已定位并修复**（`5abe866`，打包 `cd81q-perf-w24`，Not run on hardware） |
+| cd81n 起 | 同一渲染通道切换管线时 PM4 `NM_CMD_BIND_RENDER_PIPELINE` 内联重置 `SP_PS_INITIAL_TEX_LOAD_CNTL(.count=0)` 却漏清 `pstate.last_pf_valid`，致后续同预取描述的 `NM_CMD_SET_FS_PREFETCH` 被静默省略、片元读未初始化 SP 寄存器垃圾 | **已解决**（`5abe866`，`cd81q-perf-w24` 实机验收通过） |
 
 ## 已排除
 
@@ -116,20 +116,16 @@
   - `run_objc_tests.py`：ALL PASS；
   - `xcrun clang++ -std=c++20 -O3 -fno-exceptions -Wall -Wextra -Werror -arch arm64e` 单独编译 `emitter.cpp`：PASS；
   - 新增合成回归脚本 `scripts/nm-ca-harness/fs_prefetch_pso_switch.js`（5 组多 PSO / 动态状态切换场景）：本机 Apple M5 5/5 PASS（`0/4096` 误差）。
-- **验证镜像 `cd81q-perf-w24`（Not run on hardware）**：
-  - 驱动 `5abe86688f6dc78e1e68142d130eeacd358eafe8`，CDHash **`ae6fa9bac9a2142e54edf3693783630754fd530e`**（`driver cdhash in trustcache: True`，`objc_sync_imports=0`，`air_cache_entries=308`，构建日志 0 警告 0 错误，`/tmp/unixnu-os-26C5035r` 已卸载）。
-  - 载荷 `payload.cd81q-perf-w24.img`（`209,715,200` B，SHA-256 `85c9c8f2e677de8dcae8958bcf555fd56184f0176c32373b92345389e31465a2`；基础 `60476d9e…`）。
-  - 启动镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd81q-perf-w24.img`（`210,907,136` B，SHA-256 **`f74939f5c5e4433e943e3839e0ac59925ec6069632ffcfd25bb67b35dabd2d1a`**，`bootimg-contents.py --payload` 通过）；溯源 `UniXNU/out/provenance/cd81q-perf-w24{,-images}.json`。
+- **验证镜像 `cd81q-perf-w24` 上机实测结果（2026-12-02 15:00–15:08，On hardware）**：
+  - 驱动 `5abe86688f6dc78e1e68142d130eeacd358eafe8`，实机核对在用 CDHash **`ae6fa9bac9a2142e54edf3693783630754fd530e`**（`driver cdhash in trustcache: True`，`objc_sync_imports=0`，`air_cache_entries=308`，构建日志 0 警告 0 错误，`/tmp/unixnu-os-26C5035r` 已卸载），`bootsessionuuid = 07BF4658-46EF-4998-AD1D-2048C1F7A6BD`。
+  - 启动镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd81q-perf-w24.img`（`210,907,136` B，SHA-256 **`f74939f5c5e4433e943e3839e0ac59925ec6069632ffcfd25bb67b35dabd2d1a`**，`bootimg-contents.py --payload` 通过）；载荷 `payload.cd81q-perf-w24.img`（`85c9c8f2…`）；溯源 `UniXNU/out/provenance/cd81q-perf-w24{,-images}.json`。
+  - **实机探针全绿**：`fs_prefetch_pso_switch.js` **5/5 `allPass: true`**（全 `status=4, bad=0/4096`）、`bc_partial_region.js` 3/3 满写 `status=4`、`bc_sample_quad.js` 5/5 `0/2280`、`icon_render.js` **8/8 正常**（`Music 7`/`Activity Monitor 16`/`Photos 32`/`Safari 13`）。
+  - **用户目视确认**：Photos 相册网格缩略图与原图、活动监视器小图标及 App Store 图片全部恢复；`Photos` 驱动统一日志 0 错误，0 GPU/`WindowServer`/`Photos` `.ips` 崩溃；已清理平板 `Photos` 临时目录残留的 14 份 `cd81o-diag` 转储文件。
 
 ## 下一步
 
-1. **经用户当次同意 RAM 启动 `cd81q-perf-w24`**（`boot-v4-payload.bigwin-cd81q-perf-w24.img`，SHA-256 `f74939f5…`）：
-   - 核对平板在用驱动 CDHash 为 `ae6fa9ba…`；
-   - 在平板上跑 `scripts/nm-ca-harness/fs_prefetch_pso_switch.js`，确认 5/5 项 `bad=0`（与 Apple M5 一致）；
-   - 用户直接目视 `Photos.app` 相册网格缩略图各缩放级别与双击原图，同时顺带复核活动监视器小图标是否受同源缺陷改善。
-2. **实机验收通过后清理与上游提交**（须先问用户）：
-   - 清理平板 `Photos` 临时目录残留的 `nm-bc-*.bin` 及 `NativeAdrenoMetalV2-air-cache.bak-cd81o`；
-   - 从 `UniXNU/NativeMetal` 最新 `upstream/feat/a740-bringup` 在独立工作树开 `fix/pm4-invalidate-fs-prefetch-on-pipe-bind` PR，并按项目规则同步进度到 `UniXNU/LLM-Docs`。
+1. **征求用户同意后向上游提交 PR**：
+   - 从 `UniXNU/NativeMetal` 最新 `upstream/feat/a740-bringup` 在独立工作树开 `fix/pm4-invalidate-fs-prefetch-on-pipe-bind` 提交 `5abe866`（及经用户确认的 `cd81l`–`cd81n` 独立修复），并按项目规则同步进度到 `UniXNU/LLM-Docs`。
 
 ## 相关但没查的
 
