@@ -1,6 +1,8 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-02 10:3x（**平板当前 RAM 启动 `cd81l-perf-w24`**［`3ed54265…`，`NativeMetal-integration` `f7736e2`，`CDHash=8122065e…`，`bootsessionuuid=252BAC0B-32A2-4E42-A091-A27CBEDA8BAF`，**On hardware**］：用户实机目视确认 **Photos 双击点开原图已恢复正常显示**，实机进程内 GPU `VTPixelTransferSession`［1:1 30 轮 + 缩放重采样 × 毒化目标缓冲］**全数 `0` 坏点**；针对用户反馈 **“相册中缩略图的问题仍然存在，双击点开原图正常显示”**，已完成统一日志、图库衍生文件 `mtime`/魔数与 `Tungsten.framework` 全链路反汇编根因取证并归档至 [`docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md`](docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md)——锁定 `NativeMetal-integration` 为协调上游 `#19` 枚举名暂缓移植桌面 `BC1–BC7`，致 `Photos` 无条件使用的 `4532.ithmb`［`144 MB`，`fd 20r`］`4080×240` `BC7_RGBAUnorm`［`mtlFmt=152`］图集创建返回 `nil`，而 `PXGMetalTextureAtlas` 在 `_texture == nil` 时仍返回非空对象［`isOpaque=YES`、`texSize=(0,0)`］丢弃上传并绑定空纹理绘制异常/黑块；同时排除了磁盘缩略图缓存污染、`PXG` `.nmir3` 着色器差异、奇偶高 `IOSurface` 采样与线性 mipmap 生成。下一步按归档方案移植与 `#19` 同名的 `BC1–BC7` 14 种格式并构建 `cd81m-perf-w24`［**Not implemented yet**］。NativeMetal #31–#60 与 Adreno740 #33 已提交，待合并。）
+更新时间：2026-12-02 1x:xx（平板仍是 `cd81l-perf-w24`，On hardware）。按 agy 的方案 [`2026-12-02-cd81m-photos-bc7-thumbnails-plan.md`](docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md) 把桌面 BC1–BC7 移植进 `NativeMetal-integration`（`3df5b7c`/`97eb073`/`16c84c0`），主机测试全过，已打包 **`cd81m-perf-w24`**（`371f3883…`，**Not run on hardware**），待用户当次同意后上机验收相册网格缩略图。
+
+> 上一版顶部说明：2026-12-02 10:3x（**平板当前 RAM 启动 `cd81l-perf-w24`**［`3ed54265…`，`NativeMetal-integration` `f7736e2`，`CDHash=8122065e…`，`bootsessionuuid=252BAC0B-32A2-4E42-A091-A27CBEDA8BAF`，**On hardware**］：用户实机目视确认 **Photos 双击点开原图已恢复正常显示**，实机进程内 GPU `VTPixelTransferSession`［1:1 30 轮 + 缩放重采样 × 毒化目标缓冲］**全数 `0` 坏点**；针对用户反馈 **“相册中缩略图的问题仍然存在，双击点开原图正常显示”**，已完成统一日志、图库衍生文件 `mtime`/魔数与 `Tungsten.framework` 全链路反汇编根因取证并归档至 [`docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md`](docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md)——锁定 `NativeMetal-integration` 为协调上游 `#19` 枚举名暂缓移植桌面 `BC1–BC7`，致 `Photos` 无条件使用的 `4532.ithmb`［`144 MB`，`fd 20r`］`4080×240` `BC7_RGBAUnorm`［`mtlFmt=152`］图集创建返回 `nil`，而 `PXGMetalTextureAtlas` 在 `_texture == nil` 时仍返回非空对象［`isOpaque=YES`、`texSize=(0,0)`］丢弃上传并绑定空纹理绘制异常/黑块；同时排除了磁盘缩略图缓存污染、`PXG` `.nmir3` 着色器差异、奇偶高 `IOSurface` 采样与线性 mipmap 生成。下一步按归档方案移植与 `#19` 同名的 `BC1–BC7` 14 种格式并构建 `cd81m-perf-w24`［**Not implemented yet**］。NativeMetal #31–#60 与 Adreno740 #33 已提交，待合并。）
 
 > 上一版顶部说明：2026-12-02 04:3x（**平板最近一次实机仍是 `cd81k-perf-w24`**［`b4d2dea7…`，**On hardware**］；本轮已完成 `cd81i`–`cd81k` 全部已知渲染问题的根因定位、方案落盘［[`docs/superpowers/plans/2026-12-02-cd81l-rendering-root-causes-fix.md`](docs/superpowers/plans/2026-12-02-cd81l-rendering-root-causes-fix.md)］、`NativeMetal-integration` 代码修复［`11a1455` + `5aae69c` + `f7736e2`］与主机全量门禁验证，并打包 **`cd81l-perf-w24`**［`UniXNU/out/flash/boot-v4-payload.bigwin-cd81l-perf-w24.img`，`210,907,136` B，SHA-256 **`3ed542650b7d45bad4f9e85dca1c69662446a56e43827ad5fc52e2c990c24efa`**，**Not run on hardware**］，待用户当次同意后 `fastboot boot` 实机验收。详见第 0 条末尾“cd81l 根因定位与修复”与“待解决的新增实机问题记录”第 15 条。NativeMetal #31–#60 与 Adreno740 #33 已提交，待合并。）
 
@@ -254,6 +256,27 @@
            3. **确证根因（缺失桌面 `BC1–BC7` + `PXGMetalTextureAtlas` 静默空纹理缺陷）**：反汇编 `Tungsten.framework` 并在实机验证，arm64 macOS 上 `Photos` 不检查 `supportsBCTextureCompression` 直接创建 `4080×240`（`17 × 240×240`）`BC7` 图集；`newTextureWithDescriptor:` 返回 `nil` 后，`-[PXGMetalTextureAtlas initWithThumbnailSize:...]` **仍返回非空 `PXGMetalTextureAtlas` 对象**（`atlas.texture == nil`、`isOpaque == YES`），`addSprite...` 读到宽高 `(0,0)`（`1/texSize = +Inf -> NaN` UV）并向 `nil` 纹理空转 `fastCopyBytes:`，`PXGMetalRenderer` 绑定 `setFragmentTexture:nil atIndex:0` 绘制不透明黑块 `[0,0,0,255]` / 缺损单元。下游 `NativeMetal`（`cd80d`）已含 `BC1–BC7`（`edda7c9`/`6623774`/`7a50ab2`），而 `NativeMetal-integration` 为对齐上游 `#19` 枚举名暂缓合入。
            4. **已排除次要路径**：`Photos` 沙盒内 8 个 `Tungsten` `.nmir3` 与 `cd80d` 仅差固定头部元数据（`+7B` `"-a750r2"` + `+4B` `max_waves`）；实机 `MTLRenderCommandEncoder` 向 `1808×1230`（`h%4==2`）`BGRA` `IOSurface` 采样 `360×360 bpr=1440`（shadow）、`260×348 bpr=1088`（direct）、`194×348 bpr=832` 全数 `status=4, bad=0`；`PXG` 线性 A2D `generateMipmapsForTexture:` 与 `#510` 多平面 `IOSurface` shadow 核对无误。
          - **下一步（待用户指令后执行，Not implemented yet）**：按 [`docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md`](docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md) 将桌面 `BC1–BC7` 14 种格式（采用上游 `#19` 枚举名 + 下游 `edda7c9`/`6623774`/`7a50ab2` 硬件块拷贝与视图细节）端到端合入 `NativeMetal-integration`，通过主机全套门禁后打包 `cd81m-perf-w24`。
+       - **cd81m 实施（2026-12-02，Claude；用户：“读取agy最新的设计文档以及handoff，按照方案进行落地实施”）**：
+         - **集成分支三个提交**，细节和对方案的两处更正见方案 §4：
+           - `3df5b7c` schema/Rust：BC 枚举与 #19 逐字节相同。
+           - `97eb073` pm4：描述符、块布局、按块原样拷贝。
+           - `16c84c0` ObjC：在集成分支自己的代码上改成块几何，没有照搬下游块。
+         - **对方案的更正**：151 的名字是 `BC6H_RGB_UFLOAT`；#19 没改 `.schema`。另外下游 cd80d 的 `supportsBCTextureCompression` 其实是 `NO`，这次按方案报 `YES`。
+         - **主机测试**（均为当回合）：
+           - `verify_schemas` PASS；`cargo test`（`-D warnings`）全过。
+           - `pm4_a740_test` ASan/UBSan PASS；`run_objc_tests.py` 29 项 PASS。
+           - 新 ObjC 测试在旧代码上失败（4080×240 BC7 图集往返 `memcmp`），新代码通过。
+           - arm64e `-O3 -fno-exceptions -Werror` 编译 pm4 三个源文件通过。
+           - 镜像构建（发布编译）日志 0 警告 0 错误。
+         - **镜像 `cd81m-perf-w24`（Not run on hardware）**：
+           - 驱动 `16c84c0`，CDHash `84113529436579c4c2872faee0fee65f5853380f`（在 trustcache 内）。
+           - 内核 `8c69e89f…`（密封后 `25faab1f…`）、种子 `39f9ad3f…`、五项参数同 cd81l。
+           - 镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd81m-perf-w24.img`，SHA-256 `371f38832766e8e43cf615279df829c9b8d97588fda7a246eb31e06e1c6da945`；溯源 `cd81m-perf-w24{,-images}.json`。
+         - 构建脚本移进工作区：`scripts/build-nm-image.sh <标签> <NativeMetal 目录>`。用前先 attach 构建盘、把 OS 镜像只读挂到 `/tmp/unixnu-os-26C5035r`。
+         - **下一步**：经用户当次同意上机。
+           1. 看统一日志 `mtlFmt=152` 拒绝是否为 0。
+           2. 用户目视相册网格各缩放级别和双击原图。
+           3. 顺带回归 App Store 图片与图标。
    - **（cd80c 之前的）下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
    - **（原）下一步**：经用户当次同意 `fastboot boot` 默认变体 → 按计划验收（台前调度、30 s 无黑块、`icon_render.js`、180 步拖窗、120 Hz 基准）→ 若仍有黑块换 `nm-off=0x13f` 变体按位二分；诊断日志里看 `command buffer error` 与 `nm-off kill mask` 两类行。
 

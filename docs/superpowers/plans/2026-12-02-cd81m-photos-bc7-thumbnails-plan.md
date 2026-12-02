@@ -1,7 +1,7 @@
 # `cd81l` Hardware Results & `Photos.app` Thumbnail Root-Cause Forensics (`cd81m-perf-w24` Plan)
 
 Date: 2026-12-02  
-Status: **Root-cause forensics archived; code changes NOT implemented yet (awaiting user instruction to execute)**  
+Status: **Implemented in `NativeMetal-integration` (`3df5b7c`, `97eb073`, `16c84c0`, 2026-12-02, Claude); host gates green; `cd81m-perf-w24` image built, Not run on hardware** (see §4)  
 Current hardware baseline: `cd81l-perf-w24` (`UniXNU/out/flash/boot-v4-payload.bigwin-cd81l-perf-w24.img`, SHA-256 `3ed542650b7d45bad4f9e85dca1c69662446a56e43827ad5fc52e2c990c24efa`, `NativeMetal-integration` `f7736e2`, `CDHash=8122065ecf5f658bba8a5a2ae558806b5b5ddcf4`, `bootsessionuuid=252BAC0B-32A2-4E42-A091-A27CBEDA8BAF`, **On hardware**)  
 Target next branch / image: `NativeMetal-integration` (`local/integration-20261201`) -> `cd81m-perf-w24`
 
@@ -142,3 +142,54 @@ Disassembled `Tungsten.framework` (`PXGMetalRenderer`, `PXGMetalTextureConverter
 2. **Hardware verification (`cd81m-perf-w24`, only after explicit user fastboot consent)**:
    - `/usr/bin/log show` on `org.unixnu.nativemetal` while opening and scrolling/zooming `Photos.app`: **`0` `mtlFmt=152` (`unmapped_fmt`) errors** and **`0` command buffer errors**.
    - User visual check in `Photos.app`: album/library thumbnail grid at all zoom levels (`4532.ithmb` `BC7` + `5005_c.jpeg` `BGRA`) and double-click 1-up original photo view both display cleanly; if any residual visual artifact were still observed at a specific zoom level, capture an explicit user-authorized `screencapture` crop to distinguish UI/layer paths immediately.
+
+---
+
+## 4. 实施记录（2026-12-02，Claude，用户指示“按照方案进行落地实施”）
+
+### 4.1 核对方案中的事实（实施前）
+
+- 集成分支 `local/integration-20261201` 干净，头部 `f7736e2`（agy 的 `11a1455`/`5aae69c`/`f7736e2` 叠在 `39f82ad` 之上）。
+- 下游提交 `edda7c9`、`6623774`、`7a50ab2` 存在。重新拉取上游 PR #19（仍 open，`516d1c0`）核对枚举名：
+  - 与方案一致：`NM_FMT_BC1_RGBA`…`NM_FMT_BC7_RGBA_UNORM_SRGB`，Rust `Bc1Rgba`…`Bc7RgbaUnormSrgb`，`supportsBCTextureCompression = YES`。
+  - **一处更正**：151 在 #19 里叫 `NM_FMT_BC6H_RGB_UFLOAT`，不是方案里写的 `BC6H_RGBU_FLOAT`。
+  - #19 **没有改** `schema/resource_contract.schema`，所以那里的键按头文件名去掉 `NM_FMT_` 前缀（`verify_schemas.py` 要求三处一致）。
+- 下游 cd80d（相册网格正常）的 `supportsBCTextureCompression` 其实仍是 `NO`，只是允许创建 BC 纹理。这次按方案和 #19 报 `YES`。若上机发现别的应用因此改走 BC 路径出问题，退回 `NO` 不影响相册（相册不检查这个值）。
+
+### 4.2 三个提交
+
+1. `3df5b7c` **`feat(schema,rust)`**（移植 `edda7c9`）：
+   - schema/C/Rust 的 BC 块与 #19 逐字节相同。
+   - Rust 部分的冲突（下游无关代码混入）按集成分支保留，只手工打 BC 相关块：
+     - backend 不给 BC 资源 GMEM/UBWC/scanout 标志；
+     - FFI 映射 130–153，导出 `nm_v2_format_block_info`。
+   - `resolve_atts` 在集成分支是 `Vec`，相应改写。
+   - `cargo test`（`-D warnings`，独立 target 目录）全过，含两个 BC 新测试。
+2. `97eb073` **`feat(pm4-a740)`**（移植 `6623774`）：
+   - 描述符、块布局，以及 A2D/M2M 按块的原样拷贝（Turnip `copy_format`）。
+   - `emitter.cpp` 的补丁按区间手工合入。git 自动按偏移打的几块落到了清屏 case 里，已作废重做。
+   - 保留 4:2:2 的 `map_copy_pixel_format`。
+   - 冲突合并里修了两处会出错的地方：`BGRG422` 丢了 `return true` 会落到 BC1；`main()` 混入 5 个不存在的下游测试调用和一个多余的 `}`。
+   - `pm4_a740_test` ASan/UBSan 全过；arm64e `-O3 -fno-exceptions -Werror` 编译 `emitter`/`descriptors`/`ubwc` 通过。
+3. `16c84c0` **`feat(objc)`**（`7a50ab2` 的 BC 部分）：
+   - 下游的 ObjC 块依赖集成分支没有的分配池、锁和日志函数，3-way 合并会带进整段下游函数，**所以没有照搬**，而是在集成分支自己的代码上按同样的块几何改写。
+   - 改动点：
+     - `replaceRegion:`/`getBytes:`；
+     - 线性、buffer 背衬和 heap 纹理的块行分配（heap 尺寸查询与放置保持一致）；
+     - buffer↔texture 与线性 texture↔texture 拷贝的块对齐校验和字节计算（GPU blit 仍传像素坐标，由 batch builder 和 emitter 换算）；
+     - 视图格式要求块几何一致；压缩格式不生成 mipmap；`supportsBCTextureCompression = YES`。
+   - 走 IOSurface 影子或分块暂存的拷贝路径对 BC 如实拒绝。
+   - 新主机测试 `test_bc1_to_bc7_textures_uploads_and_blits` 覆盖：
+     - 14 种格式创建；
+     - 相册的 4080×240 BC7 图集在 Shared/Managed 两种存储下整幅与 240×240 槽位往返；
+     - BC7 sRGB 视图、BC1 非 4 倍数 mip 链、非块边界写入被忽略；
+     - GPU 与非对齐 CPU 的 B2T/T2T/T2B（含子矩形）；
+     - heap 尺寸。
+   - 在旧 `.mm` 上它失败（只把能力改成 YES 后，失败点正是图集往返 `memcmp`），新代码通过。
+   - `run_objc_tests.py` 29 项全过。
+
+### 4.3 镜像
+
+- `cd81m-perf-w24`：集成分支 `16c84c0`，内核、种子、五项参数同 cd81l。构建结果见 HANDOFF。
+- 构建脚本移进工作区：`scripts/build-nm-image.sh`（原在会话临时目录）。
+- 上机验收按 §3.3 第 2 条：统一日志 `mtlFmt=152` 拒绝为 0；用户目视相册网格各缩放级别与双击原图。
