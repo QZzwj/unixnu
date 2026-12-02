@@ -1,6 +1,8 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-02 1x:xx（**平板当前 RAM 启动 `cd81o-diag`**，On hardware）。Photos 网格仍全部花屏：图集内容在平板 GPU 上解码正确，问题在 Photos 画图集精灵这一步（片元输出纯饱和色，按三角形分半）；驱动和 ir3 开关 A/B 都无效，新增的合成检查都与本机一致。已打包 **`cd81p-diag`**（`8138267c…`，Not run on hardware），用来记录这类绘制的完整状态；问题记录见 [`docs/issues/2026-12-02-photos-grid-bc7-atlas.md`](docs/issues/2026-12-02-photos-grid-bc7-atlas.md)；活动监视器小图标仍异常（第 15 条）。
+更新时间：2026-12-02 14:5x（**平板当前仍 RAM 启动 `cd81o-diag`**，On hardware，已恢复干净默认 `Photos` 进程）。**Photos 相册网格缩略图花屏根因已 100% 实机确证并完成修复与打包**：问题位于上游既有 PM4 发射器缺陷 `cpp/pm4-a740/src/emitter.cpp:906`——`NM_CMD_BIND_RENDER_PIPELINE` 在 SDS/非 SDS 与 GMEM/SYSMEM 下均会内联重置 `SP_PS_INITIAL_TEX_LOAD_CNTL(.count = 0)`，却漏置 `pstate.last_pf_valid = false;`，致同一渲染通道切换到另一条具相同 `_fsPrefetch` 载荷的管线（或经无预取管线切回、或改 cull/winding/fill/depth-bias 重发管线状态）时 `NM_CMD_SET_FS_PREFETCH` 命中 `memcmp == 0` 被静默省略、片元读未初始化 SP 寄存器垃圾输出 `{0, 255}` 饱和色与对角分半；实机 `cd81o-diag` 双 PSO 复现 `34/34` 坏并通过 `count=2` 桥接验证降为 `0/17` 与 Apple M5 逐像素一致。已在 `NativeMetal-integration` 分支 `local/integration-20261201` 提交 **`5abe866`**（主机全套测试全过，含新增 7 模式 `test_fs_prefetch_reemitted_after_pipeline_bind` 先红后绿）并打包 **`cd81q-perf-w24`**（`UniXNU/out/flash/boot-v4-payload.bigwin-cd81q-perf-w24.img`，SHA-256 **`f74939f5…`**，`CDHash=ae6fa9ba…`，**Not run on hardware**），待用户当次同意后 `fastboot boot` 上机验收；详见第 0 条 `cd81q` 与 [`docs/issues/2026-12-02-photos-grid-bc7-atlas.md`](docs/issues/2026-12-02-photos-grid-bc7-atlas.md)；活动监视器小图标仍待验收确认（第 15 条）。
+
+> 上一版顶部说明：2026-12-02 1x:xx（**平板当前 RAM 启动 `cd81o-diag`**，On hardware）。Photos 网格仍全部花屏：图集内容在平板 GPU 上解码正确，问题在 Photos 画图集精灵这一步（片元输出纯饱和色，按三角形分半）；驱动和 ir3 开关 A/B 都无效，新增的合成检查都与本机一致。已打包 **`cd81p-diag`**（`8138267c…`，Not run on hardware），用来记录这类绘制的完整状态；问题记录见 [`docs/issues/2026-12-02-photos-grid-bc7-atlas.md`](docs/issues/2026-12-02-photos-grid-bc7-atlas.md)；活动监视器小图标仍异常（第 15 条）。
 
 > 上一版顶部说明：2026-12-02 10:3x（**平板当前 RAM 启动 `cd81l-perf-w24`**［`3ed54265…`，`NativeMetal-integration` `f7736e2`，`CDHash=8122065e…`，`bootsessionuuid=252BAC0B-32A2-4E42-A091-A27CBEDA8BAF`，**On hardware**］：用户实机目视确认 **Photos 双击点开原图已恢复正常显示**，实机进程内 GPU `VTPixelTransferSession`［1:1 30 轮 + 缩放重采样 × 毒化目标缓冲］**全数 `0` 坏点**；针对用户反馈 **“相册中缩略图的问题仍然存在，双击点开原图正常显示”**，已完成统一日志、图库衍生文件 `mtime`/魔数与 `Tungsten.framework` 全链路反汇编根因取证并归档至 [`docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md`](docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md)——锁定 `NativeMetal-integration` 为协调上游 `#19` 枚举名暂缓移植桌面 `BC1–BC7`，致 `Photos` 无条件使用的 `4532.ithmb`［`144 MB`，`fd 20r`］`4080×240` `BC7_RGBAUnorm`［`mtlFmt=152`］图集创建返回 `nil`，而 `PXGMetalTextureAtlas` 在 `_texture == nil` 时仍返回非空对象［`isOpaque=YES`、`texSize=(0,0)`］丢弃上传并绑定空纹理绘制异常/黑块；同时排除了磁盘缩略图缓存污染、`PXG` `.nmir3` 着色器差异、奇偶高 `IOSurface` 采样与线性 mipmap 生成。下一步按归档方案移植与 `#19` 同名的 `BC1–BC7` 14 种格式并构建 `cd81m-perf-w24`［**Not implemented yet**］。NativeMetal #31–#60 与 Adreno740 #33 已提交，待合并。）
 
@@ -360,6 +362,27 @@
            - 每条管线的前 2 次绘制，把顶点阶段缓冲区的字节转储到进程临时目录。这些是几何和精灵记录，不含图像。
            - CDHash `3619928d3fe700e4ea9d1b111e9953deb7596071`（在 trustcache 内），镜像 SHA-256 `8138267c3387e3c93f47400db3dedf92ec477a16657c32b40d4a08537c01e4a3`，构建日志 0 警告 0 错误。
            - 主机 ObjC 测试 29 项通过。
+       - **`cd81q-perf-w24`：Photos 网格缩略图花屏根因 100% 实机确证、PM4 修复与打包（2026-12-02 14:3x–14:5x，镜像 Not run on hardware；完整记录 [`docs/issues/2026-12-02-photos-grid-bc7-atlas.md`](docs/issues/2026-12-02-photos-grid-bc7-atlas.md)）**：
+         - **上游查重**：同步拉取 `UniXNU/NativeMetal`（`upstream/feat/a740-bringup` @ `87877ed` 及全部公开 PR：`gh search prs --owner UniXNU "prefetch"`）——**查过，没有修复**。上游 `7d113aa`（`nm03`）引入 `pstate.last_pf_valid` 缓存时漏在 `NM_CMD_BIND_RENDER_PIPELINE` 失效它，而本地旧下游 `NativeMetal`（`ed76ad2`）在 `emitter.cpp:1085` 有 `pstate.last_pf_valid = false;`。
+         - **精确根因与实机证明（`cd81o-diag` Adreno 740 vs 本机 Apple M5）**：
+           - `sysmem_3d.cpp` 的 `emit_render_pipeline_state[_dynamic]` 在 SDS/非 SDS 与 GMEM/SYSMEM 下均内联发射 `SP_PS_INITIAL_TEX_LOAD_CNTL(.count = 0)`，但 `emitter.cpp:905-906` 在 `NM_CMD_BIND_RENDER_PIPELINE` 发射管线状态后只重置了 `pstate.last_dbias_valid = false;`，**漏置 `pstate.last_pf_valid = false;`**。
+           - `Photos` 同一渲染通道内多条 `Tungsten` 精灵管线共用逐字节相同的 32B `_fsPrefetch` 载荷（`count=1, wrmask=0xf`）：切换至第二条管线时 `NM_CMD_SET_FS_PREFETCH` 命中 `memcmp == 0` 被省略，使 `SP_PS_INITIAL_TEX_LOAD_CNTL.count` 停留在 `0`，片元读未初始化 SP 寄存器垃圾经 `sRGB->P3` 色彩转换溢出为 `{0, 255}` 饱和色并按三角形对角分半。
+           - 实机复现与干预证明：单 PSO 还原绘制与 Apple M5 `0/34` 差异；同通道 `Draw 0 (pso_plain) -> Draw 1 (pso_bc7)` 必现 **`34/34` 坏**（`BGRA8`、`NATIVE_METAL_FORCE_SYSMEM=1`、`NM_DISABLE_SDS=1` 均同现）；最小 MSL 双绘制 `fsPref4 -> fsPref4_b` 必坏，而 `fsPref4 -> fsPref3 (wrmask=0x7)` / `fsSolid -> fsPref4_b` 全绿；在两绘制间插入 `count=0` 无预取绘制仍 `17/17` 坏，插入 `count=2` 桥接绘制（打断 `memcmp == 0`）后全部从 **`17/17` 坏降至 `0/17` 与 Apple M5 逐像素一致**。平板已恢复干净默认 `Photos` 进程。
+         - **修复提交（`NativeMetal-integration` `local/integration-20261201` @ `5abe866`，作者 `huanmeng`，零 AI 署名，未推送；`diag/bc-trace` @ `d5c202e` 保持不动）**：
+           - `cpp/pm4-a740/src/emitter.cpp:904-908`：在 `NM_CMD_BIND_RENDER_PIPELINE` 发射管线状态后（早退 elision 之后）补上 `pstate.last_pf_valid = false;`。
+           - `cpp/pm4-a740/tests/pm4_a740_test.cpp`：新增 `test_fs_prefetch_reemitted_after_pipeline_bind()`（覆盖 7 组 `{GMEM 多/单 tile, SYSMEM} × {非 SDS, SDS} × {IB2, inline}` × `A->A` elision / `A->B(同 pf)` / `A->no-pf->A` / `cull_mode` / `SET_DEPTH_BIAS`），先红后绿。
+         - **主机验证（当回合全部通过）**：
+           - `pm4_a740_test` + `compiler_shim_test` + C11 CABI（ASan/UBSan + `-Wall -Wextra -Werror`）：PASS；
+           - `verify_schemas.py`（4 schemas / 34 structs）：PASS；
+           - `RUSTFLAGS="-D warnings" cargo test --workspace --exclude runner-tablet --exclude backend-linux-msm`：92/92 PASS；
+           - `run_objc_tests.py`：ALL PASS；
+           - `xcrun clang++ -std=c++20 -O3 -fno-exceptions -Wall -Wextra -Werror -arch arm64e` 编译 `emitter.cpp`：PASS；
+           - 新增回归探针 `scripts/nm-ca-harness/fs_prefetch_pso_switch.js`：本机 Apple M5 5/5 PASS（`0/4096` 误差）。
+         - **验证镜像 `cd81q-perf-w24`（Not run on hardware）**：
+           - 驱动 `5abe86688f6dc78e1e68142d130eeacd358eafe8`，CDHash **`ae6fa9bac9a2142e54edf3693783630754fd530e`**（`driver cdhash in trustcache: True`，`objc_sync_imports=0`，`air_cache_entries=308`，构建日志 `UniXNU/out/build-logs/cd81q-perf-w24-payload-build.log` 0 警告 0 错误，`/tmp/unixnu-os-26C5035r` 已卸载）。
+           - 复用 `cd78` 内核（`8c69e89f…`）、Data 种子（`39f9ad3f…`）与五项变体参数；基础载荷 `60476d9e…`，变体载荷 `payload.cd81q-perf-w24.img`（`209,715,200` B，SHA-256 `85c9c8f2e677de8dcae8958bcf555fd56184f0176c32373b92345389e31465a2`）。
+           - 启动镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd81q-perf-w24.img`：`210,907,136` B，SHA-256 **`f74939f5c5e4433e943e3839e0ac59925ec6069632ffcfd25bb67b35dabd2d1a`**（`bootimg-contents.py --payload` 通过）；溯源 `UniXNU/out/provenance/cd81q-perf-w24{,-images}.json`。
+         - **下一步**：经用户当次同意后 RAM 启动 `cd81q-perf-w24` → ① 核对驱动 CDHash `ae6fa9ba…` 并跑 `scripts/nm-ca-harness/fs_prefetch_pso_switch.js` 验 5/5 `bad=0`；② 用户目视验证 `Photos.app` 相册网格与原图及活动监视器小图标；③ 清理平板 `nm-bc-*.bin` 与 `NativeAdrenoMetalV2-air-cache.bak-cd81o`，经用户同意后向 `UniXNU/NativeMetal` 提交独立 PR 并同步 `UniXNU/LLM-Docs`。
    - **（cd80c 之前的）下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
    - **（原）下一步**：经用户当次同意 `fastboot boot` 默认变体 → 按计划验收（台前调度、30 s 无黑块、`icon_render.js`、180 步拖窗、120 Hz 基准）→ 若仍有黑块换 `nm-off=0x13f` 变体按位二分；诊断日志里看 `command buffer error` 与 `nm-off kill mask` 两类行。
 

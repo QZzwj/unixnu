@@ -1,12 +1,12 @@
 # 问题记录：相册网格缩略图花屏（BC7 图集精灵）
 
-- 建立：2026-12-02 14:xx
-- 状态：**未定位**。上传侧已排除，问题在 Photos 用 BC7 图集画缩略图这一步。
-- 平板当前：`cd81o-diag`（On hardware）。下一个镜像 `cd81p-diag` 已打包，没上过机。
+- 建立：2026-12-02 14:xx；更新：2026-12-02 14:5x
+- 状态：**已定位并落地修复，待 `cd81q-perf-w24` 上机验收**。
+- 平板当前：`cd81o-diag`（On hardware，已恢复干净默认 `Photos` 进程）。修复镜像 **`cd81q-perf-w24`**（`f74939f5…`，Not run on hardware）已打包；此前的诊断镜像 `cd81p-diag`（`8138267c…`，`diag/bc-trace` @ `d5c202e`）保留未动，不再必须上机。
 - 相关记录：
-  - [`HANDOFF.md`](../../HANDOFF.md) 第 15 条“待解决的新增实机问题记录”，以及第 0 条里 cd81l–cd81p 的逐次记录（细节冲突时以 `HANDOFF.md` 为准）。
-  - agy 的方案 [`docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md`](../superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md)：它定位的根因（集成驱动没有 BC7）cd81m 已修，但修完后网格换了一种坏法，见下文。
-- 驱动代码：`NativeMetal-integration` 的 `local/integration-20261201`（修复在这里做）；诊断代码只在本地分支 `diag/bc-trace`，不推送、不合并。
+  - [`HANDOFF.md`](../../HANDOFF.md) 顶部摘要、第 0 条 `cd81l`–`cd81q` 逐次记录及第 15 条“待解决的新增实机问题记录”（细节冲突时以 `HANDOFF.md` 为准）。
+  - 早期方案 [`docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md`](../superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md)：它定位的根因（集成驱动没有 BC7）`cd81m` 已修，之后暴露了不整块上传（`cd81n` 已修）以及本轮定位并修复的 PM4 FS 预取缓存未失效缺陷（`cd81q`）。
+- 驱动代码：`NativeMetal-integration` 的 `local/integration-20261201`（已提交修复 **`5abe866`**）；诊断分支 `diag/bc-trace`（`d5c202e`）原样保留，不推送、不合并。
 
 ## 现象
 
@@ -50,7 +50,7 @@
 |---|---|---|
 | cd81l | 集成驱动没有 BC1–BC7，图集创建返回 `nil`（agy 定位） | 已修（`16c84c0`，cd81m 上 `mtlFmt=152` 拒绝为 0） |
 | cd81m | 尺寸不是整块的 BC 上传被拒（`replaceRegion:` 丢弃，blit 让命令缓冲失败），与 Apple 不一致 | 已修（`900c1a7`，cd81n 上 `bc_partial_region.js` 与本机一致） |
-| cd81n 起 | 图集精灵的绘制输出越界值，按三角形分半 | **未定位** |
+| cd81n 起 | 同一渲染通道切换管线时 PM4 `NM_CMD_BIND_RENDER_PIPELINE` 内联重置 `SP_PS_INITIAL_TEX_LOAD_CNTL(.count=0)` 却漏清 `pstate.last_pf_valid`，致后续同预取描述的 `NM_CMD_SET_FS_PREFETCH` 被静默省略、片元读未初始化 SP 寄存器垃圾 | **已定位并修复**（`5abe866`，打包 `cd81q-perf-w24`，Not run on hardware） |
 
 ## 已排除
 
@@ -80,22 +80,56 @@
 
 `bc7_dump_to_rgba.js` 是解码工具：把驱动转储的 BC7 原始数据在本机（或平板）GPU 上解成 RGBA。
 
-## 还不知道的
+## 最终根因与实机闭环证明（2026-12-02 14:3x）
 
-- Photos 画图集精灵用的管线（顶点格式、绑定的缓冲区和纹理、采样器、顶点到片元的变量）和上面的合成检查差在哪里。合成检查都猜不中，需要绘制时的实际状态，这就是 `cd81p-diag` 要取的。
-- 下游驱动（cd80d）上相册网格到底正不正常。正常的话，问题出在下游与集成驱动的差异上，可以直接对比。
-- 为什么偶尔有一张正常（cd81o-diag 上的手机截图）：可能不在图集里，或者走了别的管线。
+### 精确根因（上游既有缺陷，下游未中招）
+
+- `cpp/pm4-a740/src/sysmem_3d.cpp` 的 `emit_render_pipeline_state` 与 `emit_render_pipeline_state_dynamic` 在 **SDS 与非 SDS、GMEM 与 SYSMEM** 所有路径下都会内联发射 `A6XX_SP_PS_INITIAL_TEX_LOAD_CNTL(.count = 0u, ...)`。
+- 但 `cpp/pm4-a740/src/emitter.cpp:901-906` 在 `NM_CMD_BIND_RENDER_PIPELINE` 发射完管线状态后只置了 `pstate.last_dbias_valid = false;`，**漏置 `pstate.last_pf_valid = false;`**。
+- 紧接着的 `NM_CMD_SET_FS_PREFETCH`（`emitter.cpp:1114-1119`）在 `pstate.last_pf_valid == true` 且新旧 `NmFsPrefetchPayload` 逐字节相等（`memcmp == 0`）时直接跳过发射，使硬件寄存器 `SP_PS_INITIAL_TEX_LOAD_CNTL.count` 停留在 `0`。
+- 对照历史与上游查重：
+  - 上游 `UniXNU/NativeMetal`（`feat/a740-bringup` @ `87877ed` 及全部公开 PR：`gh search prs --owner UniXNU "prefetch"`）**查过，没有修复**——该缺陷由上游 `7d113aa`（`nm03`）引入 `last_pf_valid` 缓存时遗漏导致。
+  - 本地旧下游 `NativeMetal`（`ed76ad2`，`cd80c`/`cd80d`）在 `emitter.cpp:1085` 有 `pstate.last_pf_valid = false;`，所以旧下游不触发。
+
+### 与全部已知现象 100% 吻合
+
+1. **为什么单 PSO 合成测试全绿，Photos 却全坏**：此前全部单 PSO 合成测试只绑过一条管线；而 Photos 在同一渲染通道内连续切换多条 `Tungsten` 精灵管线，其中 5 条启用了初始纹理预取（`PREFETCH[0]`）的片元管线经实测具有**逐字节完全相同的 32 字节 `_fsPrefetch` 载荷**（`count=1, end_of_quad=1, samp_bindless_id=160, tex_bindless_id=32, dst=2, wrmask=0xf, bindless=1, cmd=1`）。第二条起所有同预取管线都命中 `memcmp == 0` 跳过恢复 `.count = 1`，片元直接读入未初始化的 SP 寄存器（`r0.z..r1.y`）并经 `sRGB -> Display P3` 色彩矩阵放大溢出为 `{0, 255}` 饱和品红/青/黄/黑，且相邻三角形落入不同寄存器波/布局呈现锐利对角分半。
+2. **为什么所有 A/B 开关都无效**：`NM_DISABLE_SDS`、`NM_V2_DISABLE_GMEM_IB2`、`NATIVE_METAL_FORCE_SYSMEM=1` 全都经过 `NM_CMD_BIND_RENDER_PIPELINE` 内联写 `.count = 0`；`IR3_SHADER_DEBUG=nodescprefetch` 控制的是描述符预取而非 FS 初始纹理加载预取。
+3. **为什么偶尔有一张缩略图正常**：同一渲染通道里首个绑定该预取载荷的管线绘制（`last_pf_valid` 尚为 `false`），或不走同预取描述的管线，都会正确发射 `.count = 1`。
+
+### 实机（`cd81o-diag` Adreno 740 vs 本机 Apple M5）直接证明
+
+1. 单 PSO 精确还原 `Tungsten` 精灵绘制（54 顶点几何、`Depth32Float`、`2048×1536`、`legacyColorP` `sRGB->P3` + 真实转储 BC7 图集）：平板与 Apple M5 **0/34 差异（位级一致）**。
+2. 同一渲染通道内先后执行 `Draw 0 (pso_plain) -> Draw 1 (pso_bc7)`：平板 **100% 确定复现 34/34 饱和 `{0, 255}` 坏精灵**（Apple M5 `0/34`）；即使 `Draw 1` 改用普通 `BGRA8` 纹理同样 `17/17` 坏；开 `NATIVE_METAL_FORCE_SYSMEM=1`、`NM_DISABLE_SDS=1` 同样复现。
+3. 最小自定义 MSL 双绘制二分：`fsPref4 (wrmask=0xf) -> fsPref4_b (wrmask=0xf)` **必坏**；`fsPref4 -> fsPref3 (wrmask=0x7)`、`fsPref4 -> fsNoPref`、`fsSolid -> fsPref4_b` 全部 `0` 错。
+4. 实机直接干预验证：在 `pso_plain` 与 `pso_bc7` 之间插入 `count=0` 无预取绘制**仍 `17/17` 坏**（因无预取管线不改 `last_pf_valid`）；插入 `count=2` 桥接绘制（强制打断 `memcmp == 0`）后 `plain->p3_rnd`、`plain->round`、`p3_rnd->plain` 全部从 **`17/17` 坏 -> `0/17` 与 Apple M5 逐像素一致**。
+
+## 修复与验证（2026-12-02 14:4x–14:5x）
+
+- **代码修复**（`NativeMetal-integration` 分支 `local/integration-20261201` @ **`5abe866`**）：
+  - `cpp/pm4-a740/src/emitter.cpp:904-908`：在 `NM_CMD_BIND_RENDER_PIPELINE` 实际发射管线状态后（位于同管线早退省略之后，保留同 PSO + 同预取的 elision），紧随 `pstate.last_dbias_valid = false;` 增加 **`pstate.last_pf_valid = false;`**。同时修复管线切换、`A(pf=X) -> B(no-pf) -> A(pf=X)` 以及 `setCullMode:`/`setFrontFacingWinding:`/`setTriangleFillMode:`/`setDepthBias:` 重发管线状态后的预取丢失。
+  - `cpp/pm4-a740/tests/pm4_a740_test.cpp`：新增 `test_fs_prefetch_reemitted_after_pipeline_bind()`，覆盖 7 组 `{GMEM 多 tile/单 tile, SYSMEM} × {非 SDS, SDS} × {IB2, inline}` 下的 7 个绘制序列（含 `A->A` 保持 elision、`A->B(同 pf)`、`A->no-pf->A`、`cull_mode` 切换、`SET_DEPTH_BIAS` 后重绑），先红（`live_cnt == expected_cnt[draws]` 断言失败）后绿。
+- **主机验证（当回合全部通过）**：
+  - `pm4_a740_test` + `compiler_shim_test` + C11 CABI（ASan/UBSan + `-Wall -Wextra -Werror`）：PASS；
+  - `verify_schemas.py`（4 schemas / 34 structs）：PASS；
+  - `RUSTFLAGS="-D warnings" cargo test --workspace --exclude runner-tablet --exclude backend-linux-msm`：92/92 PASS；
+  - `run_objc_tests.py`：ALL PASS；
+  - `xcrun clang++ -std=c++20 -O3 -fno-exceptions -Wall -Wextra -Werror -arch arm64e` 单独编译 `emitter.cpp`：PASS；
+  - 新增合成回归脚本 `scripts/nm-ca-harness/fs_prefetch_pso_switch.js`（5 组多 PSO / 动态状态切换场景）：本机 Apple M5 5/5 PASS（`0/4096` 误差）。
+- **验证镜像 `cd81q-perf-w24`（Not run on hardware）**：
+  - 驱动 `5abe86688f6dc78e1e68142d130eeacd358eafe8`，CDHash **`ae6fa9bac9a2142e54edf3693783630754fd530e`**（`driver cdhash in trustcache: True`，`objc_sync_imports=0`，`air_cache_entries=308`，构建日志 0 警告 0 错误，`/tmp/unixnu-os-26C5035r` 已卸载）。
+  - 载荷 `payload.cd81q-perf-w24.img`（`209,715,200` B，SHA-256 `85c9c8f2e677de8dcae8958bcf555fd56184f0176c32373b92345389e31465a2`；基础 `60476d9e…`）。
+  - 启动镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd81q-perf-w24.img`（`210,907,136` B，SHA-256 **`f74939f5c5e4433e943e3839e0ac59925ec6069632ffcfd25bb67b35dabd2d1a`**，`bootimg-contents.py --payload` 通过）；溯源 `UniXNU/out/provenance/cd81q-perf-w24{,-images}.json`。
 
 ## 下一步
 
-1. **`cd81p-diag` 上机**（需用户当次同意）：
-   - 用 `open --env NM_TRACE_BC=1 -a Photos` 重开，截图。
-   - 取 `draw-trace` 日志：绘制参数、顶点属性和布局、VS/FS 缓冲区、FS 纹理（含 swizzle）与采样器、内联采样器、驱动算出的 VS→FS 链接表。
-   - 取回顶点阶段缓冲区转储（几何和精灵记录，不含图像），看 UV 矩形、颜色系数这些数值本身对不对。
-   - 驱动 CDHash `3619928d3fe700e4ea9d1b111e9953deb7596071`，镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd81p-diag.img`，SHA-256 `8138267c3387e3c93f47400db3dedf92ec477a16657c32b40d4a08537c01e4a3`。
-2. **核实下游**：经用户同意启动现成的 `cd80d-perf-w23`（`UniXNU/out/flash/boot-v4-payload.bigwin-cd80d-perf-w23.img`，SHA-256 `756bc0481dff4e75f1907ca965b39fb3cb318dfb2d0576fbbabaf3b35da587db`），截图看相册网格。
-3. 按跟踪结果写一个能在平板上复现、本机正常的合成检查，再在 `local/integration-20261201` 上先写失败测试、后修。
-4. 修好后：删掉平板上 Photos 临时目录里的 `nm-bc-*.bin`、`nm-draw-*.bin` 和着色器缓存备份；集成工作树切回 `local/integration-20261201`。
+1. **经用户当次同意 RAM 启动 `cd81q-perf-w24`**（`boot-v4-payload.bigwin-cd81q-perf-w24.img`，SHA-256 `f74939f5…`）：
+   - 核对平板在用驱动 CDHash 为 `ae6fa9ba…`；
+   - 在平板上跑 `scripts/nm-ca-harness/fs_prefetch_pso_switch.js`，确认 5/5 项 `bad=0`（与 Apple M5 一致）；
+   - 用户直接目视 `Photos.app` 相册网格缩略图各缩放级别与双击原图，同时顺带复核活动监视器小图标是否受同源缺陷改善。
+2. **实机验收通过后清理与上游提交**（须先问用户）：
+   - 清理平板 `Photos` 临时目录残留的 `nm-bc-*.bin` 及 `NativeAdrenoMetalV2-air-cache.bak-cd81o`；
+   - 从 `UniXNU/NativeMetal` 最新 `upstream/feat/a740-bringup` 在独立工作树开 `fix/pm4-invalidate-fs-prefetch-on-pipe-bind` PR，并按项目规则同步进度到 `UniXNU/LLM-Docs`。
 
 ## 相关但没查的
 
