@@ -1,0 +1,144 @@
+# `cd81l` Hardware Results & `Photos.app` Thumbnail Root-Cause Forensics (`cd81m-perf-w24` Plan)
+
+Date: 2026-12-02  
+Status: **Root-cause forensics archived; code changes NOT implemented yet (awaiting user instruction to execute)**  
+Current hardware baseline: `cd81l-perf-w24` (`UniXNU/out/flash/boot-v4-payload.bigwin-cd81l-perf-w24.img`, SHA-256 `3ed542650b7d45bad4f9e85dca1c69662446a56e43827ad5fc52e2c990c24efa`, `NativeMetal-integration` `f7736e2`, `CDHash=8122065ecf5f658bba8a5a2ae558806b5b5ddcf4`, `bootsessionuuid=252BAC0B-32A2-4E42-A091-A27CBEDA8BAF`, **On hardware**)  
+Target next branch / image: `NativeMetal-integration` (`local/integration-20261201`) -> `cd81m-perf-w24`
+
+---
+
+## 1. `cd81l-perf-w24` On-Hardware Verification Summary (2026-12-02)
+
+RAM-booted `cd81l-perf-w24` after user fastboot confirmation (`current-slot: a`, `slot-retry-count:a = 5`, `slot-unbootable:a = no`):
+
+1. **Confirmed fixed on hardware**:
+   - **`Photos.app` 1-up original image view (`双击点开原图正常显示`)**: Double-clicking any photo to decode and render the full-resolution original HEIF/JPEG via GPU `VTMTSComputeFunction` + `Neutrino` / `CoreImage` (`03952fbcc26f.nmir3`, `6e6d67d8622c.nmir3`, `f8bb1e2e7e39.nmir3`) displays cleanly on hardware.
+   - **Live GPU `VTPixelTransferSession` (`VTMTSComputeFunction`, `v19-a750r3` with `0` `r<a0.x + K>` instructions + IB1 cache clean)**:
+     - **1:1 transfers** (`512×360`, `360×360`, `260×348` across `420f`, `420v`, `422f`, `422v`, `2vuy`, `yuvs` -> `BGRA`, 30 fresh runs): **`0` bad pixels** (`cd81b`–`cd81j` had `13k–39k` unwritten/corrupted pixels per run).
+     - **Scaled resampling** (`480×640 -> 260×348`, `500×500 -> 360×360`, `4032×3024 -> 348×260`, `640×480 -> 366×360` across `420f`, `422f`, `BGRA` into destination `IOSurface`s pre-poisoned with alternating `[255,0,255,255]` / `[0,255,0,255]`): **`0` bad pixels**.
+2. **Remaining issue reported by user on `cd81l-perf-w24`**:
+   - **`相册中缩略图的问题仍然存在，双击点开原图正常显示`**: Album / library grid thumbnails in `Photos.app` still exhibit rendering failure, whereas double-clicking to open the original photo displays cleanly.
+
+---
+
+## 2. Root-Cause Localization & Evidence Chain (`Photos.app` Grid vs 1-Up View)
+
+### 2.1 Why 1-Up Original View Works While Album Grid Thumbnails Fail
+
+`Photos.app` uses two completely separate rendering stacks:
+
+```mermaid
+flowchart TD
+    A["Photos.app"] --> B["Double-Click 1-Up Viewer (Clean on cd81l)"]
+    A --> C["Album / Library Thumbnail Grid (Tungsten.framework / PXGView)"]
+    B --> B1["Original HEIF / JPEG -> VideoToolbox GPU VTMTSComputeFunction"]
+    B1 --> B2["Neutrino / CoreImage Render (03952fbcc26f / 6e6d67d8622c / f8bb1e2e7e39.nmir3)"]
+    C --> C1["Zoomed-Out / Fast Scroll Derivatives: 4532.ithmb / 4133 / 3356 (BC7, mtlFmt=152)"]
+    C --> C2["360px Derivative: 5005_c.jpeg -> PHFigDecoder (sForceBGRA=1) -> PXGMetalTextureConverter"]
+    C1 --> D["PXGMetalTextureAtlas (4080x240, pixelFormat=152 BC7_RGBAUnorm)"]
+    D --> E["NativeMetal-integration lacks BC1-BC7 -> newTextureWithDescriptor: returns nil"]
+    E --> F["Atlas still returns non-nil PXGMetalTextureAtlas with _texture == nil & isOpaque == YES"]
+    F --> G["addSprite drops fastCopyBytes & sets texSize=(0,0); PXGMetalRenderer draws nil texture -> broken/black cells"]
+```
+
+### 2.2 Unified Log Forensics (`16:09..16:29 PST` across Full `cd81l` Boot)
+
+Queried `/usr/bin/log show` across `org.unixnu.nativemetal`, `com.apple.photos*`, `com.apple.Tungsten*`, `photolibraryd`, `mediaanalysisd`, and `VTDecoderXPCService`:
+
+1. **Zero PM4 emit errors, zero `MTLCommandBuffer` execution errors (`status=5`), and zero errors in `photolibraryd` / `mediaanalysisd` / `VTDecoderXPCService`**.
+2. In **both** `Photos[969]` (`16:11:33.817`) and `Photos[1163]` (`16:27:10.879`), the **only** `NativeMetal` driver error is:
+   ```text
+   Photos[1163:448d] [org.unixnu.nativemetal:driver] nmv2-err #0: newTextureWithDescriptor: -> nil (unmapped_fmt rc=0 mtlFmt=152 nmFmt=0 type=2 4080x240 mips=1 arr=1 samp=1 storage=1 usage=0x1)
+   ```
+   - `mtlFmt=152` is `MTLPixelFormatBC7_RGBAUnorm`.
+   - `nm_v2_note_error_once` deduplicates per callsite, so `#0` represents every `BC7` atlas allocation attempt in the process.
+3. `0.831 s` later (`16:27:11.710`):
+   ```text
+   Photos[1163:43f3] [com.apple.photos.backend:ImageManager] [RM] PHFigDecoder - Forcing BGRA for applicable image requests.
+   ```
+   - Disassembly of `___figDecodeOptionsFromContext_block_invoke` in `Photos.framework` shows it probes a `128×128` `MTLPixelFormatRG8Unorm (30)` descriptor across `MTLCopyAllDevices()` and sets `sForceBGRA = 1` when linear row-bytes alignment is non-zero, steering `PHFigDecoder` JPEG/HEIF decodes (`5005_c.jpeg`) to `BGRA8Unorm` `IOSurface`s.
+
+### 2.3 Privacy-Preserving Library & Disk Cache Audit (Ruling Out Cached Bad Thumbnails)
+
+Without reading any personal image pixels, filenames, or asset UUIDs:
+
+1. **`thumbnailConfiguration` (`499` B plist) & `PLImageFormat` table**:
+   - `PLThumbnailManagerVersionKey = 31`
+   - `PLThumbnailManagerThumbnailFormatKey = 5005`
+   - `PLThumbnailManagerThumbnailFormatsKey = [5005, 4532, 4133, 3356]`:
+     | `PLImageFormat` ID | Name | `metalPixelFormat` | `thumbnailKind` | Backing Storage |
+     |---|---|---|---|---|
+     | `5005` | `5005-AspectShort360` | `0` (JPEG) | `2` | `9,735` `5005_c.jpeg` files |
+     | `4532` | `4532-AspectLong120_BC7` | `152` (`BC7_RGBAUnorm`) | `4` | `resources/derivatives/thumbs/4532.ithmb` (`144,049,152` B) |
+     | `4133` | `4133-AspectLong64_BC7` | `152` (`BC7_RGBAUnorm`) | `4` | `.ithmb` (`BC7`) |
+     | `3356` | `3356-Square32_BC7` | `152` (`BC7_RGBAUnorm`) | `4` | `.ithmb` (`BC7`) |
+2. **Active open file descriptor in `Photos[1163]`**:
+   - `lsof -p 1163` confirmed `Photos` holds `resources/derivatives/thumbs/4532.ithmb` (`144,049,152` B) open at `fd 20r`, and `Photos.sqlite` (`19,533` non-trashed assets) has valid `ZTHUMBNAILINDEX` rows indexing directly into `4532.ithmb`.
+3. **48-hour `mtime` & header magic audit (rules out `cd81i`–`cd81k` disk cache poisoning)**:
+   - `11,543 / 11,543` (`100%`) non-`.ithmb` files under `resources/derivatives/` have valid JPEG magic (`\xff\xd8\xff`).
+   - `4532.ithmb` (`mtime = 2026-11-30 03:00:28 PST`) and `11,538 / 11,543` derivative JPEGs (`Nov 25–30`) predate `cd81`, and **rendered cleanly on `cd80c`/`cd80d` without modification** (only `1` derivative JPEG was written during `cd81i` and `4` during `cd81l` 1-up viewing). No thumbnail cache corruption occurred on disk.
+
+### 2.4 `Tungsten.framework` Disassembly & Live Hardware Proof of Silent `nil` `BC7` Atlas Bug
+
+Disassembled `Tungsten.framework` (`PXGMetalRenderer`, `PXGMetalTextureConverter`, `PXGMetalTextureAtlas`, `PXGPrivateMetalRenderContext`) and verified behavior in-process on `cd81l`:
+
+1. **`-[PXGMetalRenderer _setupMetalIfNeeded]`**: instantiates `PXGPrivateMetalRenderContext` (`+[PXGMetalRenderContext privateContextWithDevice:commandQueue:]`).
+2. **`-[PXGMetalTextureConverter createAtlasForTextureAtlasManager:]` -> `-[PXGMetalTextureAtlas initWithThumbnailSize:{240,240} pixelFormat:152 capacity:17 mipmapped:NO ...]`**:
+   - On arm64 macOS, `Photos` / `Tungsten` **unconditionally** creates `4080×240` (`17 × 240×240`) `MTLPixelFormatBC7_RGBAUnorm (152)` atlases **without** checking `[device supportsBCTextureCompression]`.
+   - When `[context newTextureWithDescriptor:]` returns `nil`, **`initWithThumbnailSize:...` does NOT fail or fall back**: it still returns a non-`nil` `PXGMetalTextureAtlas` instance with `atlas->_texture == nil` and `atlas.isOpaque == YES` (verified live on `cd81l`: `BC7 atlas: [id PXGMetalTextureAtlas] atlas.texture: [id nil] isOpaque: true`).
+3. **`-[PXGMetalTextureAtlas addSpriteWithTextureRequestID:thumbnailData:size:bytesPerRow:contentsRect:]`**:
+   - Queries `[nil width] = 0`, `[nil height] = 0`, writing `spriteTextureInfo.texSize = float2(0.0f, 0.0f)` (`1.0f / texSize = +Inf` -> `NaN` UVs in `PXG` `vertex_main`) and calling `fastCopyBytes:toTexture:nil` (silently dropping every `4532.ithmb` BC7 thumbnail upload).
+4. **`-[PXGMetalRenderer _drawRenderTexture:forRenderPass:withCommandEncoder:]`**:
+   - Keeps the `PXGMetalTextureAtlas` in the opaque render texture pass, binds `[commandEncoder setFragmentTexture:nil atIndex:0]` with `opaque = 1.0f`, and issues `drawPrimitives:3 vertexStart:0 vertexCount:54 instanceCount:N`, drawing opaque solid black `[0, 0, 0, 255]` (`bad=0` verified on `cd81l` hardware) / broken sprites for every `BC7`-backed thumbnail cell.
+5. **Why `cd80c` / `cd80d` was clean vs `cd81b`–`cd81l`**:
+   - Downstream `NativeMetal` (`cd80d` `d9c4841`) implemented full desktop `BC1–BC7` (`edda7c9`, `6623774`, and BC hunks of `7a50ab2`), whereas `NativeMetal-integration` held `BC1–BC7` back (`docs/superpowers/plans/2026-12-01-nm-upstream-local-progress.md:111`) solely to coordinate enum names with upstream `UniXNU/NativeMetal#19`.
+
+### 2.5 Ruled-Out Secondary Paths in `Tungsten` (`5005_c.jpeg` BGRA, `IOSurface` Shadow, Mipmaps, `ir3` Shaders)
+
+1. **`Tungsten` (`PXG`) `.nmir3` shader cache parity**:
+   - Audited all 8 `Tungsten` VS/FS `.nmir3` entries in `~/Library/Containers/com.apple.Photos/Data/tmp/NativeAdrenoMetalV2-air-cache/`: every `cd81l` (`v19-a750r3`) binary differs from `cd80d` solely by the exact header metadata delta (`+7` B `"-a750r2"` + `+4` B `max_waves`), confirming identical `ir3` codegen.
+2. **Live hardware `MTLRenderCommandEncoder` fragment sampling into `1808×1230` (`h % 4 == 2`) `BGRA` `IOSurface` target**:
+   - Tested sampling from `360×360` `bpr=1440` (`NMV2IoSurfaceShadowRoot`), `260×348` `bpr=1088` (direct `import-ro`), and `194×348` `bpr=832` on `cd81l`: **`status=4`, `bad=0` across all three**.
+3. **`PXGMetalTextureConverter` mipmap generation & multi-plane `IOSurface` import**:
+   - Disassembled `PXGCreateMetalTexturesFromIOSurface`, `PXGCreateMetalTextureFromIOSurface`, `_createMetalTextureFromIOSurface`, `-[PXGMetalTextureConverter _generateMipmapsForMetalTexture:]`, and `-[PXGMetalRenderContext newMipmappedTextureFromTexture:]`, and audited `NativeMetal-integration` `NM_CMD_BLIT_GENERATE_MIPMAPS` (`emitter.cpp:4102-4230`) + `#510` per-plane `newTextureWithDescriptor:iosurface:plane:` (`NativeAdrenoMetalV2.mm:22198-22560`): linear A2D mipmap generation and per-plane 64B shadow backing are intact and logged zero errors.
+
+---
+
+## 3. Upstream Deduplication & Proposed Fix Plan (`cd81m-perf-w24` — Not Implemented Yet)
+
+### 3.1 Upstream Deduplication (`CLAUDE.md`)
+
+- Checked `UniXNU/NativeMetal` (`upstream/feat/a740-bringup` `87877ed`, `upstream/main` `77b135c`, and open PR `#19` `upstream/pr/19` + PRs `#20`–`#60`), `UniXNU/LLM-Docs` (`7c08b71`), and local downstream `NativeMetal/` (`d9c4841`: `edda7c9`, `6623774`, `7a50ab2`):
+  - Upstream PR `#19` (`breezeczz`) defines the 14 desktop BC enum values (`130..135`, `140..143`, `150..153`) with Metal-matching names (`NM_FMT_BC1_RGBA = 130` .. `NM_FMT_BC7_RGBA_UNORM_SRGB = 153`, Rust `Bc1Rgba` .. `Bc7RgbaUnormSrgb`, `supportsBCTextureCompression = YES`), while local `edda7c9` + `6623774` + `7a50ab2` additionally carry hardware-verified Adreno 740 details (alpha-one swizzle on `BC1_RGB*`/`BC4*`/`BC6H*`, `compressed_raw_copy_format` 8B `RG32_UINT` / 16B `RGBA32_UINT` block-coordinate A2D & M2M blits, `TILED_6_3` + linear mip block layout in `ubwc_a740.cpp` & `metal-plan`, ObjC block `replaceRegion:`/`getBytes:`/`newLinearTextureWithDescriptor:`/`newTextureViewWithPixelFormat:`, and `resource_contract.schema` sync).
+  - Combining PR `#19`'s exact enum names with local `edda7c9` + `6623774` + `7a50ab2` BC hunks avoids any merge conflict when `#19` lands upstream while restoring 100% of `cd80d`'s hardware-tested `BC1–BC7` pipeline.
+
+### 3.2 File-by-File Implementation Plan in `NativeMetal-integration`
+
+1. **`schema/` (`resource_contract.schema`, `schema/include/native_metal/resource_contract.h`, `schema/rust/src/resource.rs`, `schema/tests/schema_layout_test.cpp`)**:
+   - Add all 14 desktop BC formats using PR `#19`'s canonical names and Metal raw values (`130..135`, `140..143`, `150..153`):
+     - `NM_FMT_BC1_RGBA = 130`, `NM_FMT_BC1_RGBA_SRGB = 131`, `NM_FMT_BC2_RGBA = 132`, `NM_FMT_BC2_RGBA_SRGB = 133`, `NM_FMT_BC3_RGBA = 134`, `NM_FMT_BC3_RGBA_SRGB = 135`
+     - `NM_FMT_BC4_R_UNORM = 140`, `NM_FMT_BC4_R_SNORM = 141`, `NM_FMT_BC5_RG_UNORM = 142`, `NM_FMT_BC5_RG_SNORM = 143`
+     - `NM_FMT_BC6H_RGB_FLOAT = 150`, `NM_FMT_BC6H_RGBU_FLOAT = 151`, `NM_FMT_BC7_RGBA_UNORM = 152`, `NM_FMT_BC7_RGBA_UNORM_SRGB = 153`
+   - Keep `resource_contract.schema`, C header, and Rust `PixelFormat` 100% synchronized (`verify_schemas.py` clean).
+2. **`rust/` (`metal-plan/src/{lib.rs,layout.rs,batch_builder.rs}`, `backend-xnu-adreno/src/lib.rs`, `native-metal-v2-ffi/src/lib.rs`)**:
+   - Map `MTLPixelFormat` `130..135`, `140..143`, `150..153` in `nm_v2_map_mtl_pixel_format`.
+   - Implement 4×4 block geometry (`8 B` per block for `BC1*`/`BC4*`, `16 B` per block for `BC2*`/`BC3*`/`BC5*`/`BC6H*`/`BC7*`), `div_ceil(width, 4)` / `div_ceil(height, 4)` row pitch & slice size validation, `TILED_6_3` / linear selection (never `UBWC_4` on BC formats), and block-coordinate validation in `batch_builder.rs` (`copyFromBuffer:toTexture:`, `copyFromTexture:toBuffer:`, `copyFromTexture:toTexture:`).
+3. **`cpp/pm4-a740/` (`src/{descriptors_a740.cpp,ubwc_a740.cpp,emitter.cpp}`, `tests/pm4_a740_test.cpp`)**:
+   - `descriptors_a740.cpp`: map `BC1..BC7` to `FMT6_DXT1`, `FMT6_DXT3`, `FMT6_DXT5`, `FMT6_RGTC1_UNORM`/`SNORM`, `FMT6_RGTC2_UNORM`/`SNORM`, `FMT6_BC6H_SFLOAT`/`UFLOAT`, `FMT6_BC7_UNORM` (+ `A6XX_TEX_MEMOBJ_0_SRGB` on `*_SRGB`), block byte pitch (`8` / `16`), `SWIZ_W = A6XX_TEX_ONE` on non-alpha `BC4*` / `BC5*` / `BC6H*`, and texel `WIDTH`/`HEIGHT` with block-row `PITCH` matching Mesa `fd6_view.cc` / `fdl6_layout`.
+   - `ubwc_a740.cpp`: compute 4×4 block `TILED_6_3` (`TILE6_3`) and linear mip layouts (`div_ceil(w, 4)`, `div_ceil(h, 4)`), rejecting `UBWC_4` on BC formats.
+   - `emitter.cpp`: port `compressed_raw_copy_format` (Mesa `tu_clear_blit.cc:2273-2285` `copy_format`: reinterpret 8B blocks as `NM_FMT_RG32_UINT` and 16B blocks as `NM_FMT_RGBA32_UINT` in block coordinates `ceil(x/4), ceil(y/4)`) across buffer<->texture and texture<->texture blits; keep render-target / `BLIT_GENERATE_MIPMAPS` / clear honestly rejected on BC formats.
+4. **`objc/NativeAdrenoMetalV2/` (`NativeMetalV2FFI.h`, `NativeAdrenoMetalV2.mm`, `tests/nmv2_objc_runtime_test.mm`)**:
+   - Report `supportsBCTextureCompression = YES` / `isBCTextureCompressionSupported = YES` and `MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView` default usage on BC formats (`isCompressed = YES`, `compressionType = MTLTextureCompressionTypeLossy` or Metal desktop match).
+   - Port `NMV2FormatBlockInfo` (`4×4`, `8B`/`16B`) across `newTextureWithDescriptor:` (supporting `storageMode = Managed (1)` used by `PXGMetalTextureAtlas` `4080×240` `BC7` + `replaceRegion:mipmapLevel:slice:withBytes:bytesPerRow:bytesPerImage:` + `synchronizeResource:`/`synchronizeTexture:slice:level:`), `getBytes:...`, `newLinearTextureWithDescriptor:...`, and sRGB <-> UNORM `newTextureViewWithPixelFormat:` (`130<->131`, `132<->133`, `134<->135`, `152<->153`).
+
+### 3.3 Verification Gates (When Executed)
+
+1. **Host gates**:
+   - `python3 schema/tools/verify_schemas.py`
+   - `CARGO_TARGET_DIR=<isolated> cargo test --workspace --exclude runner-tablet --exclude backend-linux-msm`
+   - `pm4_a740_test` + `compiler_shim_test` (ASan/UBSan, adding `4080×240` `BC7_RGBA_UNORM` descriptor, `TILED_6_3`/linear layout, and `240×240` sprite slot A2D/M2M copy tests)
+   - Real-Mesa `run_objc_tests.py` (adding `4080×240` `MTLPixelFormatBC7_RGBAUnorm (152)` `storageMode = MTLStorageModeManaged` creation + `17`-slot `240×240` `replaceRegion:` upload + fragment-shader sampling pixel check)
+   - `arm64e-apple-macos27.0` `-O3 -fno-exceptions -Werror` check across modified C++/ObjC++ TU
+2. **Hardware verification (`cd81m-perf-w24`, only after explicit user fastboot consent)**:
+   - `/usr/bin/log show` on `org.unixnu.nativemetal` while opening and scrolling/zooming `Photos.app`: **`0` `mtlFmt=152` (`unmapped_fmt`) errors** and **`0` command buffer errors**.
+   - User visual check in `Photos.app`: album/library thumbnail grid at all zoom levels (`4532.ithmb` `BC7` + `5005_c.jpeg` `BGRA`) and double-click 1-up original photo view both display cleanly; if any residual visual artifact were still observed at a specific zoom level, capture an explicit user-authorized `screencapture` crop to distinguish UI/layer paths immediately.
