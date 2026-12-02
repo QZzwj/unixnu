@@ -1945,6 +1945,39 @@
   - 活动监视器小图标仍异常，没单独查；App Store 线条 cd81l 之后没复查。
 - **平板当前**：`cd81o-diag`（`UniXNU/out/flash/boot-v4-payload.bigwin-cd81o-diag.img`，`85269b39…`，`CDHash=261578dc…`，**On hardware**）。
 
+### 16. App Store 下载安装完软件后仍显示“可下载”而非“打开”（2026-12-02 用户报告；根因已 100% 实机确证，未修复）
+
+- **现象（用户报告，On hardware）**：在 App Store 下载并安装完应用后，应用已正常装进 `/Applications/`（如 `/Applications/Shadowrocket.app`，`adamID=932747118`），但在 App Store 中该应用按钮仍显示“可下载”（云朵/下载图标），而非正常的“打开”。
+- **实机全链路取证（On hardware，对比本机真 Mac）**：
+  1. **下载、票据、Spotlight 与 LaunchServices 注册全部正常**：
+     - `/Applications/Shadowrocket.app` 含有效 `Contents/_MASReceipt/receipt`（`4856 B`）、完整 `com.apple.appstore.*` 扩展属性（`metadata`/`store_cohort`/`storefront`/`vendor_name`）、`~/Library/Caches/com.apple.appstoreagent/appledger.plist` 已入账；
+     - Spotlight（`mdls` / `mdfind 'kMDItemAppStoreHasReceipt==1 || kMDItemAppStoreHasMetadataPlist==1'`）能检出 `/Applications/Shadowrocket.app`（`kMDItemAppStoreAdamID = 932747118`、`kMDItemAppStoreHasReceipt = 1`），`appstoreagent` `SoftwareMap` 也正常收到 `MDQuery` 更新（`00:01:18.916` `shortVer -> 2.2.93, extVerID -> 891316385`）；
+     - `LSApplicationRecord(bundleIdentifier: "com.liguangming.Shadowrocket")` 能找到该记录（`storeItemIdentifier = 932747118`、`isAppStoreVendable = true`），**但其 `URL` 为 `/System/Volumes/Data/Applications/Shadowrocket.app`**（真 Mac 为 `/Applications/...`），且 `NSURL` 资源属性为 **`NSURLVolumeURLKey = file:///System/Volumes/Data/`、`NSURLVolumeIsRootFileSystemKey = 0`**（真 Mac 两者与 `/` 一致，为 `file:///` 与 `1`）。
+  2. **统一日志精确捕捉到状态回退瞬间**：
+     - `00:01:16.998`：`appstoreagent` `SoftwareMap` 通知 library 安装完成；
+     - `00:01:17.115`：`App Store` 的 `ASDAppQuery` 短暂收到 `MacProgressCache` 推送的 `installed = 1, path = /Applications/Shadowrocket.app`；
+     - `00:01:17.255`：`App Store` 发起正式已装查询 `[D8301B5E] bundleID IN {"com.liguangming.Shadowrocket"} AND TRUEPREDICATE AND isStoreApp == 1`；
+     - `00:01:17.610`：`appstoreagent` 返回 **`Completed with no results`**，紧接着 `00:01:17.611` 向 `App Store` 推送 **`installed = 0; path = (null)`**，界面按钮立即从“打开”退回“可下载”；
+     - 同时 `appstoreagent` 每次启动均记录 `installableVolumes did change to: ()`（空列表）。
+  3. **`appstoreagent`（`arm64e`）反汇编精确锁定代码逻辑**：
+     - `LibraryService`（`0x100019adc`）→ `MacLaunchServicesCatalog`（`0x1000f65d4` / `0x1000f73f4` / `0x1000f760c` / `0x1000f7878`；“更新”页 `0x1000f67d0` 亦同源）统一调用已安装应用枚举器 `0x10004b324`；
+     - `0x10004b324` 只按卷枚举：先固定扫描根卷 **`@"/"`**（`0x10004b388` → `0x10004d100`），再遍历 `SoftwareMap.volumeMonitor.installableVolumes`（外部可安装卷列表，本机为空 `()`）；
+     - `0x10004d100` 内部调用 **`[LSApplicationRecord enumeratorOnVolumeAtURL:[NSURL fileURLWithPath:mountPoint] options:0]`**（`0x10004d18c`），并用 `0x10004d6e0` 过滤 `storeItemIdentifier != 0 || isAppStoreVendable`。
+  4. **实机 vs 真 Mac 对照实证**：
+     - **平板（On hardware）**：
+       - `LSApplicationRecord.enumeratorOnVolumeAtURL("/")` → `total=253, MAS/vendable=0`；
+       - `LSApplicationRecord.enumeratorOnVolumeAtURL("/System/Volumes/Data")` → `total=19, MAS/vendable=1`（`com.liguangming.Shadowrocket`, `itemID=932747118`）。
+     - **真 Mac（Host）**：
+       - `LSApplicationRecord.enumeratorOnVolumeAtURL("/")` 与 `enumeratorOnVolumeAtURL("/System/Volumes/Data")` 均返回合并后的完整集合（`total=462, MAS=3`）。
+- **根本原因**：
+  - 本地内核补丁 `UniXNU/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-owner-volume-group.patch`（`e99fd55`，为避免两个独立 APFS 容器的低位 inode 编号冲突导致 CarbonCore `FileIDMap` 崩 Finder）仅在 IORegistry 中伪装了 APFS Volume Group 并在 `/` 转发了容量统计，**刻意未在 VFS 层设置 `MNT_EXT_ROOT_DATA_VOL` 与 `VOL_CAP_FMT_VOL_GROUPS`**；
+  - 因此 LaunchServices 将 `/`（只读系统卷 `disk3s1`）与 `/System/Volumes/Data`（可写数据卷 `disk2s1`）视为两个互不合并的独立卷，所有装在 `/Applications`（firmlink 至 `/System/Volumes/Data/Applications`）里的第三方/商店应用全落在 `/System/Volumes/Data` 卷下；
+  - `appstoreagent` 查本地已装商店应用（及检查更新）只调 `enumeratorOnVolumeAtURL("/")` 加外部 `installableVolumes`，完全漏掉 `/System/Volumes/Data`，导致所有 App Store 已装应用均判定 `installed = 0`（且「更新」页也会永远查不到已装应用的更新）。
+- **上游查重（2026-12-02）**：查过 `UniXNU/*` PR（关键词 `App Store`、`spotlight`、`volume group`）与本地仓库 `UniXNU`/`UniXNU-sheng`，没有针对此问题的上游修复。
+- **候选修复方向（均 Not implemented yet，待用户决定）**：
+  1. **方向 A（低风险，定向修 `appstoreagent` 查询路径）**：在不触动 VFS 卷组（零 Finder/CarbonCore 回归风险）的前提下，通过定向修补让 `appstoreagent` 在扫描 `"/"` 时包含 `/System/Volumes/Data`（例如将 `0x10004d18c` 针对 `"/"` 的 `enumeratorOnVolumeAtURL:options:` 改为全卷枚举 `enumeratorWithOptions:`，或在 `0x10004b324` 额外枚举 `"/System/Volumes/Data"`）。注意 `appstoreagent` 是独立 Mach-O（不在 dyld shared cache 中），需确认签名/修补承载方式（如类似 `text_fixups` 的单文件页修补或已签替换）。
+  2. **方向 B（系统级根治 VFS 卷组）**：为 System/Data 两个独立 APFS 容器隔离互不重叠的 VFS inode 号段（或合并容器）后再开启 `MNT_EXT_ROOT_DATA_VOL` + `VOL_CAP_FMT_VOL_GROUPS`，让 LaunchServices/CoreFoundation 原生合并 `/` 与 `/System/Volumes/Data`。改动面大、风险高。
+
 ## 接下来
 
 1. *(已完成)* 重放 12 GiB 本机层与 `BootWatchdogPolicy.c` 内建 `CI_ENABLE_MPS=0`，构建 `cd18` 并在实机验证 12 GiB 窗口、Wi-Fi 与图标机制一修复通过。
