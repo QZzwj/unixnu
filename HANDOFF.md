@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-02 1x:xx（**平板当前 RAM 启动 `cd81m-perf-w24`**，On hardware）。cd81m 上相册网格只部分恢复：区域尺寸不是整块的 BC7 上传被拒绝，已在本机和平板复现，修复为集成分支 `900c1a7`。已打包 **`cd81n-perf-w24`**（`eb30e09e…`，**Not run on hardware**），待用户当次同意后上机。活动监视器小图标仍异常（第 15 条）。
+更新时间：2026-12-02 1x:xx（**平板当前 RAM 启动 `cd81n-perf-w24`**，On hardware）。cd81n 上相册网格全部花屏，比 cd81m 更差；不整块 BC 上传已与本机一致，五个合成检查都没能复现。已打包诊断镜像 **`cd81o-diag`**（`85269b39…`，Not run on hardware），用来跟踪 Photos 的 BC 上传并转储图集；活动监视器小图标仍异常（第 15 条）。
 
 > 上一版顶部说明：2026-12-02 10:3x（**平板当前 RAM 启动 `cd81l-perf-w24`**［`3ed54265…`，`NativeMetal-integration` `f7736e2`，`CDHash=8122065e…`，`bootsessionuuid=252BAC0B-32A2-4E42-A091-A27CBEDA8BAF`，**On hardware**］：用户实机目视确认 **Photos 双击点开原图已恢复正常显示**，实机进程内 GPU `VTPixelTransferSession`［1:1 30 轮 + 缩放重采样 × 毒化目标缓冲］**全数 `0` 坏点**；针对用户反馈 **“相册中缩略图的问题仍然存在，双击点开原图正常显示”**，已完成统一日志、图库衍生文件 `mtime`/魔数与 `Tungsten.framework` 全链路反汇编根因取证并归档至 [`docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md`](docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md)——锁定 `NativeMetal-integration` 为协调上游 `#19` 枚举名暂缓移植桌面 `BC1–BC7`，致 `Photos` 无条件使用的 `4532.ithmb`［`144 MB`，`fd 20r`］`4080×240` `BC7_RGBAUnorm`［`mtlFmt=152`］图集创建返回 `nil`，而 `PXGMetalTextureAtlas` 在 `_texture == nil` 时仍返回非空对象［`isOpaque=YES`、`texSize=(0,0)`］丢弃上传并绑定空纹理绘制异常/黑块；同时排除了磁盘缩略图缓存污染、`PXG` `.nmir3` 着色器差异、奇偶高 `IOSurface` 采样与线性 mipmap 生成。下一步按归档方案移植与 `#19` 同名的 `BC1–BC7` 14 种格式并构建 `cd81m-perf-w24`［**Not implemented yet**］。NativeMetal #31–#60 与 Adreno740 #33 已提交，待合并。）
 
@@ -303,6 +303,28 @@
            1. 平板上跑 `bc_partial_region.js`，应与本机一致。
            2. 用户目视相册网格。
            3. 活动监视器图标另查（第 15 条）。
+       - **cd81n 上机（2026-12-02 12:52，用户当次同意）**：
+         - 启动前检查：槽位 a，`slot-retry-count:a = 5`，4167 mV。平板上驱动 CDHash `5751aff4…`，与构建一致。
+         - `bc_partial_region.js` 与本机一致：120×90、90×120、121×61 都写满，blit status=4。
+         - 本次开机以来驱动日志里 Photos 0 条错误，0 个失败的命令缓冲。
+         - **用户：“情况比上一版更差了”**，补充说明：cd81m 上是*随机*几张显示正常（不是我推断的“4:3 那几张”）。
+         - **用户授权 SSH 远程截图和录屏**。截图和录屏只放会话临时目录，不进仓库。
+         - 我截图看到：网格里所有缩略图都是块状花屏。圆角外形和心形角标都正确。
+           - 多数缩略图被一条从左下到右上、贯穿整张的像素级锐利对角线分成两半，两半是不同的放大花屏。
+           - 判断：这像精灵四边形两个三角形的 UV 不一致，不像纹理内容本身的错。
+         - 录屏 4 秒：画面逐帧不变，只有光标在动。退出并重开 Photos（SIGTERM + `open -a Photos`）后仍全部花屏。
+         - **以下合成检查平板都与本机 Apple GPU 一致（都没能复现）**：
+           - `bc_partial_gpu.js`：图集先涂黑，逐格写入 240×150 / 150×240 纯色精灵，每写一次就用 GPU 采样；精灵内部、最后一块、下一块、第一格都正确。
+           - `bc_sample_quad.js`：两三角形四边形，逐顶点归一化 UV，`sample()` 最近点和线性采样，60×38 块中心 0/2280 错。
+           - `varying_linkage.js`：片元输入是重排的顶点输出子集；`[[flat]]` 的激发顶点；`center_no_perspective` 与透视插值（w=1..4）。只有 76/77 的舍入差。
+           - `coherency_paths.js`：经 `contents` 改写的逐实例数据被顶点着色器读取（6 轮 0/8 错）；`newBufferWithBytesNoCopy` 包匿名内存和映射文件，blit 进 BC7 图集再采样（各 3 轮 0/2280 错）。
+         - **诊断镜像 `cd81o-diag`（Not run on hardware）**：
+           - 集成工作树本地分支 `diag/bc-trace` 的 `2f0868a`（基于 `900c1a7`），只用于诊断，不推送、不合并。
+           - 环境变量 `NM_TRACE_BC=1` 打开后，往统一日志写 `bc-trace #n:` 行：BC 纹理的 `replaceRegion:` 入口和写入、B2T/T2T blit、片元纹理绑定。
+           - 同时每 17 次成功写入就把宽 BC 纹理的 level 0 转储到进程临时目录（每进程最多 8 份）。
+           - CDHash `261578dcea8e9596542ce7724f523fcbe9dc50f2`（在 trustcache 内），镜像 SHA-256 `85269b394fc3167c1ce9134d98485f41f230d01c3765408ab57f6a89fe5becfa`。
+           - 用法：`open --env NM_TRACE_BC=1 -a Photos`，转储在本机用 `scripts/nm-ca-harness/bc7_dump_to_rgba.js` 解码（已用合成转储验证过）。
+           - 目的：判断图集内容本身对不对（上传侧），还是内容对、画法错（绘制侧）。
    - **（cd80c 之前的）下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
    - **（原）下一步**：经用户当次同意 `fastboot boot` 默认变体 → 按计划验收（台前调度、30 s 无黑块、`icon_render.js`、180 步拖窗、120 Hz 基准）→ 若仍有黑块换 `nm-off=0x13f` 变体按位二分；诊断日志里看 `command buffer error` 与 `nm-off kill mask` 两类行。
 
