@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-02 1x:xx（**平板当前 RAM 启动 `cd81n-perf-w24`**，On hardware）。cd81n 上相册网格全部花屏，比 cd81m 更差；不整块 BC 上传已与本机一致，五个合成检查都没能复现。已打包诊断镜像 **`cd81o-diag`**（`85269b39…`，Not run on hardware），用来跟踪 Photos 的 BC 上传并转储图集；活动监视器小图标仍异常（第 15 条）。
+更新时间：2026-12-02 1x:xx（**平板当前 RAM 启动 `cd81o-diag`**，On hardware）。Photos 网格仍全部花屏：图集内容在平板 GPU 上解码正确，问题在 Photos 画图集精灵这一步（片元输出纯饱和色，按三角形分半）；驱动和 ir3 开关 A/B 都无效，新增的合成检查都与本机一致。已打包 **`cd81p-diag`**（`8138267c…`，Not run on hardware），用来记录这类绘制的完整状态；活动监视器小图标仍异常（第 15 条）。
 
 > 上一版顶部说明：2026-12-02 10:3x（**平板当前 RAM 启动 `cd81l-perf-w24`**［`3ed54265…`，`NativeMetal-integration` `f7736e2`，`CDHash=8122065e…`，`bootsessionuuid=252BAC0B-32A2-4E42-A091-A27CBEDA8BAF`，**On hardware**］：用户实机目视确认 **Photos 双击点开原图已恢复正常显示**，实机进程内 GPU `VTPixelTransferSession`［1:1 30 轮 + 缩放重采样 × 毒化目标缓冲］**全数 `0` 坏点**；针对用户反馈 **“相册中缩略图的问题仍然存在，双击点开原图正常显示”**，已完成统一日志、图库衍生文件 `mtime`/魔数与 `Tungsten.framework` 全链路反汇编根因取证并归档至 [`docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md`](docs/superpowers/plans/2026-12-02-cd81m-photos-bc7-thumbnails-plan.md)——锁定 `NativeMetal-integration` 为协调上游 `#19` 枚举名暂缓移植桌面 `BC1–BC7`，致 `Photos` 无条件使用的 `4532.ithmb`［`144 MB`，`fd 20r`］`4080×240` `BC7_RGBAUnorm`［`mtlFmt=152`］图集创建返回 `nil`，而 `PXGMetalTextureAtlas` 在 `_texture == nil` 时仍返回非空对象［`isOpaque=YES`、`texSize=(0,0)`］丢弃上传并绑定空纹理绘制异常/黑块；同时排除了磁盘缩略图缓存污染、`PXG` `.nmir3` 着色器差异、奇偶高 `IOSurface` 采样与线性 mipmap 生成。下一步按归档方案移植与 `#19` 同名的 `BC1–BC7` 14 种格式并构建 `cd81m-perf-w24`［**Not implemented yet**］。NativeMetal #31–#60 与 Adreno740 #33 已提交，待合并。）
 
@@ -318,13 +318,48 @@
            - `bc_sample_quad.js`：两三角形四边形，逐顶点归一化 UV，`sample()` 最近点和线性采样，60×38 块中心 0/2280 错。
            - `varying_linkage.js`：片元输入是重排的顶点输出子集；`[[flat]]` 的激发顶点；`center_no_perspective` 与透视插值（w=1..4）。只有 76/77 的舍入差。
            - `coherency_paths.js`：经 `contents` 改写的逐实例数据被顶点着色器读取（6 轮 0/8 错）；`newBufferWithBytesNoCopy` 包匿名内存和映射文件，blit 进 BC7 图集再采样（各 3 轮 0/2280 错）。
-         - **诊断镜像 `cd81o-diag`（Not run on hardware）**：
+         - **诊断镜像 `cd81o-diag`**（上机结果见下一条）：
            - 集成工作树本地分支 `diag/bc-trace` 的 `2f0868a`（基于 `900c1a7`），只用于诊断，不推送、不合并。
            - 环境变量 `NM_TRACE_BC=1` 打开后，往统一日志写 `bc-trace #n:` 行：BC 纹理的 `replaceRegion:` 入口和写入、B2T/T2T blit、片元纹理绑定。
            - 同时每 17 次成功写入就把宽 BC 纹理的 level 0 转储到进程临时目录（每进程最多 8 份）。
            - CDHash `261578dcea8e9596542ce7724f523fcbe9dc50f2`（在 trustcache 内），镜像 SHA-256 `85269b394fc3167c1ce9134d98485f41f230d01c3765408ab57f6a89fe5becfa`。
            - 用法：`open --env NM_TRACE_BC=1 -a Photos`，转储在本机用 `scripts/nm-ca-harness/bc7_dump_to_rgba.js` 解码（已用合成转储验证过）。
            - 目的：判断图集内容本身对不对（上传侧），还是内容对、画法错（绘制侧）。
+       - **cd81o-diag 上机（2026-12-02 13:18，用户当次同意）**：
+         - 启动前检查：槽位 a，`slot-retry-count:a = 5`，4122 mV。平板上驱动 CDHash `261578dc…`，与构建一致。
+         - 用 `NM_TRACE_BC=1` 重开 Photos：网格仍是花屏，只有一张（手机截图）正常。
+         - **上传侧没问题**：
+           - 跟踪显示 Photos 对两个 4080×240 BC7 Managed 图集做了 112 次 `replaceRegion:`，全部被接受并写入，没有 blit。
+           - 写入区域都在 120×120 的格子里，原点对齐块边界；尺寸有 68×120、56×120、120×76、120×96 等。
+           - 图集转储（6 份）在本机解码，内容是正确的缩略图。
+           - 同一份转储在平板 GPU 上解码，与本机逐块比对：61200 块中 0 块不同。
+         - **画法侧的证据**：
+           - 截图里网格区域非白像素 97.4% 是纯饱和色（每个通道只取 0 或 255）。其中品红约 85%，其余是青、蓝、绿、黄、黑。
+           - 真实缩略图采样不出这种颜色，说明片元输出是越界的大数或 NaN，不是图集里的颜色。
+           - 每张缩略图沿四边形对角线分成两半，两半花样不同。有的一半能看出原图轮廓，像被阈值化了；另一半是粗块。
+         - **以下 A/B 都没有效果**（饱和像素仍占 83–98%）：
+           - 驱动开关：`NM_DISABLE_SDS`、`NM_V2_DISABLE_GMEM_IB2`、`NM_V2_DISABLE_PM4_RING`、`NM_V2_DISABLE_CPU_TAG`、`NM_V2_DISABLE_INLINE_COMMIT`。
+           - 移走 Photos 的着色器缓存后重开。
+           - `NATIVE_METAL_DISABLE_DISK_CACHE=1` 加 Mesa `IR3_SHADER_DEBUG`：`nocache` 分别加上 `fullsync`、`fullnop`、`nofp16`、`nopreamble,noearlypreamble`、`nodescprefetch`、`noaliastex,noaliasrt`、`expandrpt`，以及全部一起开。
+           - 结论：基本排除 ir3 后端的调度和同步问题。
+         - **新增合成检查，平板都与本机 Apple GPU 一致**：
+           - `bc7_invalid_block.js`：全零和全 0xFF 的 BC7 块。
+           - `bc_size_query.js`：`get_width/height/num_mip_levels` 在 VS/FS/CS 里的结果。
+           - `bc_sample_quad.js` 新增像素坐标采样（最近点、线性）和 half + repeat + mip 采样器。
+           - `bc_sampler_variants.js`：clamp-to-zero、三种边界色、mirror、repeat、各向异性 16、LOD 钳制、gather、bias/level/gradient/offset/min_lod_clamp。
+           - `vertex_fetch_varyings.js`：顶点描述符取按实例步进的属性（float4/half3/uchar4n/ushort2/ushort2n/float），`baseInstance=3`，非零偏移的缓冲区；以及 20 个 float/half、flat、no_perspective 混合的变量，片元乱序只读其中 6 个。
+         - **重新解读 cd81m**：cd81m 上随机几张正常，很可能正是尺寸不是整块、上传被拒后改走别的路径的缩略图。凡是从 BC7 图集画出来的都坏了。
+         - **诊断镜像 `cd81p-diag`（Not run on hardware）**：
+           - 本地分支 `diag/bc-trace` 的 `d5c202e`，在 `2f0868a` 上增加绘制时状态跟踪，只用于诊断，不推送、不合并。
+           - `NM_TRACE_BC=1` 时，片元阶段绑了 BC 纹理的绘制，按管线（最多 16 条，每条前 4 次绘制）写 `draw-trace #n:` 行，内容包括：
+             - 绘制参数；
+             - 顶点属性和布局；
+             - VS/FS 缓冲区（长度、存储方式、偏移）；
+             - FS 纹理（格式、尺寸、类型、swizzle）、采样器、内联采样器；
+             - 驱动算出的 VS→FS 链接表（`SP_VS_OUT`/`VPC_VS_DST`/插值/替换模式/varmask）。
+           - 每条管线的前 2 次绘制，把顶点阶段缓冲区的字节转储到进程临时目录。这些是几何和精灵记录，不含图像。
+           - CDHash `3619928d3fe700e4ea9d1b111e9953deb7596071`（在 trustcache 内），镜像 SHA-256 `8138267c3387e3c93f47400db3dedf92ec477a16657c32b40d4a08537c01e4a3`，构建日志 0 警告 0 错误。
+           - 主机 ObjC 测试 29 项通过。
    - **（cd80c 之前的）下一步**： 经用户当次同意上机，复现一次台前调度缩回/恢复 → 取转储回放、按 `site=` 定位并修复 −12；黑块再用 `nm-off` 二分。原计划的上机验收顺延。
    - **（原）下一步**：经用户当次同意 `fastboot boot` 默认变体 → 按计划验收（台前调度、30 s 无黑块、`icon_render.js`、180 步拖窗、120 Hz 基准）→ 若仍有黑块换 `nm-off=0x13f` 变体按位二分；诊断日志里看 `command buffer error` 与 `nm-off kill mask` 两类行。
 

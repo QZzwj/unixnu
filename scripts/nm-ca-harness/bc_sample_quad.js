@@ -1,5 +1,6 @@
 // Sampling a BC7 atlas sprite the way a sprite renderer does (osascript -l JavaScript; compare tablet vs Mac):
-// a two-triangle quad with per-vertex normalized UVs and sample() through a sampler, rather than read().
+// a two-triangle quad with per-vertex UVs and sample() through a sampler (normalized and pixel coordinates,
+// nearest/linear, a half-precision repeat + mip-filter variant), rather than read().
 // The 4080x240 BC7 atlas (Managed) gets a 240x150 sprite at x = 480 (60x38 blocks) where block (bx, by) is a
 // solid colour (4 bx, 6 by, 200). The quad covers a 60x38 target, one pixel per block centre, so every output
 // pixel has a known colour. Mismatches are counted per triangle (upper-left / lower-right of the diagonal).
@@ -39,7 +40,11 @@ var srcMsl = ['#include <metal_stdlib>', 'using namespace metal;',
   'struct V { float2 pos; float2 uv; };', 'struct VOut { float4 pos [[position]]; float2 uv; };',
   'vertex VOut vs(uint vid [[vertex_id]], constant V *v [[buffer(0)]]) { VOut o; o.pos = float4(v[vid].pos, 0, 1); o.uv = v[vid].uv; return o; }',
   'fragment float4 fsNearest(VOut in [[stage_in]], texture2d<float> t [[texture(0)]]) { constexpr sampler s(filter::nearest, address::clamp_to_edge); return t.sample(s, in.uv); }',
-  'fragment float4 fsLinear(VOut in [[stage_in]], texture2d<float> t [[texture(0)]]) { constexpr sampler s(filter::linear, address::clamp_to_edge); return t.sample(s, in.uv); }'].join('\n');
+  'fragment float4 fsLinear(VOut in [[stage_in]], texture2d<float> t [[texture(0)]]) { constexpr sampler s(filter::linear, address::clamp_to_edge); return t.sample(s, in.uv); }',
+  // Pixel-coordinate samplers: uv scaled to texels of the 4080x240 atlas.
+  'fragment float4 fsPixNearest(VOut in [[stage_in]], texture2d<float> t [[texture(0)]]) { constexpr sampler s(coord::pixel, filter::nearest, address::clamp_to_edge); return t.sample(s, in.uv * float2(4080, 240)); }',
+  'fragment float4 fsPixLinear(VOut in [[stage_in]], texture2d<float> t [[texture(0)]]) { constexpr sampler s(coord::pixel, filter::linear, address::clamp_to_edge); return t.sample(s, in.uv * float2(4080, 240)); }',
+  'fragment half4 fsHalfRepeatMip(VOut in [[stage_in]], texture2d<half> t [[texture(0)]]) { constexpr sampler s(filter::linear, mip_filter::linear, address::repeat); return t.sample(s, in.uv); }'].join('\n');
 var lib = dev.newLibraryWithSourceOptionsError($(srcMsl), $(), $());
 function pso(fs) {
   var pd = $.NSClassFromString('MTLRenderPipelineDescriptor').alloc.init;
@@ -75,4 +80,7 @@ function draw(fsName) {
 }
 out.nearest = draw('fsNearest');
 out.linear = draw('fsLinear');
+out.pixNearest = draw('fsPixNearest');
+out.pixLinear = draw('fsPixLinear');
+out.halfRepeatMip = draw('fsHalfRepeatMip');
 JSON.stringify(out, null, 1);
