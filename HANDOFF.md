@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-03 13:4x
+更新时间：2026-12-03 14:48
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -10,25 +10,36 @@
 
 ## 当前状态与最近里程碑
 
-### 1. 最新镜像：`cd86b-lockscreen`（2026-12-03 13:26 构建，13:33 已由并行会话 `fastboot boot`，实机验收进行中）
+### 1. 最新镜像：`cd87-ids-airplay`（2026-12-03 14:45 构建，**Not run on hardware**，待用户同意后 `fastboot boot`）
+- **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd87-ids-airplay.img`（`210,915,328` B，SHA-256 `7d8f37cccf079927e02844ba9992ff6bd96090c2a893f8b142cbe7534b08fb92`；溯源 `UniXNU/out/provenance/cd87-ids-airplay.json`）
+- **设计计划与事前查重**：[`docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md`](docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md)（已查 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*` 无 iMessage/AWDL/Continuity PR；仅 `UniXNU#328` 禁用了 `wifip2pd`；参考 `ios-on-switch-lmao @ fdf962b83` 架构思路但未复制任何 GPL 代码，全部洁净重写）。
+- **核心改动（解决 `cd86b` 实机 iMessage 登录失败、APNS 推送被拒与 AirPlay VM 跳过）**：
+  - `UniXNU-sheng` `f7534eb`：`FairPlayIdentity.{h,cpp}` 在 `platform-serial=1`（macOS 默认，`platform-serial=0` 可关闭）下于 `OSKextGetLoadedKextSummaryForAddress` 之前向根 `IOPlatformExpertDevice` 放行确定性 10 位随机 `serial-number`，令核心内核 `IOPlatformExpertDevice::configureDefaults()` 发布 `IOPlatformSerialNumber` 解决 `apsd` 因 `"unknown"` 被 `albert.apple.com` 拒签问题（`product-id` 与 `unique-device-id` 保持严格 `FairPlayIOKit` 隔离以防 Photos XDR 崩溃）；`BootWatchdogPolicy.c` 将 `vmm-hide=` 扩展纳入 `apsd,identityservicesd,imagent,AirPlayXPCHelper,AirPlayUIAgent,sharingd,rapportd`（139 B `< 256`）。
+  - `UniXNU` `37dd0af`：将 `drivers/AppleKeyStoreState` 子模块与 `components.toml` 正式对齐至 `9de5dbd`，确保保留 `cd86b` 锁屏修复。
+  - `UniXNU` `ab53221`：泛化 `macos-music-bridge-inject.patch` 为规则表新增 `ids-compat=1`（`com.apple.identityservicesd`，`ids-compat=0` 可关闭），新增纯洁净实现 `scripts/ids-compat/{IdsCompat.mm,build.py}` → `/usr/lib/libunixnu_ids_compat.dylib`，在无 SEP 时为 `MessageProtection.framework` `SecKeyP256Private` 提供软件 P-256 兜底（严格满足 Apple 紧凑公钥规范 $Y \le (p-1)/2$、正确区分 `+compactPrivateKeyWithAccessControl:` 返回 `NSData`、`"UXSWP256"` 105 B 持久化回读）。
+- **主机验证与离线审计（PASS；Not run on hardware）**：
+  - 主机测试：`UniXNU-sheng` 9 项（含 `check-fairplay-identity-host.py`、`check-fairplay-diag-export-host.py`、`check-boot-watchdog-policy.py`、`check-log-formats.py`、指纹/休眠）全过；`UniXNU/tests/macos` 21/21 全过（含 `test_ids_compat.py` ASan/UBSan 实测真 `MessageProtection.framework` 16 轮紧凑公钥签验、`NGMFullDeviceIdentity` 全流程与 `keyRollingTicket` 轮换）；`tests/build` 57/57、`AppleKeyStoreState/test_closed_boundary.py`、`check-unixnu.py` 全过（注：`local-tools/tests/test_window_layout.py` 有一处既有旧长度断言 `872 != 895` 未改动）。
+  - 离线审计：复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img`（`ede749b4…` / 内核 `472370e2…`），新 `kernel.macho`（`b10e74be…`，已确认含 `_native_aks_soft_screen_lock`、`platform-serial`、完整 `vmm-hide` 及注入规则）、`payload.img`（`1564a3d8…`，`unixnu.toml` `args=884 B <= 1000 B`）；18/18 addon Mach-O CDHash（含 `libunixnu_ids_compat.dylib` `1e8ac358…`、`libunixnu_music_bridge.dylib` `32f02dc0…`）全部验证在 `kernel.macho.trustcache` 中（`missing=0`）；只读 OS DMG 已干净卸载。
+
+### 2. `cd86b-lockscreen`（2026-12-03 13:26 构建，13:33 已上板运行）
 - **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd86b-lockscreen.img`（`210,915,328` B，SHA-256 `6fca0740e8f61256761811bbf6dfe44f4f2f7498f5b0b13230bae5fc4fdec9d3`；溯源 `UniXNU/out/provenance/cd86b-lockscreen.json`）
 - **修复内容（针对 `cd86-features` 实机“电源键单击黑屏唤醒后未进锁屏登录页”）**：
   - `UniXNU/drivers/AppleKeyStoreState` `9de5dbd`（`main`）：macOS 下为 `selector 8/32` 增加轻量软件锁屏锁存位 `gSoftDeviceLocked`（`aks-screen-lock=0|1` 可控，iPadOS 零变更），锁存期间空密码 `selector 9` 返回 `kIOReturnNotPermitted`（`0xe00002e2` → `MKB -2`），使 `loginwindow` 进入锁屏密码页，非空密码解锁清零。
   - `UniXNU-sheng` `142e9b3`（`KeyStoreProbe.cpp` 暴露 `aks-screen-lock` 覆盖）+ `f2846df`（`FingerprintAuthorization.c` / `sheng-fp-cli.c` 在 0 指纹录入时 `< 1 ms` 立即回退密码登录页，已录入时等待收紧至 `8000 ms` / 子进程上限 `12 s`）。
 - **离线验证（PASS）**：全部主机 ASan/UBSan `-Werror` 测试全过；复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img`（`472370e2…`），新 `kernel.macho`（`87afa8f1…`）、`payload.img`（`ee5d0f50…`），`args=884 B / 1000 B`，17/17 addon Mach-O CDHash（含 `NativeAdrenoMetal` `169078a9…`、`ShengFingerprint.bundle`、`sheng-fp-cli`）全在 `kernel.macho.trustcache` 内。
 
-### 2. `cd86-features`（2026-12-03，On hardware）
+### 3. `cd86-features`（2026-12-03，On hardware）
 - **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd86-features.img`（SHA-256 `294a36e124e065cea4135802aa4820d533b0aa8d2f53b921e1577cd950b0646d`）
 - **实机验收结果（`bootsessionuuid=0208846D-834A-49C5-B68F-B879C5269016`，`hw.memsize=10.32 GiB`，0 新崩溃）**：
   - **睡眠/唤醒 PASS**：`[sleep] stage=2 sleeps=1 pwr=1 will=2 woke=2 btn_stage=3`，`Software Sleep` 6 s 后电源键干净唤醒，Wi-Fi/SSH/BT 存活；`gpu-dcvs-max-c` 默认抬至 `95 °C`（`90–95 °C` 平滑带）。
   - **指纹硬件 & QSEE TA PASS**：`kern.unixnu_fingerprint` `stage=4 powered=1 qsee=7 ta=0x4 fw=2232408 qerr=0 err=0`（已从官方 `OS3.0.305.0.WNXMIXM` 提取并校验 `fpcsheng.mbn` + `keymint.mbn` 至 `.cache/firmware/qcom/sm8550/sheng/`，共享 QTEE RPMB listener `0x2000`），`sheng-fp-manager --daemon` 在线，`/Applications/Xiaomi Fingerprint.app` 已发布，待实测录入与解锁。
   - **触控笔 PASS**：`ShengBattery` 磁吸检测并充电，`Xiaomi Focus Pen`（`0x22:0x4d80`）蓝牙直连，`[pen] 0x1d=3362 dec=509` + `kern.unixnu_pen_ble_state` 实收 765 帧压感。
 
-### 3. `cd85-sched-perf`（2026-12-03，On hardware 验收全绿）
+### 4. `cd85-sched-perf`（2026-12-03，On hardware 验收全绿）
 - **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd85-sched-perf.img`（SHA-256 `5a6e833c76ba9f687b21431015932a6a8ddb9d2e672f76f29a652b75926b8d8c`）
 - **实机收益**：参考 `breezeczz/UniXNU-caihong` 合入 SM8550 CPU/GPU 调度与 DVFS 优化（`ACV BIT(3)`、E 核跨簇分担、显示等待唤醒 GPU DCVS）；`8T` 多核扩展 **`+17.1%`**（`10,846 → 12,699 Mops`）；Cyberpunk 2077 `1524×1016 FSR2 Performance` 均帧 `8.56 FPS`（P99 `211.8 → 197.1 ms`，最大单帧卡顿缩短 `6.9×`）、`1280×854` 1% Low `+16.0%`、720p（`1024×768`）均帧 **`10.57 FPS`**。
 
-### 4. `cd84-2077`（2026-12-03，On hardware 兜底稳定基线）
+### 5. `cd84-2077`（2026-12-03，On hardware 兜底稳定基线）
 - **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd84-2077.img`（SHA-256 `8ba05f97cf9e94a46993e12871f7b72049374f41eee91f6422989ce734eaf7f1`）
 - **核心里程碑**：`hw.memsize=10.32 GiB`（继承 `cd83c-m60-12g` Tier 2 内存解锁：`DarwinBoot` `2f804f7` + `uefi-sheng` `1f116c58`）；`NativeMetal` `20258a0`（基于 `upstream/2077` + 5 项 A740/CP2077 修复，对应 `NativeMetal#64`）与 `Adreno740` `95f6fa7`（`snapshot()` 限幅 16K dwords / 50 ms，对应 `Adreno740#34`）彻底根治切分辨率 221 s 卡死（第 17 条关闭）与 2077 纯白过曝（第 18 条主问题关闭，`FSR2 Performance` 100% 干净且较原生提速 +66%）。
 
@@ -38,7 +49,7 @@
 
 | 类别 | 路径 | 保留内容 |
 |---|---|---|
-| v4 启动镜像（内置 SSD） | `UniXNU/out/flash/` | `cd86b-lockscreen`、`cd86-features`、`cd85-sched-perf`、`cd84-2077`（共 4 份，804 MB） |
+| v4 启动镜像（内置 SSD） | `UniXNU/out/flash/` | `cd87-ids-airplay`（未上板）、`cd86b-lockscreen`、`cd86-features`、`cd85-sched-perf`、`cd84-2077`（共 5 份） |
 | 实机取证日志（内置 SSD） | `UniXNU/out/boot-logs/` | `cd83b-*`、`cd83c-*`、`cd84-*`（近期 2077 与内存取证） |
 | 溯源与构建日志（内置 SSD） | `UniXNU/out/{provenance,build-logs,nm-perf,ssh}/` | 全量 JSON 溯源、构建日志、性能报告、平板 SSH 密钥（`0700`/`0600`） |
 | 外置载荷（`/Volumes/UniXNUBuild`） | `.../sheng_macos/payload/` | `payload.img`、`payload.json`、`payload.cd85-sched-perf.{img,json}`、`payload.cd84-2077.img` |
@@ -55,8 +66,8 @@
 
 | 目录 | 活跃分支 | 当前提交 | 说明 |
 |---|---|---|---|
-| `UniXNU/` | `main` | `763cdec` | 含 `Adreno740` `95f6fa7`、`GopFramebuffer` `d6ffddf`、`DarwinBoot` `2f804f7`、`AppleKeyStoreState` `main @ 9de5dbd`（检出 `1febc42`）等子模块 |
-| `UniXNU-sheng/` | `main` | `f2846df` | 含 `Ath12kWifi` `85eeb06`、`ShengNovatekTouch` `c5987b8`、`ShengHidInput` `e877b61`；**工作区有 9 个未提交的本机根卷策略文件（绝不提交）** |
+| `UniXNU/` | `main` | `ab53221` | 含 `Adreno740` `95f6fa7`、`GopFramebuffer` `d6ffddf`、`DarwinBoot` `2f804f7`、`AppleKeyStoreState` `9de5dbd`（已对齐）等子模块 |
+| `UniXNU-sheng/` | `main` | `f7534eb` | 含 `Ath12kWifi` `85eeb06`、`ShengNovatekTouch` `c5987b8`、`ShengHidInput` `e877b61`；**工作区有 9 个未提交的本机根卷策略文件（绝不提交）** |
 | `UniXNU-sm8550-common/` | `main` | `2dc650c` | 与上游一致（0/0） |
 | `uefi-sheng/` | `sheng` | `1f116c58` | 含 12 GiB ABL 动态内存图与 9 GiB 窗口上限，53 个子模块对齐 |
 | `NativeMetal/` | `local/integration-20261202-2077` | `20258a0` | 基于 `upstream/2077` 叠 5 项 A740/CP2077 修复；已与原 `NativeMetal-integration/` 合并为单一目录，`./unixnu` 默认直接读取 `../NativeMetal` |
@@ -85,9 +96,9 @@
    ```
    构建完毕后务必 `hdiutil detach`。
 3. 环境自检：`./scripts/check-env.sh` 应全绿并输出 `Environment is complete.`；`NativeMetal` 自检：`python3 UniXNU/scripts/build-native-metal-plugin.py --check-env`。
-4. **无 `sudo` 完整构建**（在 `UniXNU/` 下运行，默认使用 `../NativeMetal`）：
+4. **无 `sudo` 完整构建**（在 `UniXNU/` 下运行，指定 `NATIVE_METAL_DIR` 指向工作区根 `NativeMetal`，避免在 `tree/` 内查找父目录失败）：
    ```bash
-   ./unixnu build kernel payload --os macos-27 --data-ramdisk /Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/data.dbr
+   NATIVE_METAL_DIR="$PWD/../NativeMetal" ./unixnu build kernel payload --os macos-27 --data-ramdisk /Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/data.dbr
    ```
 5. **平板安全红线**：往平板发任何东西（含 `fastboot boot`）前必须获用户当次同意；仅用槽位 `a`，`slot-retry-count:a <= 4` 时用 `fastboot set_active a` 补回；绝不擅自 `fastboot flash userdata`。
 
@@ -102,16 +113,20 @@
 
 ## 仍未关闭的事项与后续路线图
 
-1. **`cd86b-lockscreen` 实机验收**：
-   - 验证电源键单击黑屏唤醒后正常进入锁屏登录页（不再跳过回桌面）。
-   - 验证 0 指纹时立即显示密码框、录入指纹后支持锁屏解锁与 `sudo` PAM 验证。
-   - 验证触控笔书写与 90–95 °C GPU DCVS 表现。
-2. **Phase 4（前后置摄像头）**：已查上游 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*` 均无 SM8550 CSI/Spectra 驱动，路线图见 [`docs/superpowers/plans/2026-12-03-cd86-sleep-fingerprint-pen-camera-roadmap.md`](docs/superpowers/plans/2026-12-03-cd86-sleep-fingerprint-pen-camera-roadmap.md)（`M4.1 → M4.5`）。
-3. **第 18 条低优先级遗留**：Cyberpunk 2077 开启 `MTLFXTemporalScaler` 时存在细密 `8×8` 砖纹（推荐使用 `FSR2 Performance`，已 100% 干净且更快）；详报见 [`docs/issues/2026-12-02-cp2077-overexposed-rendering-and-upstream-diff.md`](docs/issues/2026-12-02-cp2077-overexposed-rendering-and-upstream-diff.md)。
-4. **第 16 条方向 B（长期架构备选）**：App Store 已装软件状态识别已通过方向 A（`appstoreagent` 8B fixup，`cd81r+` 实机关闭）解决；方向 B（VFS 虚拟卷组 60-bit inode 前缀根治）架构设计已落盘 [`docs/superpowers/specs/2026-12-02-vfs-volume-group-root-data-design.md`](docs/superpowers/specs/2026-12-02-vfs-volume-group-root-data-design.md)，暂不实施。
-5. **早期未关问题与硬件边界**：
+1. **`cd87-ids-airplay` 实机验收（获用户同意后 `fastboot boot`）**：
+   - 核验 `ioreg -d2 -c IOPlatformExpertDevice` 暴露 10 位 `IOPlatformSerialNumber`（且 `Photos.app` 不因 XDR 崩溃）；`apsd` 拿到非空 APNS 推送 Token；`identityservicesd` 加载 `libunixnu_ids_compat.dylib` 并成功登录 iMessage，随后开启“iCloud 云盘中的信息”拉取历史会话。
+   - 核验控制中心「屏幕镜像」能否通过局域网 `en0` 投屏至局域网 Mac。
+   - 同步回归 `cd86b` 锁屏密码页、指纹与触控笔，以及 `Music.app` 播放桥接。
+2. **Phase B（软 FairPlay `libCoreFP.so` 纯 `arm64` Helper）与 Phase C（AirDrop `awdl0` / iPhone 镜像）**：
+   - 完整架构、触发条件与里程碑见 [`docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md`](docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md)。
+   - 若 `cd87` 实机 `identityservicesd` 在拿到 push token 与 `ngmIdentity` 后仍卡在用户态 `Absinthe`/`NAC`，或需以原生 FPS 替换 `Music.app` 无头 Chrome 方案 / 解锁 AirPlay 2 SAP，即启动 Phase B（独立纯 `arm64` ELF loader 进程，用户本地提供 APK 提取 `.so`，不入库）。
+   - AirDrop 的 BLE 扫描/广播与 `sharingd` QUIC 监听已就绪（约 80%），剩余核心工程为 `Ath12kWifi`（WCN7850）多 VDEV + 信道切换 + 软 `awdl0` 并解禁 `wifip2pd`；iPhone 镜像依赖 Phase A（IDS/Rapport）+ Phase C（`awdl0`）。
+3. **Phase 4（前后置摄像头）**：已查上游 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*` 均无 SM8550 CSI/Spectra 驱动，路线图见 [`docs/superpowers/plans/2026-12-03-cd86-sleep-fingerprint-pen-camera-roadmap.md`](docs/superpowers/plans/2026-12-03-cd86-sleep-fingerprint-pen-camera-roadmap.md)（`M4.1 → M4.5`）。
+4. **第 18 条低优先级遗留**：Cyberpunk 2077 开启 `MTLFXTemporalScaler` 时存在细密 `8×8` 砖纹（推荐使用 `FSR2 Performance`，已 100% 干净且更快）；详报见 [`docs/issues/2026-12-02-cp2077-overexposed-rendering-and-upstream-diff.md`](docs/issues/2026-12-02-cp2077-overexposed-rendering-and-upstream-diff.md)。
+5. **第 16 条方向 B（长期架构备选）**：App Store 已装软件状态识别已通过方向 A（`appstoreagent` 8B fixup，`cd81r+` 实机关闭）解决；方向 B（VFS 虚拟卷组 60-bit inode 前缀根治）架构设计已落盘 [`docs/superpowers/specs/2026-12-02-vfs-volume-group-root-data-design.md`](docs/superpowers/specs/2026-12-02-vfs-volume-group-root-data-design.md)，暂不实施。
+6. **早期未关问题与硬件边界**：
    - **终端安装 Command Line Tools**：`/Library/Apple` 只读链接问题，平板修复脚本 [`scripts/tablet-fix-library-apple.sh`](scripts/tablet-fix-library-apple.sh) 与计划 [`docs/superpowers/plans/2026-11-26-command-line-tools-install.md`](docs/superpowers/plans/2026-11-26-command-line-tools-install.md)（待实机在放开 SIP 维护镜像下执行）。
-   - **iCloud 钥匙串圈（Octagon/CDP）与 Apple Music 原生 FairPlay Streaming**：受限于 SM8550 无 Apple SEP（`SecKeyCreateRandomKey -26275` / `BAA failed`）属客观硬件边界；Music 播放已走进程内 Widevine EME+MSE 桥接（`UniXNU#334`）。
+   - **iCloud 钥匙串 & 原生 FairPlay**：用户已验证主账户 iCloud 钥匙串密码本可正常同步（`imagent` `IMCloudKitAccountStatusKey=4`、`CloudKitEligibleToToggleMiCSwitch=1`）；原生 FairPlay Streaming 暂由 `Music.app` 进程内 Widevine EME+MSE 桥接（`UniXNU#334`）覆盖，后续由 Phase B `libCoreFP.so` 方案演进替换。
    - 其余早期问题与实测记录见 [`docs/issues/2026-11-27-issue-tracker.md`](docs/issues/2026-11-27-issue-tracker.md) 与历史归档。
 
 ---
