@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-03 20:25
+更新时间：2026-12-03 20:53
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -10,25 +10,37 @@
 
 ## 当前状态与最近里程碑
 
-### 0. Phase B（真实 `libCoreFP.so` 全链路主机打通）与 Phase C M-C2（`awdl0` + WCN7850 WMI 桥 + BT 共存 + `wifip2pd` 解禁）（2026-12-03 20:25 提交完成，**Not run on hardware**）
-- **Phase B：Android Apple Music 7.0.3 真实 `libCoreFP.so` 联调 + `unixnu-corefp-helper` 完整打包（`UniXNU @ 385c713` + 本仓 `scripts/stage-corefp.py`）**：
-  - 从用户直连安卓设备提取 Apple Music v7.0.3（`versionCode=1626`，`targetSdk=36`）的 5 个 16 KiB 对齐 AArch64 ELF（`libCoreFP.so`、`libCoreADI.so`、`libFPDIFor3P.so`、`libCoreLSKD.so`、`libstoreapi.so`）至严格 gitignored 的 `UniXNU/.cache/corefp/`（**零专有 `.so` 入库**），并提供可复用提取/校验脚本 [`scripts/stage-corefp.py`](scripts/stage-corefp.py)（`--from-adb` / `--from-apk` / `--verify`）。核实 `libCoreFP.so` 导出与 macOS `CoreFP.framework` 完全一致的 6 个调度符号，`libstoreapi.so` 静态封装 FootHill SAP/ADI/FPDI/KD C 接口且不依赖 `libc++_shared.so`。
-  - 补全 `UniXNU/scripts/corefp-helper/` 全部 44 个缺失 Bionic 垫片（`dlopen`/`dlsym`/`dlclose`/`dlerror` 多模块注册、`__system_property_get`、`socket`/`ioctl` Linux `ifreq`/`ifconf`、`flock`/`umask`/`chmod`/`sleep`/`pread`/`mktime`/`fopen`/`fwrite`/`fprintf`/`__sF`/`sysinfo`/`syscall` 等，同步表扩至 1024 槽），新增同级库自动加载与 FairPlay SAP v200（`SAP_INIT=9` / `SAP_EXCHANGE=10` / `SAP_SIGN=11` / `SAP_TEARDOWN=12`）、`FPDI_VERSION=13`、`ADI_STATUS=14` IPC；无 `--lib` 时自动探测持久 Data 路径 `/private/var/db/unixnu-corefp/lib/libCoreFP.so`（缺失时优雅保持 `not_configured`）；将 `unixnu-corefp-helper`（纯 `arm64` 0 PAC）与 `org.unixnu.corefp-helper.plist` 接入 `UniXNU/scripts/build-boot-runtime.py` 及 trustcache（默认不打包专有 `.so`）。
-  - **主机验证（PASS，Not run on hardware）**：
-    - `python3 -m unittest UniXNU/tests/macos/test_corefp_helper.py -v` **3/3 PASS**；`UniXNU/tests/macos` **72/72 PASS**、`UniXNU/tests/build` **57/57 PASS**。
-    - ASan/UBSan 主机直连 Apple 生产 `init.itunes.apple.com` / `play.itunes.apple.com` 实测真实 `libCoreFP.so` 套件：`SAP_INIT` rc=0 → `SAP_EXCHANGE` step 1（354 B ClientHello，`ret_val=1`）→ 服务端应答 1428 B → `SAP_EXCHANGE` step 2（`ret_val=0`）→ `SAP_SIGN` rc=0（501 B 真实签名）→ `SAP_TEARDOWN` rc=0，且 `ADI_STATUS` 返回 `-45061`（`kADINotProvisioned`），0 ASan/UBSan 报错；`python3 scripts/stage-corefp.py --from-adb --verify` **PASS**。
-- **Phase C M-C2：清洁室软件 `awdl0` + WCN7850 实时 WMI 桥 + 2.4 GHz BT 共存限幅 + `wifip2pd` 按需解禁（查过上游 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`，无现成实现）**：
-  - **`Ath12kWifi @ 3c2e5e8`**：新增 `BSD-2-Clause-Patent` 协议引擎 `nw_awdl_proto.{h,c}`（主选举树含 `-65 dBm` RSSI 门限与 `1536 us` 滞后、16 槽 AW 调度含 IPv6 TCP SYN/TLS/QUIC 2 s 5 GHz 升级、PSF/MIF TLV 编解码、16 邻居表含 EUI-64 `fe80::` 与 3 s 过期、原始 802.11 AWDL Data 封装与 Apple/RFC 1042 LLC/SNAP 解封装）及实时 WMI/cfg80211/mac80211 桥 `nw_awdl_bridge.{h,c}`（默认关闭、`kzalloc` 按需分配、`nw_awdl_bridge.o` `__DATA` 仅 97 B / `nw_awdl_proto.o` 0 B），补丁 `ath12k-awdl-live-bridge.patch` 挂接 `wmi.c` ROC 扫描事件与 `dp_rx.c` `NATIVE_WIFI` RX，导出 6 个 `nw_wifi_awdl_*` ABI。
-  - **`QcaBluetooth @ 34db3ae`**：新增 `qbt_set_wifi_coex()` 与 `qbt_coex_clamp_le_scan_cmd()`，覆盖传统 `0x200B` 与 WCN7850 实测使用的扩展扫描 `0x2041`（1M + Coded PHY），跨任意 H4 分片重组并将扫描窗口限幅 `<= 10 ms`（16 slots）、占空比 `<= 10%`（被动）/ `<= 20%`（主动）；共存解除后自动下发缓存的原始参数并吞掉单次合成 `0x0E` 回执。
-  - **`UniXNU-sheng @ ce9a5cc`**：在 `ShengEthernet.cpp` 中复用 `ShengEthernet` / `ShengWifiInterface` 并覆盖已有虚槽 `getNamePrefix()`（**零新增 vtable 槽位**），在 `awdl=1` 下创建派生 LAA MAC 的 `awdl0`（`IOClassNameOverride = "IO80211P2PInterface"`，`NativeSandboxGrantProcess` 扩至 `airportd,sharingd,wifivelocityd,wifip2pd,rapportd`）；新增 `WifiAwdlCore.h` / `WifiAwdl.{h,cpp}` 实现核心 Apple80211 AWDL IOCTL、NAN 干净返回 `EOPNOTSUPP`、`kPower(0)` 与 `kIOMessageSystemWillSleep` 同步 `< 50 ms` 休眠确认（发 `kEvPowerChanged` + `APPLE80211_M_DRIVER_AVAILABLE`）及 `sheng_bt_set_awdl_coex` 联动；升级 `build-ath12k-wifi.py`（33/33 导出）与 `build-gop-legacy-display-27.py`。
-  - **`UniXNU @ 00a833d`**：更新 `macos-droidvm-k27-parity.patch`，默认 `awdl=0` 保持禁止 `/usr/libexec/wifip2pd`（延续 `UniXNU#328`），传 `awdl=1` 且未显式覆写 `deny-exec` 时自动放行 `/usr/libexec/wifip2pd`。
-  - **主机与目标编译验证（ALL PASS，Not run on hardware）**：
-    - `Ath12kWifi`：`test-awdl-proto.py`（173 checks，ASan/UBSan + freestanding）、`test-p2p-awdl.py`（683 断言）、`check-ath12k-exports.py`（33/33）、完整 freestanding `arm64e` `build-ath12k-wifi.py` 全绿。
-    - `QcaBluetooth`：`test-coex.py`（39 checks）、`test-runtime.py`、`test-geni.py`（ASan/UBSan `-Werror`）及 `UNIXNU_XNU_TARGET=macosx` `build-qca-bluetooth.py` 全绿。
-    - `UniXNU-sheng`：`check-wifi-awdl-host.py`（36 checks，sleep-ack `0 ms`）、`check-wifi-{association,control,dma,link-host,log-export-host,scan-host,scan-policy-host,scan-result-host}.py`、`check-log-formats.py`（98/98）、`wifi_tx_host.cpp`（ASan/UBSan）全绿；实编 macOS 27.3 内核目标 `WifiAwdl.cpp`/`WifiProbe.cpp`/`ShengSleep.cpp`/`BluetoothProbe.cpp`/`ShengEthernet.cpp` 全绿，且逐槽核验 `__ZTV13ShengEthernet`（400 槽）与 `__ZTV18ShengWifiInterface`（346 槽）PAC diversity 与 `net-ether-26C5035r.json` **100% 精确一致（220 绑定，0 未解析）**；`macos-droidvm-k27-parity.patch` 47/47 hunk 精确校验通过。
+### 0. 最新整合构建：`cd88c-wifi-corefp-awdl`（2026-12-03 20:49 构建，**Not run on hardware**，离线全量审计通过）
+- **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88c-wifi-corefp-awdl.img`（`210,915,328` B，SHA-256 `c1e4229f4d892bfa441302e6466bb296448e633416cbf0106269aaccdcc05e33`；复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b4…`；新内核 `kernel.macho` `143,884,288` B，SHA-256 `dc2a3f6cfabe1aff5254bc04f78c54fd1e667f9b663f742da872f0ac262397e8`；载荷 `payload.cd88c-wifi-corefp-awdl.img` `209,715,200` B，SHA-256 `1646ddd350f8cf2c34eaca1de6476867747651067c46b4aa5d6672c082e41f08`；溯源 `UniXNU/out/provenance/cd88c-wifi-corefp-awdl.json`；默认 `awdl=0`，如需实测 AirDrop 可用 `make-payload-variant.py` 追加 `awdl=1` 生成 `891 B` 变体）。
+- **在 `cd88b` 基础上整合的全部修复与新能力（均查过上游 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`，无现成修复）**：
+  - **Wi-Fi 唤醒/切频黑洞与状态栏同步修复（`Ath12kWifi @ c88ff9b` + `UniXNU-sheng @ ff5a226`）**：
+    - `Ath12kWifi @ c88ff9b`：暴露 `nw_wifi_teardown_pending()`，跟踪 `teardown_active` 并在 `-ENOTCONN`/`-ERFKILL` 时清空单槽 `ui`；`nw_cfg80211_begin_attempt()` 在 `dev_close` 与 `dev_open` 之间执行 `netif_carrier_off()`、释放 `rtnl_lock` 并 `lx_pump()` + `rcu_barrier()` 排空延迟卸载与 RCU 回调；`dev_open()`/`dev_close()` 清零 `stopped_queues` 并补充限流丢包日志。
+    - `UniXNU-sheng @ ff5a226`：`build-ath12k-wifi.py` 导出 `_nw_wifi_teardown_pending`；`WifiNet.cpp` 幂等处理 `kPower` SET（防止唤醒后静默清空连接态为 `NW_STA_IDLE`）、在 `wait_teardown()`/`kAssociate` 中真正等待 `nw_wifi_teardown_pending()` 归零（上限 2000 ms）、补齐反汇编核实的 4 个 Apple80211 状态 IOCTL（`kChannelsInfo=207`、`kDeviceTypeInDhcpAllow=552`、`kProtocolCleanupComplete=560`、`kConnectionId=563`）以消除状态栏 52 s 不同步。
+    - **主机验证（PASS，Not run on hardware）**：`Ath12kWifi` 全部 8 套主机测试（含 `test-mainline-runtime.py` `allocations=582 frees=582`、`test-cfg80211-control.py`、`test-buffers.py` `live DMA: 0`）、`UniXNU-sheng` Wi-Fi 全部主机测试（`check-wifi-association.py` 等）与 `wifi_tx_host.cpp`（ASan/UBSan `-Werror`）全绿。
+  - **键盘热重启恢复加固（`UniXNU-sheng @ 37189d5`）**：
+    - `KeyboardProbe.cpp`：`setupBus()` 先关闭 GENI IRQ/watermark 并中止热重启残留的 master 传输；复用 `resetBusEngine()` 对 WN8030 `powerOn` + `loadImage` 做最多 4 次带退避与 `50 ms` 复位脉冲的重试，并补齐字面量 `IOLog` 诊断。
+    - **主机验证（PASS，Not run on hardware）**：`check-keyboard-{cover,link,service,trace}-host.py`（5200 iPadOS + 8189 macOS + 25 + 123 + 10）与 `check-log-formats.py` 全绿。
+  - **Phase B：Android Apple Music 7.0.3 真实 `libCoreFP.so` 联调 + `unixnu-corefp-helper` 完整打包（`UniXNU @ 385c713` + 本仓 `scripts/stage-corefp.py`）**：
+    - 从用户直连安卓设备提取 Apple Music v7.0.3（`versionCode=1626`，`targetSdk=36`）的 5 个 16 KiB 对齐 AArch64 ELF（`libCoreFP.so`、`libCoreADI.so`、`libFPDIFor3P.so`、`libCoreLSKD.so`、`libstoreapi.so`）至严格 gitignored 的 `UniXNU/.cache/corefp/`（**零专有 `.so` 入库，也不打进默认镜像**），并提供可复用提取/校验脚本 [`scripts/stage-corefp.py`](scripts/stage-corefp.py)（`--from-adb` / `--from-apk` / `--verify`）。核实 `libCoreFP.so` 导出与 macOS `CoreFP.framework` 完全一致的 6 个调度符号，`libstoreapi.so` 静态封装 FootHill SAP/ADI/FPDI/KD C 接口且不依赖 `libc++_shared.so`。
+    - 补全 `UniXNU/scripts/corefp-helper/` 全部 44 个缺失 Bionic 垫片（`dlopen`/`dlsym`/`dlclose`/`dlerror` 多模块注册、`__system_property_get`、`socket`/`ioctl` Linux `ifreq`/`ifconf`、`flock`/`umask`/`chmod`/`sleep`/`pread`/`mktime`/`fopen`/`fwrite`/`fprintf`/`__sF`/`sysinfo`/`syscall` 等，同步表扩至 1024 槽），新增同级库自动加载与 FairPlay SAP v200（`SAP_INIT=9` / `SAP_EXCHANGE=10` / `SAP_SIGN=11` / `SAP_TEARDOWN=12`）、`FPDI_VERSION=13`、`ADI_STATUS=14` IPC；无 `--lib` 时自动探测持久 Data 路径 `/private/var/db/unixnu-corefp/lib/libCoreFP.so`（缺失时优雅保持 `not_configured`）；将 `unixnu-corefp-helper`（纯 `arm64` 0 PAC）与 `org.unixnu.corefp-helper.plist` 接入 `UniXNU/scripts/build-boot-runtime.py` 及 trustcache（默认不打包专有 `.so`）。
+    - **主机验证（PASS，Not run on hardware）**：`test_corefp_helper.py` 3/3、`UniXNU/tests/macos` 72/72、`UniXNU/tests/build` 57/57 全绿；ASan/UBSan 主机直连 Apple 生产 `init.itunes.apple.com` / `play.itunes.apple.com` 实测 `SAP_INIT`→`SAP_EXCHANGE`→`SAP_SIGN`（501 B 签名）→`SAP_TEARDOWN` 与 `ADI_STATUS=-45061` 全通；`stage-corefp.py --from-adb --verify` PASS。
+  - **Phase C M-C2：清洁室软件 `awdl0` + WCN7850 实时 WMI 桥 + 2.4 GHz BT 共存限幅 + `wifip2pd` 按需解禁（`Ath12kWifi @ 3c2e5e8` + `QcaBluetooth @ 34db3ae` + `UniXNU-sheng @ ce9a5cc` + `UniXNU @ 00a833d`）**：
+    - `Ath12kWifi @ 3c2e5e8`：新增 `BSD-2-Clause-Patent` 协议引擎 `nw_awdl_proto.{h,c}` 与实时 WMI/cfg80211/mac80211 桥 `nw_awdl_bridge.{h,c}`（默认关闭、`kzalloc` 按需分配），挂接 `wmi.c` ROC 扫描事件与 `dp_rx.c` `NATIVE_WIFI` RX，导出 6 个 `nw_wifi_awdl_*` ABI。
+    - `QcaBluetooth @ 34db3ae`：新增 `qbt_set_wifi_coex()` 与 `qbt_coex_clamp_le_scan_cmd()`，覆盖 `0x200B` 与 `0x2041` 扫描参数限幅与恢复。
+    - `UniXNU-sheng @ ce9a5cc`：零新增 vtable 槽位复用 `ShengEthernet`/`ShengWifiInterface` 在 `awdl=1` 下创建 `awdl0`（`IO80211P2PInterface`），实现核心 Apple80211 AWDL IOCTL、`< 50 ms` 同步休眠确认与 `sheng_bt_set_awdl_coex` 联动（33/33 导出）。
+    - `UniXNU @ 00a833d`：更新 `macos-droidvm-k27-parity.patch`，默认 `awdl=0` 保持禁止 `/usr/libexec/wifip2pd`，传 `awdl=1` 且未显式覆写 `deny-exec` 时自动放行。
+    - **主机与目标编译验证（ALL PASS，Not run on hardware）**：`test-awdl-proto.py`（173）、`test-p2p-awdl.py`（683）、`check-ath12k-exports.py`（33/33）、`QcaBluetooth` `test-coex.py`（39）/ `test-runtime.py` / `test-geni.py`、`check-wifi-awdl-host.py`（36，sleep-ack `0 ms`）、`ShengEthernet`/`ShengWifiInterface` 逐槽 PAC 核验（220 绑定，0 未解析）全绿。
+- **离线全量审计（PASS）**：
+  - `bootimg-contents.py` 校验 v4 镜像与 `10.32 GiB` UEFI（`472370e2…`）+ `payload.cd88c-wifi-corefp-awdl.img`（`1646ddd3…`）一致；`boot-args` 长度 **`884 / 1000 B`**（默认 `awdl=0`）。
+  - `check-mainline-link.py`：**`128 objects; 13 XNU imports; 0 missing imports; 0 duplicate definitions`**。
+  - `kernel.macho` 核验全部 9 项关键导出符号（`_nw_wifi_teardown_pending`、6 个 `_nw_wifi_awdl_*`、`_qbt_set_wifi_coex`、`_native_aks_soft_screen_lock`）及全部 8 项诊断/特性串（`sheng keyboard: boot attempt`、`wifi-net: waiting for pending teardown before join`、`wifi-net: power set %u (unchanged, state %u)`、`mlb-serial-number`、`serial-number`、`mac-address-wifi0`、`IO80211P2PInterface`、`wifip2pd`）均存在。
+  - `NGPUADD2`（**403** 项，`17,287,728` B）：含 **0** 个非固件 ELF（确认未打入任何专有 `.so`）；`bin/unixnu-corefp-helper`（`128,944` B，`6cc7fa5f…`）确认为纯 `arm64`（`cpusubtype=0x0`、**0 条 PAC 指令**）且附带 `Library/LaunchDaemons/org.unixnu.corefp-helper.plist`；`fingerprint/bootstrap.sh` 与 `UniXNU-sheng` 逐字节一致；全部 **19/19** addon Mach-O CDHash（含 `NativeAdrenoMetal` `ab639912…`、`libunixnu_ids_compat.dylib` `2535cef4…`、`libunixnu_music_bridge.dylib` `32f02dc0…`、`sheng-fp-login-policy` `554a4579…`、`unixnu-corefp-helper` `6cc7fa5f…`）均在 `kernel.macho.trustcache` 内（**`missing=0`**）；OS DMG 已干净卸载。待用户同意后上板实测。
 
-### 1. 最新已打包镜像：`cd88b-airplay-lockscreen`（2026-12-03 18:08 构建，**Not run on hardware**，不含上述 §0 新提交）
-- **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88b-airplay-lockscreen.img`（`210,915,328` B，SHA-256 `85bd3d01a4dc043975048a8b7728a8b3909852f02748cc4749bed0b9e9d7b73b`；新内核 `kernel.macho` `143,867,904` B，SHA-256 `1826f386f051d486148db3a36e8844712055efced183700b688732159b3a714d`；载荷 `payload.cd88b-airplay-lockscreen.img` `209,715,200` B，SHA-256 `ff272f53e990356a57acfa4581418c0a908ad7e7aef3771e76771e5aae6807f2`；溯源 `UniXNU/out/provenance/cd88b-airplay-lockscreen.json`）
+### 1. 上一实机测试构建：`cd88b-airplay-lockscreen`（2026-12-03 18:08 构建，**已上板验证锁屏 PASS 并完成 Wi-Fi/键盘/iMessage 现场取证**，已被 `cd88c` 取代）
+- **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88b-airplay-lockscreen.img`（`210,915,328` B，SHA-256 `85bd3d01a4dc043975048a8b7728a8b3909852f02748cc4749bed0b9e9d7b73b`；溯源 `UniXNU/out/provenance/cd88b-airplay-lockscreen.json`）
+- **实机验证结果**：
+  - **原厂壁纸+大时钟锁屏 PASS**：`eef7a5a` 生效，锁屏表现正常；`serial-number`、`mlb-serial-number` 与 `/chosen/mac-address-wifi0` 均已发布；无 `WindowServer` 崩溃（AirPlay 屏幕镜像待在 `cd88c` 上补测）。
+  - **现场日志定位出的 3 个问题（1+2 已在 `cd88c` 中修复，3 为 Phase B）**：① 唤醒 `kPower` 清状态 + 2.4G→5G 切频 teardown 竞态导致 DHCP 黑洞与 `disassoc(4)`；② 状态栏与系统设置 52 s 脱节（缺失 Apple80211 IOCTL 207/552/560/563）+ 键盘热重启 GENI 未中止无重试；③ iMessage 空白窗口/MiC 暂停与断网恢复后退登（`TDIdentityService/register` `status=6001`）。
 - **在 `cd88` 基础上合入并独立主机验收通过的 4 条主线修复/地基（均查过上游 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*` 与 `NativeMetal`，无现成修复）**：
   - **AirPlay 屏幕镜像 `WindowServer` `SIGABRT` & `VideoProcessing` 着色器加固（`NativeMetal @ 79eea6e`，含 `ba4688d` / `41c99ed` / `1b5be45`）**：
     - `air-to-nir` 降低 `air.abs_diff.{s,u}.*` 与 `quadgroup` 入口系统值并加固阶段/分派标志，主机 ASan/UBSan 实测 `VideoProcessing` `default.metallib` **11/11 PASS**、`ProcessAccelerate.metallib` **24/24 PASS**、`test_air_v6_unit` **31/31 PASS**、`cargo test` **81/81 PASS**。
@@ -90,10 +102,10 @@
 
 | 类别 | 路径 | 保留内容 |
 |---|---|---|
-| v4 启动镜像（内置 SSD） | `UniXNU/out/flash/` | `cd88b-airplay-lockscreen`（未上板）、`cd88-airplay-lockscreen`（未上板）、`cd87b-ids-airplay`、`cd87-ids-airplay`、`cd86b-lockscreen`、`cd86-features`、`cd85-sched-perf`、`cd84-2077` |
+| v4 启动镜像（内置 SSD） | `UniXNU/out/flash/` | `cd88c-wifi-corefp-awdl`（最新未上板）、`cd88b-airplay-lockscreen`、`cd88-airplay-lockscreen`、`cd87b-ids-airplay`、`cd87-ids-airplay`、`cd86b-lockscreen`、`cd86-features`、`cd85-sched-perf`、`cd84-2077` |
 | 实机取证日志（内置 SSD） | `UniXNU/out/boot-logs/` | `cd83b-*`、`cd83c-*`、`cd84-*`（近期 2077 与内存取证） |
 | 溯源与构建日志（内置 SSD） | `UniXNU/out/{provenance,build-logs,nm-perf,ssh}/` | 全量 JSON 溯源、构建日志、性能报告、平板 SSH 密钥（`0700`/`0600`） |
-| 外置载荷（`/Volumes/UniXNUBuild`） | `.../sheng_macos/payload/` | `payload.img`、`payload.json`、`payload.cd85-sched-perf.{img,json}`、`payload.cd84-2077.img` |
+| 外置载荷（`/Volumes/UniXNUBuild`） | `.../sheng_macos/payload/` | `payload.img`、`payload.json`、`payload.cd88c-wifi-corefp-awdl.{img,json}`、`payload.cd88b-airplay-lockscreen.img`、`payload.cd85-sched-perf.{img,json}`、`payload.cd84-2077.img` |
 | 外置内核（`/Volumes/UniXNUBuild`） | `.../sheng_macos/kernel/` | `kernel.{macho,json,map.json}`、`kernel.macho.cd83-ba8220ff` |
 | 外置 UEFI 固件（`/Volumes/UniXNUBuild`） | `.../sheng_macos/boot/` | `10.32 GiB` 验证版 `SILICIUM_UEFI.m60-12g-v2.fd` + `boot-bigwin-m60-12g-v2.img` + `boot.json`；兜底基线 `SILICIUM_UEFI.f7dff3b5.fd` + `boot-bigwin.img` |
 | 增量构建缓存 | 内置 `UniXNU/{build,.cache}` + 外置 `.../sheng_macos/tree/` | `NativeMetal` 必需的 `mesa-work` / `mesa-tu-macos27` / `mesa-compiler-host` / `native-metal-air-seed-macos27` / `native-metal-v2-work` 与 `tree/build/xnu`（所有 `m2v` 遗留产物已移除） |
@@ -108,7 +120,7 @@
 | 目录 | 活跃分支 | 当前提交 | 说明 |
 |---|---|---|---|
 | `UniXNU/` | `main` | `00a833d` | 含 `385c713`（Phase B `unixnu-corefp-helper` 完整 Bionic 垫片/SAP+ADI IPC/runtime 打包）、`00a833d`（`awdl=1` 放行 `wifip2pd`）、`Adreno740` `95f6fa7`、`GopFramebuffer` `d6ffddf`、`DarwinBoot` `2f804f7`、`AppleKeyStoreState` `9de5dbd` 等子模块 |
-| `UniXNU-sheng/` | `main` | `ce9a5cc` | 含 `Ath12kWifi` `3c2e5e8`（M-C2 软 AWDL 协议引擎 + WCN7850 实时 WMI 桥）、`QcaBluetooth` `34db3ae`（2.4 GHz BT/Wi-Fi LE 扫描限幅）、`ce9a5cc`（`awdl0` + Apple80211 AWDL IOCTL + 同步休眠确认）、`eef7a5a`（锁屏恢复加固）、`d5859c3`（根 `mlb-serial-number`）；**工作区有 9 个未提交的本机根卷策略文件（绝不提交）** |
+| `UniXNU-sheng/` | `main` | `ce9a5cc` | 含 `Ath12kWifi` `3c2e5e8`（`c88ff9b` teardown/队列修复 + M-C2 软 AWDL 协议引擎与 WMI 桥）、`QcaBluetooth` `34db3ae`（2.4 GHz BT/Wi-Fi LE 扫描限幅）、`ff5a226`（Wi-Fi 幂等电源/teardown 等待/4 个 Apple80211 状态 IOCTL）、`37189d5`（键盘热重启 GENI 中止与重试）、`ce9a5cc`（`awdl0` + Apple80211 AWDL IOCTL + 同步休眠确认）、`eef7a5a`（锁屏恢复加固）、`d5859c3`（根 `mlb-serial-number`）；**工作区有 9 个未提交的本机根卷策略文件（绝不提交）** |
 | `UniXNU-sm8550-common/` | `main` | `2dc650c` | 与上游一致（0/0） |
 | `uefi-sheng/` | `sheng` | `1f116c58` | 含 12 GiB ABL 动态内存图与 9 GiB 窗口上限，53 个子模块对齐 |
 | `NativeMetal/` | `local/integration-20261202-2077` | `79eea6e` | 基于 `upstream/2077` 叠 A740/CP2077 + AirPlay `air.abs_diff`/quadgroup/RO↔RW shadow fallback + 回收 `IOSurfaceID`/自冲突加固；`./unixnu` 默认直接读取 `../NativeMetal` |
@@ -154,10 +166,11 @@
 
 ## 仍未关闭的事项与后续路线图
 
-1. **构建 `cd89-corefp-awdl0`（合入 §0 Phase B + Phase C M-C2）并获用户同意后 `fastboot boot` 实机验收**：
-   - **默认基线回归（先不加 `awdl=1` 或同步加 `awdl=1`）**：核验原厂壁纸+大时钟锁屏恢复（`eef7a5a`）、AirPlay 屏幕镜像不再触发 `WindowServer` `SIGABRT` / `VideoProcessing Code=-5`、`ioreg` 根 `mlb-serial-number`/`serial-number` 与 `/chosen/mac-address-wifi0`、`en0` Wi-Fi 与蓝牙零回归。
-   - **Phase B 实机联调**：验证 `/private/var/ngpu/bin/unixnu-corefp-helper` 与 `org.unixnu.corefp-helper` 在线，待用户同意后经 SSH 将本机 `UniXNU/.cache/corefp/*.so` 拷贝至平板持久路径 `/private/var/db/unixnu-corefp/lib/` 并测试实机 `SAP_INIT`/`SAP_EXCHANGE`/`SAP_SIGN` 与 `identityservicesd` 注册（突破 `status=6001`）。
-   - **Phase C M-C2 / M-C3 实机联调（`awdl=1`）**：确认 `ifconfig awdl0` 出现独立 LAA MAC 与 `fe80::` 地址、`/usr/libexec/wifip2pd` 正常启动零崩溃、记录实机 `wifi-awdl:` 首见 IOCTL 编号、`en0` STA 吞吐无明显下降且合盖/睡眠 `< 50 ms` 干净完成，进而推进 M-C3 与 Mac/iPhone 实机 AirDrop 互发及 M-C4 iPhone 镜像。
+1. **`cd88c-wifi-corefp-awdl` 实机验收（获用户当次同意后 `fastboot boot`，默认 `awdl=0` 基线镜像已就绪）**：
+   - **Wi-Fi 与状态栏回归（1）**：验证睡眠唤醒、2.4G↔5G 手动切换及持续使用下不再出现切频 DHCP 黑洞或 `disassoc(4)`，且菜单栏 Wi-Fi 图标与系统设置实时同步（不再 52 s 脱节）。
+   - **键盘热重启与 AirPlay 屏幕镜像回归（2）**：验证热重启后键盘套稳定识别（如发生重试在 `kern.unixnu_keyboard` 日志可见 `sheng keyboard: boot attempt`），并补测控制中心「屏幕镜像」投屏至局域网 Mac 不再触发 `WindowServer` `SIGABRT` / `VideoProcessing Code=-5`；复核原厂壁纸+大时钟锁屏（`eef7a5a`）与蓝牙零回归。
+   - **Phase B 实机联调（3）**：验证 `/private/var/ngpu/bin/unixnu-corefp-helper` 与 `org.unixnu.corefp-helper` 在线，待用户同意后经 SSH 将本机 `UniXNU/.cache/corefp/*.so` 拷贝至平板持久路径 `/private/var/db/unixnu-corefp/lib/` 并测试实机 `SAP_INIT`/`SAP_EXCHANGE`/`SAP_SIGN` 与 `identityservicesd` 注册（突破 `status=6001`）。
+   - **Phase C M-C2 / M-C3 实机联调（另打 `awdl=1` 变体）**：默认基线稳固后，可用 `make-payload-variant.py` 追加 `awdl=1`（`891 / 1000 B`）验证 `ifconfig awdl0`、`/usr/libexec/wifip2pd` 零崩溃、`en0` 吞吐与 `< 50 ms` 休眠确认，进而推进 M-C3 与 Mac/iPhone 实机 AirDrop 互发及 M-C4 iPhone 镜像。
 2. **Phase B & Phase C 设计与路线图参考**：
    - 完整架构见 [`docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md`](docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md) 与 [`docs/superpowers/plans/2026-12-03-ath12k-awdl0-airdrop-plan.md`](docs/superpowers/plans/2026-12-03-ath12k-awdl0-airdrop-plan.md)；Phase B 主机真实 `libCoreFP.so` 与 Phase C M-C2 已全部完成代码与主机/目标编译验收（详见 §0），下一里程碑即上板实测与 M-C3 AirDrop 互操作调优。
 3. **Phase 4（前后置摄像头）**：已查上游 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*` 均无 SM8550 CSI/Spectra 驱动，路线图见 [`docs/superpowers/plans/2026-12-03-cd86-sleep-fingerprint-pen-camera-roadmap.md`](docs/superpowers/plans/2026-12-03-cd86-sleep-fingerprint-pen-camera-roadmap.md)（`M4.1 → M4.5`）。
