@@ -1,16 +1,24 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-03 16:08
+更新时间：2026-12-03 16:52
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
-> **2026-12-03 13:3x 本地工作环境精简完成**：原 941 KB（3,386 行）完整历史记录已原文无损归档至 [`docs/archive/HANDOFF-2026-11-17-to-12-02.md`](docs/archive/HANDOFF-2026-11-17-to-12-02.md)。`NativeMetal-integration/` 已整合回单一目录 `NativeMetal/`（`local/integration-20261202-2077 @ 20258a0`），85 个历史 worktree 与 89 个已失效本地分支已清理（零提交丢失），内置 SSD 与外置卷 `/Volumes/UniXNUBuild` 遗留 `m2v` 产物与旧镜像已释放，同时完整保留 `NativeMetal`/XNU 增量构建能力、所有本机固件/策略/密钥与最近 4 份里程碑启动镜像。
+> **2026-12-03 13:3x 本地工作环境精简完成**：原 941 KB（3,386 行）完整历史记录已原文无损归档至 [`docs/archive/HANDOFF-2026-11-17-to-12-02.md`](docs/archive/HANDOFF-2026-11-17-to-12-02.md)。`NativeMetal-integration/` 已整合回单一目录 `NativeMetal/`（`local/integration-20261202-2077 @ 41c99ed`），85 个历史 worktree 与 89 个已失效本地分支已清理（零提交丢失），内置 SSD 与外置卷 `/Volumes/UniXNUBuild` 遗留 `m2v` 产物与旧镜像已释放，同时完整保留 `NativeMetal`/XNU 增量构建能力、所有本机固件/策略/密钥与最近里程碑启动镜像。
 
 ---
 
 ## 当前状态与最近里程碑
 
-### 1. 最新镜像：`cd87b-ids-airplay`（2026-12-03 15:39 构建，**On hardware 实机验收完成**，`bootsessionuuid=D99B8920-1246-4518-B7CE-89FA5BB9C538`）
+### 1. 最新构建：`cd88-airplay-lockscreen`（2026-12-03 16:40 构建，**Not run on hardware**，离线全量审计通过）
+- **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88-airplay-lockscreen.img`（`210,915,328` B，SHA-256 `57ee69c0b218f73f2fbc2132370896e43e52f8823bd23c44884eab664244a65c`；载荷 SHA-256 `5222242983c82609f18edc058cd40108ec6dcf14b09bfd78866e5d6c9382bc94`；溯源 `UniXNU/out/provenance/cd88-airplay-lockscreen.json`）
+- **针对 `cd87b` 实机问题完成的修复（均查过上游 `UniXNU/NativeMetal` `main`/`feat/a740-bringup`/`2077` 与 `gh search prs --owner UniXNU`，无现成修复）**：
+  - **原厂壁纸+大时钟锁屏恢复（`UniXNU-sheng @ 1a084d0`）**：`scripts/fp/bootstrap.sh` 与 `FingerprintLoginPolicy.swift` 默认在开机调用 `sheng-fp-login-policy --disable` 保持原厂 `system.login.screensaver`（`["use-login-window-ui"]`），仅当显式创建 `/var/db/sheng-fp/screensaver_enabled` 且不存在 `lockscreen_disabled` 时才切换 `SecurityAgent` 指纹规则（`sudo` PAM 与 `Xiaomi Fingerprint.app` 保持不变）。主机检查全绿（`check-fingerprint-{app,db,host}.py`、`swiftc -typecheck`）。
+  - **AirPlay `VideoProcessing` 着色器编译修复（`NativeMetal @ ba4688d`）**：在 `air-to-nir` 降低 `air.abs_diff.{s,u}.*` 与 `quadgroup` 入口系统值（`air.thread_index_in_quadgroup` / `quadgroup_index_in_threadgroup` / `threads_per_quadgroup` / `quadgroups_per_threadgroup`）；主机 ASan/UBSan `-Werror` 编译 `nm_air_precompile` 对 `VideoProcessing.framework/Resources/default.metallib` 实测 **11/11 PASS**（此前 4/11，产出 `31,744 B` A740 IR3）。
+  - **AirPlay 屏幕镜像 `WindowServer` `SIGABRT` 修复（`NativeMetal @ 41c99ed`）**：根因为 `WindowServer` 对同一 `2252×1440` 虚拟屏 `IOSurface` 并发持有 Active RO（`aliasClass=7`）并请求 RW 渲染目标（`aliasClass=4`），触发 `NativeAdrenoVm` `BO_MAP kIOReturnBadArgument (-536870206)` 使 `newTextureWithDescriptor:iosurface:plane:` 返回 `nil`，最终命中 `SLCADisplay::present_iosurface` 断言 `src_texture != nil && dst_texture != nil`。恢复 `_rwSeenIoSurfaceIds` 标记、跳过其 5 s RO 空闲 LRU，并在并发 Active RO↔RW 别名冲突时透明回退至 `#510` 独立 RW shadow 缓冲。主机 ObjC++ 运行时测试（含新增回归 `test_iosurface_active_ro_then_rw_shadow_fallback`）全绿。
+- **离线审计（PASS）**：复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img`（`ede749b4…`）；`boot-args` 长度 `947 / 1000 B`；`NGPUADD2`（401 项）确认含新版 `fingerprint/bootstrap.sh`（`screensaver_enabled=True --disable=True`）及全部 **18/18** addon Mach-O CDHash（含 `NativeAdrenoMetal` `e41f92ad…`、`libunixnu_ids_compat.dylib` `2535cef4…`、`libunixnu_music_bridge.dylib` `32f02dc0…`）均在 `kernel.macho.trustcache` 内（`missing=0`）；OS DMG 已卸载。待用户同意后上板验证（并核实 `AVConference -12915` 是否随 `TransitionDetection*` 修复一并消失）。
+
+### 2. 上一实机验证里程碑：`cd87b-ids-airplay`（2026-12-03 15:39 构建，**On hardware 实机验收完成**，`bootsessionuuid=D99B8920-1246-4518-B7CE-89FA5BB9C538`）
 - **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd87b-ids-airplay.img`（`210,915,328` B，SHA-256 `53ff7b8c5e6a84fbc820e99525e4eedca88567b06853878ec3b897b79a84b474`；溯源 `UniXNU/out/provenance/cd87b-ids-airplay.json`）
 - **实机验证成果（`hw.memsize=10.32 GiB`，零 `identityservicesd` 崩溃）**：
   - **`IOPlatformSerialNumber` PASS**：`UniXNU-sheng @ 3c0457b` 将 `sheng_fp_public_serial` 移至 `preemption_enabled()` 前，实机 `ioreg` 成功发布 10 位 Apple 随机格式序列号，且 `product-id` 保持严格隔离。
@@ -54,7 +62,7 @@
 
 | 类别 | 路径 | 保留内容 |
 |---|---|---|
-| v4 启动镜像（内置 SSD） | `UniXNU/out/flash/` | `cd87-ids-airplay`（未上板）、`cd86b-lockscreen`、`cd86-features`、`cd85-sched-perf`、`cd84-2077`（共 5 份） |
+| v4 启动镜像（内置 SSD） | `UniXNU/out/flash/` | `cd88-airplay-lockscreen`（未上板）、`cd87b-ids-airplay`、`cd87-ids-airplay`、`cd86b-lockscreen`、`cd86-features`、`cd85-sched-perf`、`cd84-2077` |
 | 实机取证日志（内置 SSD） | `UniXNU/out/boot-logs/` | `cd83b-*`、`cd83c-*`、`cd84-*`（近期 2077 与内存取证） |
 | 溯源与构建日志（内置 SSD） | `UniXNU/out/{provenance,build-logs,nm-perf,ssh}/` | 全量 JSON 溯源、构建日志、性能报告、平板 SSH 密钥（`0700`/`0600`） |
 | 外置载荷（`/Volumes/UniXNUBuild`） | `.../sheng_macos/payload/` | `payload.img`、`payload.json`、`payload.cd85-sched-perf.{img,json}`、`payload.cd84-2077.img` |
@@ -72,10 +80,10 @@
 | 目录 | 活跃分支 | 当前提交 | 说明 |
 |---|---|---|---|
 | `UniXNU/` | `main` | `e4f613e` | 含 `Adreno740` `95f6fa7`、`GopFramebuffer` `d6ffddf`、`DarwinBoot` `2f804f7`、`AppleKeyStoreState` `9de5dbd`（已对齐）等子模块 |
-| `UniXNU-sheng/` | `main` | `3c0457b` | 含 `Ath12kWifi` `85eeb06`、`ShengNovatekTouch` `c5987b8`、`ShengHidInput` `e877b61`；**工作区有 9 个未提交的本机根卷策略文件（绝不提交）** |
+| `UniXNU-sheng/` | `main` | `1a084d0` | 含 `Ath12kWifi` `85eeb06`、`ShengNovatekTouch` `c5987b8`、`ShengHidInput` `e877b61`；**工作区有 9 个未提交的本机根卷策略文件（绝不提交）** |
 | `UniXNU-sm8550-common/` | `main` | `2dc650c` | 与上游一致（0/0） |
 | `uefi-sheng/` | `sheng` | `1f116c58` | 含 12 GiB ABL 动态内存图与 9 GiB 窗口上限，53 个子模块对齐 |
-| `NativeMetal/` | `local/integration-20261202-2077` | `20258a0` | 基于 `upstream/2077` 叠 5 项 A740/CP2077 修复；已与原 `NativeMetal-integration/` 合并为单一目录，`./unixnu` 默认直接读取 `../NativeMetal` |
+| `NativeMetal/` | `local/integration-20261202-2077` | `41c99ed` | 基于 `upstream/2077` 叠 A740/CP2077 + AirPlay `air.abs_diff`/quadgroup/RO↔RW shadow fallback 修复；`./unixnu` 默认直接读取 `../NativeMetal` |
 | `LLM-Docs/` | `main` | `7c08b71` | 保持零本地提交；提文档 PR 在临时工作树 `LLM-Docs-pr-<主题>` 做 |
 
 ### 仍处于 Open 状态的上游 PR（共 10 个，改/推/留言前先问用户）
