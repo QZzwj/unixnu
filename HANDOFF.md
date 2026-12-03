@@ -1,22 +1,33 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-03 16:52
+更新时间：2026-12-03 18:12
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
-> **2026-12-03 13:3x 本地工作环境精简完成**：原 941 KB（3,386 行）完整历史记录已原文无损归档至 [`docs/archive/HANDOFF-2026-11-17-to-12-02.md`](docs/archive/HANDOFF-2026-11-17-to-12-02.md)。`NativeMetal-integration/` 已整合回单一目录 `NativeMetal/`（`local/integration-20261202-2077 @ 41c99ed`），85 个历史 worktree 与 89 个已失效本地分支已清理（零提交丢失），内置 SSD 与外置卷 `/Volumes/UniXNUBuild` 遗留 `m2v` 产物与旧镜像已释放，同时完整保留 `NativeMetal`/XNU 增量构建能力、所有本机固件/策略/密钥与最近里程碑启动镜像。
+> **2026-12-03 13:3x 本地工作环境精简完成**：原 941 KB（3,386 行）完整历史记录已原文无损归档至 [`docs/archive/HANDOFF-2026-11-17-to-12-02.md`](docs/archive/HANDOFF-2026-11-17-to-12-02.md)。`NativeMetal-integration/` 已整合回单一目录 `NativeMetal/`（`local/integration-20261202-2077 @ 79eea6e`），85 个历史 worktree 与 89 个已失效本地分支已清理（零提交丢失），内置 SSD 与外置卷 `/Volumes/UniXNUBuild` 遗留 `m2v` 产物与旧镜像已释放，同时完整保留 `NativeMetal`/XNU 增量构建能力、所有本机固件/策略/密钥与最近里程碑启动镜像。
 
 ---
 
 ## 当前状态与最近里程碑
 
-### 1. 最新构建：`cd88-airplay-lockscreen`（2026-12-03 16:40 构建，**Not run on hardware**，离线全量审计通过）
-- **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88-airplay-lockscreen.img`（`210,915,328` B，SHA-256 `57ee69c0b218f73f2fbc2132370896e43e52f8823bd23c44884eab664244a65c`；载荷 SHA-256 `5222242983c82609f18edc058cd40108ec6dcf14b09bfd78866e5d6c9382bc94`；溯源 `UniXNU/out/provenance/cd88-airplay-lockscreen.json`）
-- **针对 `cd87b` 实机问题完成的修复（均查过上游 `UniXNU/NativeMetal` `main`/`feat/a740-bringup`/`2077` 与 `gh search prs --owner UniXNU`，无现成修复）**：
-  - **原厂壁纸+大时钟锁屏恢复（`UniXNU-sheng @ 1a084d0`）**：`scripts/fp/bootstrap.sh` 与 `FingerprintLoginPolicy.swift` 默认在开机调用 `sheng-fp-login-policy --disable` 保持原厂 `system.login.screensaver`（`["use-login-window-ui"]`），仅当显式创建 `/var/db/sheng-fp/screensaver_enabled` 且不存在 `lockscreen_disabled` 时才切换 `SecurityAgent` 指纹规则（`sudo` PAM 与 `Xiaomi Fingerprint.app` 保持不变）。主机检查全绿（`check-fingerprint-{app,db,host}.py`、`swiftc -typecheck`）。
-  - **AirPlay `VideoProcessing` 着色器编译修复（`NativeMetal @ ba4688d`）**：在 `air-to-nir` 降低 `air.abs_diff.{s,u}.*` 与 `quadgroup` 入口系统值（`air.thread_index_in_quadgroup` / `quadgroup_index_in_threadgroup` / `threads_per_quadgroup` / `quadgroups_per_threadgroup`）；主机 ASan/UBSan `-Werror` 编译 `nm_air_precompile` 对 `VideoProcessing.framework/Resources/default.metallib` 实测 **11/11 PASS**（此前 4/11，产出 `31,744 B` A740 IR3）。
-  - **AirPlay 屏幕镜像 `WindowServer` `SIGABRT` 修复（`NativeMetal @ 41c99ed`）**：根因为 `WindowServer` 对同一 `2252×1440` 虚拟屏 `IOSurface` 并发持有 Active RO（`aliasClass=7`）并请求 RW 渲染目标（`aliasClass=4`），触发 `NativeAdrenoVm` `BO_MAP kIOReturnBadArgument (-536870206)` 使 `newTextureWithDescriptor:iosurface:plane:` 返回 `nil`，最终命中 `SLCADisplay::present_iosurface` 断言 `src_texture != nil && dst_texture != nil`。恢复 `_rwSeenIoSurfaceIds` 标记、跳过其 5 s RO 空闲 LRU，并在并发 Active RO↔RW 别名冲突时透明回退至 `#510` 独立 RW shadow 缓冲。主机 ObjC++ 运行时测试（含新增回归 `test_iosurface_active_ro_then_rw_shadow_fallback`）全绿。
-- **离线审计（PASS）**：复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img`（`ede749b4…`）；`boot-args` 长度 `947 / 1000 B`；`NGPUADD2`（401 项）确认含新版 `fingerprint/bootstrap.sh`（`screensaver_enabled=True --disable=True`）及全部 **18/18** addon Mach-O CDHash（含 `NativeAdrenoMetal` `e41f92ad…`、`libunixnu_ids_compat.dylib` `2535cef4…`、`libunixnu_music_bridge.dylib` `32f02dc0…`）均在 `kernel.macho.trustcache` 内（`missing=0`）；OS DMG 已卸载。待用户同意后上板验证（并核实 `AVConference -12915` 是否随 `TransitionDetection*` 修复一并消失）。
+### 1. 最新构建：`cd88b-airplay-lockscreen`（2026-12-03 18:08 构建，**Not run on hardware**，离线全量审计通过）
+- **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88b-airplay-lockscreen.img`（`210,915,328` B，SHA-256 `85bd3d01a4dc043975048a8b7728a8b3909852f02748cc4749bed0b9e9d7b73b`；新内核 `kernel.macho` `143,867,904` B，SHA-256 `1826f386f051d486148db3a36e8844712055efced183700b688732159b3a714d`；载荷 `payload.cd88b-airplay-lockscreen.img` `209,715,200` B，SHA-256 `ff272f53e990356a57acfa4581418c0a908ad7e7aef3771e76771e5aae6807f2`；溯源 `UniXNU/out/provenance/cd88b-airplay-lockscreen.json`）
+- **在 `cd88` 基础上合入并独立主机验收通过的 4 条主线修复/地基（均查过上游 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*` 与 `NativeMetal`，无现成修复）**：
+  - **AirPlay 屏幕镜像 `WindowServer` `SIGABRT` & `VideoProcessing` 着色器加固（`NativeMetal @ 79eea6e`，含 `ba4688d` / `41c99ed` / `1b5be45`）**：
+    - `air-to-nir` 降低 `air.abs_diff.{s,u}.*` 与 `quadgroup` 入口系统值并加固阶段/分派标志，主机 ASan/UBSan 实测 `VideoProcessing` `default.metallib` **11/11 PASS**、`ProcessAccelerate.metallib` **24/24 PASS**、`test_air_v6_unit` **31/31 PASS**、`cargo test` **81/81 PASS**。
+    - `NativeAdrenoMetalV2` 在 `#510` Active RO↔RW 别名冲突 shadow 回退之上进一步防止回收 `IOSurfaceID` 污染与 Active-RO 自冲突，并补强 host-mock `aliasClass` 校验（`run_objc_tests.py` Mesa / no-Mesa 全绿）；另核实 `AVConference -12915` 源于 `WindowServer` 崩溃级联使 `VCPCompressionSession` 失效。
+  - **原厂壁纸+大时钟锁屏恢复与策略加固（`UniXNU-sheng @ eef7a5a`，接续 `1a084d0`）**：
+    - `scripts/fp/bootstrap.sh` 默认开机调用 `sheng-fp-login-policy --disable` 保持/恢复原厂 `system.login.screensaver`（`["use-login-window-ui"]`），通过 `sheng_fp_screensaver_action` 严格校验 `/var/db/sheng-fp/screensaver_enabled`（常规非符号链接、root 属主、非组/全局可写且无 `lockscreen_disabled` 文件/符号链接）才启用 `SecurityAgent` 指纹规则（`sudo` PAM 与 `Xiaomi Fingerprint.app` 完全不变）。
+    - `scripts/fp/FingerprintLoginPolicy.swift` 加固 `--disable`：当本机 `k-of-n=1` 规则生效时，优先从安全 `0600` 备份恢复（`O_NOFOLLOW`+`fstat`，消除 `as!` 崩溃），若备份缺失/损坏/不安全则依次回退至 `org.unixnu.sheng-fingerprint.password-fallback` 与原厂 `["use-login-window-ui"]`，清理损坏/陈旧常规备份且绝不覆盖第三方自定义规则；`--enable` 改为 `lstat` 检测 + 原子 `O_CREAT|O_EXCL|O_NOFOLLOW` `0600` 写入 + 失败回滚。同步更新 `scripts/fp/README.md`，新增 10 项 Swift 登录策略单测与 11 项 `bootstrap.sh` 主机测试（`check-fingerprint-{app,db,host}.py`、`check-log-formats.py`、`check-fingerprint-runtime-host.py` 全绿）。
+  - **IDS NAC 设备标识与 Phase B 纯 `arm64` FairPlay Helper 地基（`UniXNU-sheng @ d5859c3` + `UniXNU @ e0db211`）**：
+    - `UniXNU-sheng @ d5859c3` 发布确定性根 `mlb-serial-number` 与 `serial-number`（核实 `WifiProbe.cpp:979-990` 已发布 6 字节 `/chosen/mac-address-wifi0` 且与 `en0` MAC 一致，`FairPlayIOKit` 对 `unique-device-id`/`product-id` 隔离不变）。
+    - `UniXNU @ e0db211` 新增独立纯 `arm64`（非 `arm64e`，0 条 PAC 指令）ELF64 加载器、`x18` 双向跳板、Bionic→Darwin ABI 垫片与 `unixnu-corefp-helper` 守护进程（`scripts/corefp-helper/` + `tests/macos/test_corefp_helper.py` ASan/UBSan 3/3、`tests/macos` 72/72、`tests/build` 57/57 全绿；缺 `libCoreFP.so` 时优雅返回 `not_configured`）。
+  - **Phase C（`awdl0`/AirDrop）WCN7850 M-C1 地基与设计计划（`UniXNU-sheng @ 2672be7` → `Ath12kWifi @ bbe6733`）**：
+    - 新增清洁室 `BSD-2-Clause-Patent` 多 VDEV 表（4 槽 + LAA MAC 派生）、离信道 ROC 状态机（ch 6/44/149 + STA 扫描/休眠抢占）与 Apple AWDL Action 帧 TX/RX 分类器与 32 槽零堆环形缓冲（空闲默认关闭，零 `en0` 回归）；主机 ASan/UBSan 683 断言 + 5/5 `check-wifi-*-host.py` + freestanding 126 目标文件全绿。完整 M-C1–M-C4 设计计划落盘 [`docs/superpowers/plans/2026-12-03-ath12k-awdl0-airdrop-plan.md`](docs/superpowers/plans/2026-12-03-ath12k-awdl0-airdrop-plan.md)。
+- **离线审计（PASS）**：复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img`（`ede749b4…`）；`boot-args` 长度 **`884 / 1000 B`**；`NGPUADD2`（401 项，`17,250,000 B`）确认含与 `eef7a5a` 逐字节一致的 `fingerprint/bootstrap.sh`、含回退逻辑的 `sheng-fp-login-policy`（`554a4579…`）、新版 `NativeAdrenoMetal`（`ab639912…`，自 `cd88` `e41f92ad…` 更新）、`libunixnu_ids_compat.dylib`（`2535cef4…`）与 `libunixnu_music_bridge.dylib`（`32f02dc0…`），全部 **18/18** addon Mach-O CDHash 均在 `kernel.macho.trustcache` 内（**`missing=0`**）；`kernel.macho` 确认含 `_native_aks_soft_screen_lock`、`Ath12kWifi` M-C1（`_nwk_nw_mainline_p2p_*` / `_nwk_nw_awdl_*`）、`FairPlayIdentity`（`mlb-serial-number` / `serial-number`）与 `mac-address-wifi0`；OS DMG 已干净卸载。待用户同意后上板验证。
+
+### 1b. 上一未上板构建：`cd88-airplay-lockscreen`（2026-12-03 16:40 构建，已被 `cd88b` 取代）
+- **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88-airplay-lockscreen.img`（`210,915,328` B，SHA-256 `57ee69c0b218f73f2fbc2132370896e43e52f8823bd23c44884eab664244a65c`；溯源 `UniXNU/out/provenance/cd88-airplay-lockscreen.json`，包含初版 `1a084d0` + `ba4688d` + `41c99ed`）。
 
 ### 2. 上一实机验证里程碑：`cd87b-ids-airplay`（2026-12-03 15:39 构建，**On hardware 实机验收完成**，`bootsessionuuid=D99B8920-1246-4518-B7CE-89FA5BB9C538`）
 - **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd87b-ids-airplay.img`（`210,915,328` B，SHA-256 `53ff7b8c5e6a84fbc820e99525e4eedca88567b06853878ec3b897b79a84b474`；溯源 `UniXNU/out/provenance/cd87b-ids-airplay.json`）
@@ -62,7 +73,7 @@
 
 | 类别 | 路径 | 保留内容 |
 |---|---|---|
-| v4 启动镜像（内置 SSD） | `UniXNU/out/flash/` | `cd88-airplay-lockscreen`（未上板）、`cd87b-ids-airplay`、`cd87-ids-airplay`、`cd86b-lockscreen`、`cd86-features`、`cd85-sched-perf`、`cd84-2077` |
+| v4 启动镜像（内置 SSD） | `UniXNU/out/flash/` | `cd88b-airplay-lockscreen`（未上板）、`cd88-airplay-lockscreen`（未上板）、`cd87b-ids-airplay`、`cd87-ids-airplay`、`cd86b-lockscreen`、`cd86-features`、`cd85-sched-perf`、`cd84-2077` |
 | 实机取证日志（内置 SSD） | `UniXNU/out/boot-logs/` | `cd83b-*`、`cd83c-*`、`cd84-*`（近期 2077 与内存取证） |
 | 溯源与构建日志（内置 SSD） | `UniXNU/out/{provenance,build-logs,nm-perf,ssh}/` | 全量 JSON 溯源、构建日志、性能报告、平板 SSH 密钥（`0700`/`0600`） |
 | 外置载荷（`/Volumes/UniXNUBuild`） | `.../sheng_macos/payload/` | `payload.img`、`payload.json`、`payload.cd85-sched-perf.{img,json}`、`payload.cd84-2077.img` |
@@ -79,11 +90,11 @@
 
 | 目录 | 活跃分支 | 当前提交 | 说明 |
 |---|---|---|---|
-| `UniXNU/` | `main` | `e4f613e` | 含 `Adreno740` `95f6fa7`、`GopFramebuffer` `d6ffddf`、`DarwinBoot` `2f804f7`、`AppleKeyStoreState` `9de5dbd`（已对齐）等子模块 |
-| `UniXNU-sheng/` | `main` | `1a084d0` | 含 `Ath12kWifi` `85eeb06`、`ShengNovatekTouch` `c5987b8`、`ShengHidInput` `e877b61`；**工作区有 9 个未提交的本机根卷策略文件（绝不提交）** |
+| `UniXNU/` | `main` | `e0db211` | 含 `unixnu-corefp-helper` 纯 `arm64` ELF64 loader、`Adreno740` `95f6fa7`、`GopFramebuffer` `d6ffddf`、`DarwinBoot` `2f804f7`、`AppleKeyStoreState` `9de5dbd`（已对齐）等子模块 |
+| `UniXNU-sheng/` | `main` | `2672be7` | 含 `Ath12kWifi` `bbe6733`（M-C1 多 VDEV/ROC/AWDL 地基）、`eef7a5a`（锁屏恢复加固）、`d5859c3`（根 `mlb-serial-number`）、`ShengNovatekTouch` `c5987b8`、`ShengHidInput` `e877b61`；**工作区有 9 个未提交的本机根卷策略文件（绝不提交）** |
 | `UniXNU-sm8550-common/` | `main` | `2dc650c` | 与上游一致（0/0） |
 | `uefi-sheng/` | `sheng` | `1f116c58` | 含 12 GiB ABL 动态内存图与 9 GiB 窗口上限，53 个子模块对齐 |
-| `NativeMetal/` | `local/integration-20261202-2077` | `41c99ed` | 基于 `upstream/2077` 叠 A740/CP2077 + AirPlay `air.abs_diff`/quadgroup/RO↔RW shadow fallback 修复；`./unixnu` 默认直接读取 `../NativeMetal` |
+| `NativeMetal/` | `local/integration-20261202-2077` | `79eea6e` | 基于 `upstream/2077` 叠 A740/CP2077 + AirPlay `air.abs_diff`/quadgroup/RO↔RW shadow fallback + 回收 `IOSurfaceID`/自冲突加固；`./unixnu` 默认直接读取 `../NativeMetal` |
 | `LLM-Docs/` | `main` | `7c08b71` | 保持零本地提交；提文档 PR 在临时工作树 `LLM-Docs-pr-<主题>` 做 |
 
 ### 仍处于 Open 状态的上游 PR（共 10 个，改/推/留言前先问用户）
@@ -126,14 +137,14 @@
 
 ## 仍未关闭的事项与后续路线图
 
-1. **`cd87-ids-airplay` 实机验收（获用户同意后 `fastboot boot`）**：
-   - 核验 `ioreg -d2 -c IOPlatformExpertDevice` 暴露 10 位 `IOPlatformSerialNumber`（且 `Photos.app` 不因 XDR 崩溃）；`apsd` 拿到非空 APNS 推送 Token；`identityservicesd` 加载 `libunixnu_ids_compat.dylib` 并成功登录 iMessage，随后开启“iCloud 云盘中的信息”拉取历史会话。
-   - 核验控制中心「屏幕镜像」能否通过局域网 `en0` 投屏至局域网 Mac。
-   - 同步回归 `cd86b` 锁屏密码页、指纹与触控笔，以及 `Music.app` 播放桥接。
+1. **`cd88b-airplay-lockscreen` 实机验收（获用户同意后 `fastboot boot`）**：
+   - 核验锁屏是否自动恢复原厂全屏壁纸 + 大时钟锁屏 UI（`security authorizationdb read system.login.screensaver` 返回 `["use-login-window-ui"]`），同时回归 `sudo` 指纹与 `Xiaomi Fingerprint.app`。
+   - 核验控制中心「屏幕镜像」投屏至局域网 Mac 不再触发 `WindowServer` `SIGABRT` 或 `VideoProcessing` `Code=-5`，并观察 `AVConference -12915` 是否随之消失。
+   - 核验 `ioreg` 发布根 `mlb-serial-number` / `serial-number` 与 `/chosen/mac-address-wifi0`，并观察 `identityservicesd` 注册是否突破 `status=6001`；同步回归 `en0` Wi-Fi（确认 M-C1 空闲默认零回归）、触控笔与 `Music.app` 播放桥接。
 2. **Phase B（软 FairPlay `libCoreFP.so` 纯 `arm64` Helper）与 Phase C（AirDrop `awdl0` / iPhone 镜像）**：
-   - 完整架构、触发条件与里程碑见 [`docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md`](docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md)。
-   - 若 `cd87` 实机 `identityservicesd` 在拿到 push token 与 `ngmIdentity` 后仍卡在用户态 `Absinthe`/`NAC`，或需以原生 FPS 替换 `Music.app` 无头 Chrome 方案 / 解锁 AirPlay 2 SAP，即启动 Phase B（独立纯 `arm64` ELF loader 进程，用户本地提供 APK 提取 `.so`，不入库）。
-   - AirDrop 的 BLE 扫描/广播与 `sharingd` QUIC 监听已就绪（约 80%），剩余核心工程为 `Ath12kWifi`（WCN7850）多 VDEV + 信道切换 + 软 `awdl0` 并解禁 `wifip2pd`；iPhone 镜像依赖 Phase A（IDS/Rapport）+ Phase C（`awdl0`）。
+   - 完整架构与里程碑见 [`docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md`](docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md)（Phase A/B）与 [`docs/superpowers/plans/2026-12-03-ath12k-awdl0-airdrop-plan.md`](docs/superpowers/plans/2026-12-03-ath12k-awdl0-airdrop-plan.md)（Phase C M-C1–M-C4）。
+   - Phase B：`unixnu-corefp-helper` 纯 `arm64` ELF64 loader 守护进程（`UniXNU @ e0db211`）已通过主机 ASan/UBSan 验收；若 `cd88b` 实机 `identityservicesd` 仍卡在 `status=6001`（或需原生 FPS / AirPlay 2 SAP），由用户本地提供 APK 提取 `libCoreFP.so`（绝不入库）即可接入联调。
+   - Phase C：M-C1（`Ath12kWifi @ bbe6733` 多 VDEV + ROC + AWDL Action 帧基础）已合入并主机验收通过；下一步 M-C2 实现 `IO80211P2PInterface`（`awdl0`）与 `wifip2pd` 解禁，M-C3 实机 AirDrop 联调，M-C4 iPhone 镜像。
 3. **Phase 4（前后置摄像头）**：已查上游 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*` 均无 SM8550 CSI/Spectra 驱动，路线图见 [`docs/superpowers/plans/2026-12-03-cd86-sleep-fingerprint-pen-camera-roadmap.md`](docs/superpowers/plans/2026-12-03-cd86-sleep-fingerprint-pen-camera-roadmap.md)（`M4.1 → M4.5`）。
 4. **第 18 条低优先级遗留**：Cyberpunk 2077 开启 `MTLFXTemporalScaler` 时存在细密 `8×8` 砖纹（推荐使用 `FSR2 Performance`，已 100% 干净且更快）；详报见 [`docs/issues/2026-12-02-cp2077-overexposed-rendering-and-upstream-diff.md`](docs/issues/2026-12-02-cp2077-overexposed-rendering-and-upstream-diff.md)。
 5. **第 16 条方向 B（长期架构备选）**：App Store 已装软件状态识别已通过方向 A（`appstoreagent` 8B fixup，`cd81r+` 实机关闭）解决；方向 B（VFS 虚拟卷组 60-bit inode 前缀根治）架构设计已落盘 [`docs/superpowers/specs/2026-12-02-vfs-volume-group-root-data-design.md`](docs/superpowers/specs/2026-12-02-vfs-volume-group-root-data-design.md)，暂不实施。
