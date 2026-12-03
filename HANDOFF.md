@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-03 15:40
+更新时间：2026-12-03 16:08
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -10,16 +10,21 @@
 
 ## 当前状态与最近里程碑
 
-### 1. 最新镜像：`cd87b-ids-airplay`（2026-12-03 15:39 构建，**Not run on hardware**，待用户同意后 `fastboot boot`）
+### 1. 最新镜像：`cd87b-ids-airplay`（2026-12-03 15:39 构建，**On hardware 实机验收完成**，`bootsessionuuid=D99B8920-1246-4518-B7CE-89FA5BB9C538`）
 - **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd87b-ids-airplay.img`（`210,915,328` B，SHA-256 `53ff7b8c5e6a84fbc820e99525e4eedca88567b06853878ec3b897b79a84b474`；溯源 `UniXNU/out/provenance/cd87b-ids-airplay.json`）
-- **基于 `cd87-ids-airplay` 实机验收（`bootsessionuuid=02728A18-07FC-4669-AB11-2D7B8C8A36A5`）定位并修复的两处精确问题**：
-  - `cd87` 实机已验证 PASS：`vmm_hide_hits=258`（`AirPlayXPCHelper` 的 `VirtualMachine` 跳过日志已消失）；`libunixnu_ids_compat.dylib` 成功注入 `identityservicesd`，软件 P-256 `SigningKey` + `DHKey` 签验全部通过。
-  - **修 1（`UniXNU-sheng` `3c0457b`）**：`cd87` 实机 `IOPlatformSerialNumber` 仍缺失，查 `osfmk/kern/startup.c:808-817` 确认 `PE_init_iokit()` → `ConfigureIOKit()` 运行在开抢占前（`preemption_enabled() == FALSE`），已将 `sheng_fp_public_serial` 移至 `preemption_enabled()` 之前（`OSKextGetLoadedKextSummaryForAddress` 仍受 `preemption_enabled()` 保护，`product-id`/`unique-device-id` 仍严格仅限 `FairPlayIOKit`）。
-  - **修 2（`UniXNU` `e4f613e`）**：`cd87` 实机 `identityservicesd` 跑通软 P-256 后在 PQ3 后量子密钥 `Kyber1024ObjC.KeyGen()` → `KyberObjCAdapter.swift:50` 触发 `try!` `SIGTRAP`（`AKSError=-536870201`）；实机验证 `Kyber1024ObjCPrivateKey -initWithApKeyBytes:error:` 原生接收 `libcorecrypto.dylib` `cckem_kyber1024()` 导出的 `4736` B（`priv[3168] || pub[1568]`）并支持原生 `protobufData` / `initWithProtoBufData:error:` 往返；已在 `libunixnu_ids_compat.dylib` 中补齐 `Kyber1024ObjC.KeyGen` 与 `Kyber1024ObjCPrivateKey -init` 的软件 AP 兜底（自动探测无 SEP 时绕开 `try!`）。
-- **主机验证与离线审计（PASS；Not run on hardware）**：
-  - 主机 ASan/UBSan：`check-fairplay-identity-host.py`、`check-fairplay-diag-export-host.py`、`check-log-formats.py`、`test_ids_compat.py`（真 `MessageProtection.framework` 下强制软件 P-256 + 软件 `Kyber1024` + `NGMFullDeviceIdentity` + `keyRollingTicket` 轮换）全过。
-  - 离线审计：复用 `10.32 GiB` UEFI（`472370e2…`），新 `kernel.macho`（`a3536a9e…`，含 `_native_aks_soft_screen_lock`、`platform-serial`、扩展 `vmm-hide`、双注入规则）、`payload.img`（`113e2006…`，`args=884 B <= 1000 B`），18/18 addon Mach-O CDHash（含 `libunixnu_ids_compat.dylib` `2535cef4…`、`libunixnu_music_bridge.dylib` `32f02dc0…`）全在 trustcache（`missing=0`），只读 OS DMG 已干净卸载。
-- **设计计划与前序 `cd87` 记录**：[`docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md`](docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md)（含 `UniXNU-sheng @ f7534eb`、`UniXNU @ 37dd0af` + `ab53221` 与 Phase B/C 路线图）。
+- **实机验证成果（`hw.memsize=10.32 GiB`，零 `identityservicesd` 崩溃）**：
+  - **`IOPlatformSerialNumber` PASS**：`UniXNU-sheng @ 3c0457b` 将 `sheng_fp_public_serial` 移至 `preemption_enabled()` 前，实机 `ioreg` 成功发布 10 位 Apple 随机格式序列号，且 `product-id` 保持严格隔离。
+  - **APNS 推送证书与 32 B Token PASS**：`apsd` 通过 `albert.apple.com` 签发新推送证书（`successfully provisioned new cert`）并拿到有效 32 B Push Token，彻底消除 `"unknown"` 拒签。
+  - **`identityservicesd` 软 P-256 + PQ3 Kyber-1024 + AuthKit 认证 PASS**：`UniXNU @ e4f613e` 加载 `/usr/lib/libunixnu_ids_compat.dylib`（`2535cef4…`）零崩溃，完成 `ngm_public_identity` 生成与 `Successfully synced KVS with trusted devices`；`VCProfileService` `authenticateDS`（签发真实 `Auth Cert` + `Account Key`）与 `idsGetHandles`（HTTP 200 `status=0`）全过。
+  - **AirPlay 发现与会话建立 PASS**：`vmm_hide_hits=171`，`AirPlayXPCHelper` 通过 BLE + Bonjour 发现局域网 Mac，`rapportd` 建立同账号 Companion Link，且发起屏幕镜像时已建立 `APSenderSessionAirPlay` + `APEndpointStreamScreenUDP` 并以 ~58 FPS 编码。
+- **实机定位到的 3 项下一阶段精确卡点**：
+  1. **iMessage 最后一关 `TDIdentityService.woa/wa/register` 返回 `status = 6001`（`ServerRegistrationUnsupported`，`SED:...:VEN-PROD:...:EM`）**：客户端认证/Push/NGM/Kyber 均已通过，服务端在 `register` 阶段拒签（需核实 `validation-data` / `NAC` / `Absinthe` 与 `MLB`/`ROM` 硬件标识，对应 Phase B `libCoreFP.so` 纯 `arm64` Helper）。
+  2. **屏幕镜像投屏瞬间 `WindowServer` 崩溃**：
+     - 崩溃栈：`SkyLight PresentationDisplay::SetDisplay` → `UtilityDisplayController::clear_to_black()` → `WS::Displays::SLCADisplay::present_iosurface(__IOSurface*, bool)` → `__assert_rtn`（`SIGABRT`）；
+     - 伴随 `AirPlayXPCHelper` 报错：`VideoProcessing` 在 `NativeAdrenoMetalV2` 编译 `TransitionDetectionSIMD`/`TransitionDetectionUnorm` 返回 `Code=-5`、以及 `AVConference` `encoder callback error -12915`（`kVTVideoEncoderMalfunctionErr`）。
+  3. **锁屏显示为黑底 `SecurityAgent` 弹窗而非壁纸锁屏**：已定位为 [FingerprintLoginPolicy.swift](UniXNU-sheng/scripts/fp/FingerprintLoginPolicy.swift) 将 `authorizationdb` `system.login.screensaver` 从原厂 `["use-login-window-ui"]` 改写为自定义 `k-of-n` 规则所致（运行 `sudo /Library/PrivilegedHelperTools/org.unixnu.sheng-fingerprint/runtime/sheng-fp-login-policy --disable` 可立即恢复原厂壁纸锁屏；建议后续仅在用户明确启用锁屏指纹时再改写，或保留 `use-login-window-ui`）。
+  4. **其他观察**：AirDrop 双向搜不到设备符合 Phase C（无 `awdl0` 且 `wifip2pd` 禁用）预期；另记唤醒/解锁后 5 GHz Wi-Fi 曾出现回连失败需手动重连。
+- **设计计划与主机/离线审计**：[`docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md`](docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md)；主机 ASan/UBSan 全部通过，离线审计 18/18 addon CDHash 均在 trustcache（`missing=0`）。
 
 ### 2. `cd86b-lockscreen`（2026-12-03 13:26 构建，13:33 已上板运行）
 - **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd86b-lockscreen.img`（`210,915,328` B，SHA-256 `6fca0740e8f61256761811bbf6dfe44f4f2f7498f5b0b13230bae5fc4fdec9d3`；溯源 `UniXNU/out/provenance/cd86b-lockscreen.json`）
