@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-03 20:53
+更新时间：2026-12-03 21:40
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -9,6 +9,22 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0a. 待打包最新提交：Focus Pen 交互优化（参考 `Allenwdk/NativeFocusPenPro`，`UniXNU-sheng @ 9810860` + `ShengHidInput @ 06d783c`，**主机与内核目标编译全绿，Not run on hardware，尚未打入新镜像**）
+- **上游核查**：查过 `UniXNU/*`（Open PR `ShengHidInput#7` / `UniXNU-sheng#163` / `UniXNU#340` 已合入本地）、`CrossDarwin/*`、`rponeawa/*`，无现成 BLE 低延迟协商/笔画状态机/统一电量实现；方案落盘 [`docs/superpowers/plans/2026-12-03-focus-pen-interaction-optimization.md`](docs/superpowers/plans/2026-12-03-focus-pen-interaction-optimization.md)，清洁室 `BSD-2-Clause-Patent` 适配自 [`Allenwdk/NativeFocusPenPro`](https://github.com/Allenwdk/NativeFocusPenPro)（`30cd94f`）。
+- **核心改动**：
+  - **`ShengHidInput @ 06d783c`**：
+    - `NativeHidInput.cpp`：抬笔点坐标冻结（`penWasContact` / `penLastContactX` / `penLastContactY`，`MouseUp` 与 Digitizer tip-up 闭合于最终接触点，消除尾勾与小控件误拖）；在屏 120 Hz 按键上升沿经 `inputLoop` 串行即时触发快捷键且离屏释放不误清按住态，`penActionTick` 连接态轮询由 `25 ms` 收紧至 `15 ms`；兼容 Focus Pen Pro（`0x0022:0x5081`，`"BluetoothLowEnergy"` 传输名与 `0x58` 双击键映射）。
+    - `PenBlePressure.h`：新增 `sheng_pen_ble_decode_pressure_for_pid()` 支持 P81c `0x5081` 14 字节 Report 5 压感线性缩放（`0..16383 → 0..8191`，保留轻触不归零），M80p `0x4d80` 行为完全不变；`PenMotion.h` One Euro 滤波器断帧复位阈值微调至 `150 ms`。
+    - 新增 ASan/UBSan 回归测试 `test_pen_send.py`。
+  - **`UniXNU-sheng @ 9810860`**：
+    - `package/TouchPenStroke.h` + `package/TouchProbe.cpp`（仅 macOS `touch-pen=1`，iPadOS 零变更）：分离悬停（`100 ms` / 2 帧失帧）与按压（`150 ms`、BLE 活跃 `200 ms`、外缘 48 px `300 ms`）超时；按压中途 THP 丢帧时即时重采 BLE，正压期间保活不断笔、BLE 归零立即于最后接触点干净抬笔；按压态 `assert_wait_deadline` 每 `25 ms` 检活；引入 32 槽 `PressureHistory` 防前笔旧压感串扰，及自适应 `BleCadence`（连续 ≥3 帧 `< 60 ms` 自动将压感超时由 `500 ms` 收紧至 `240 ms`，退回慢批量自动恢复 `500 ms`）。
+    - `scripts/pen/xiaomi-pen-status.m` + `PenBatteryPolicy.h` + `FocusPenKeymap.h`：新增经严格 ABI 校验的 `setDesiredConnectionLatency:-8`（`Low-Fixed`）与 `didUpdateConnectionParameters:` 慢连接限次重试（`> 30 ms` 或 `latency > 0` 时最多重试 1 次），消除实测 103–311 ms BLE 批量延迟；订阅 BLE `180F`/`2A19` 电量与 `ShengBattery` PMIC 磁吸/充电电流（`TxIout`）统一裁决，取下笔写字时菜单栏/控制面板/灵动胶囊持续显示实时电量，并弱链接发布 `IOPowerSources` 配件电源；`FocusPenKeymap.h` 同步兼容 `0x5081`。
+- **主机与目标编译验证（ALL PASS，Not run on hardware）**：
+  - `check-pen-port-host.py`（全部 13 套 ASan/UBSan `-Wall -Wextra -Werror` 测试含新增 `pen_stroke_host.cpp`、`battery.c`、`test_pen_send.py` 与 `native.m` 低延迟/BLE 电量回调）全绿；
+  - `check-pen-addon-host.py`（真实 `arm64e` 编译、签名、`Xiaomi Pen.app` + `unixnu-focus-pen` 合并与 trustcache CDHash 核验）PASS；
+  - `ShengHidInput/test_touch_send.py`、`check-log-formats.py`（98 条）、`check-touch-diag-export-host.py`（100）、`check-touch-lid-host.py`（323）全绿；
+  - 真实 macOS 27.3 `26C5035r` `arm64e` 内核编译配方验证 `NativeHidInput.cpp`（405,736 B，0 新增警告）与 `TouchProbe.cpp`（368,672 B，`-mgeneral-regs-only`，0 新增警告）及 `-UXNU_TARGET_OS_OSX` 非 macOS 保护编译均 PASS。下次重打整合镜像（`cd88d`）时自动生效。
 
 ### 0. 最新整合构建：`cd88c-wifi-corefp-awdl`（2026-12-03 20:49 构建，**Not run on hardware**，离线全量审计通过）
 - **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88c-wifi-corefp-awdl.img`（`210,915,328` B，SHA-256 `c1e4229f4d892bfa441302e6466bb296448e633416cbf0106269aaccdcc05e33`；复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b4…`；新内核 `kernel.macho` `143,884,288` B，SHA-256 `dc2a3f6cfabe1aff5254bc04f78c54fd1e667f9b663f742da872f0ac262397e8`；载荷 `payload.cd88c-wifi-corefp-awdl.img` `209,715,200` B，SHA-256 `1646ddd350f8cf2c34eaca1de6476867747651067c46b4aa5d6672c082e41f08`；溯源 `UniXNU/out/provenance/cd88c-wifi-corefp-awdl.json`；默认 `awdl=0`，如需实测 AirDrop 可用 `make-payload-variant.py` 追加 `awdl=1` 生成 `891 B` 变体）。
@@ -120,7 +136,7 @@
 | 目录 | 活跃分支 | 当前提交 | 说明 |
 |---|---|---|---|
 | `UniXNU/` | `main` | `00a833d` | 含 `385c713`（Phase B `unixnu-corefp-helper` 完整 Bionic 垫片/SAP+ADI IPC/runtime 打包）、`00a833d`（`awdl=1` 放行 `wifip2pd`）、`Adreno740` `95f6fa7`、`GopFramebuffer` `d6ffddf`、`DarwinBoot` `2f804f7`、`AppleKeyStoreState` `9de5dbd` 等子模块 |
-| `UniXNU-sheng/` | `main` | `ce9a5cc` | 含 `Ath12kWifi` `3c2e5e8`（`c88ff9b` teardown/队列修复 + M-C2 软 AWDL 协议引擎与 WMI 桥）、`QcaBluetooth` `34db3ae`（2.4 GHz BT/Wi-Fi LE 扫描限幅）、`ff5a226`（Wi-Fi 幂等电源/teardown 等待/4 个 Apple80211 状态 IOCTL）、`37189d5`（键盘热重启 GENI 中止与重试）、`ce9a5cc`（`awdl0` + Apple80211 AWDL IOCTL + 同步休眠确认）、`eef7a5a`（锁屏恢复加固）、`d5859c3`（根 `mlb-serial-number`）；**工作区有 9 个未提交的本机根卷策略文件（绝不提交）** |
+| `UniXNU-sheng/` | `main` | `9810860` | 含 `9810860`（Focus Pen 笔画状态机/BLE `-8` 低延迟/统一电量，含 `ShengHidInput @ 06d783c` 抬笔点冻结/120 Hz 按键/P81c 兼容）、`Ath12kWifi` `3c2e5e8`（`c88ff9b` teardown/队列修复 + M-C2 软 AWDL 协议引擎与 WMI 桥）、`QcaBluetooth` `34db3ae`（2.4 GHz BT/Wi-Fi LE 扫描限幅）、`ff5a226`（Wi-Fi 幂等电源/teardown 等待/4 个 Apple80211 状态 IOCTL）、`37189d5`（键盘热重启 GENI 中止与重试）、`ce9a5cc`（`awdl0` + Apple80211 AWDL IOCTL + 同步休眠确认）、`eef7a5a`（锁屏恢复加固）、`d5859c3`（根 `mlb-serial-number`）；**工作区有 9 个未提交的本机根卷策略文件（绝不提交）** |
 | `UniXNU-sm8550-common/` | `main` | `2dc650c` | 与上游一致（0/0） |
 | `uefi-sheng/` | `sheng` | `1f116c58` | 含 12 GiB ABL 动态内存图与 9 GiB 窗口上限，53 个子模块对齐 |
 | `NativeMetal/` | `local/integration-20261202-2077` | `79eea6e` | 基于 `upstream/2077` 叠 A740/CP2077 + AirPlay `air.abs_diff`/quadgroup/RO↔RW shadow fallback + 回收 `IOSurfaceID`/自冲突加固；`./unixnu` 默认直接读取 `../NativeMetal` |
