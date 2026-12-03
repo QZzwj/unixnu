@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-03 21:40
+更新时间：2026-12-03 22:10
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -10,24 +10,34 @@
 
 ## 当前状态与最近里程碑
 
-### 0a. 待打包最新提交：Focus Pen 交互优化（参考 `Allenwdk/NativeFocusPenPro`，`UniXNU-sheng @ 9810860` + `ShengHidInput @ 06d783c`，**主机与内核目标编译全绿，Not run on hardware，尚未打入新镜像**）
-- **上游核查**：查过 `UniXNU/*`（Open PR `ShengHidInput#7` / `UniXNU-sheng#163` / `UniXNU#340` 已合入本地）、`CrossDarwin/*`、`rponeawa/*`，无现成 BLE 低延迟协商/笔画状态机/统一电量实现；方案落盘 [`docs/superpowers/plans/2026-12-03-focus-pen-interaction-optimization.md`](docs/superpowers/plans/2026-12-03-focus-pen-interaction-optimization.md)，清洁室 `BSD-2-Clause-Patent` 适配自 [`Allenwdk/NativeFocusPenPro`](https://github.com/Allenwdk/NativeFocusPenPro)（`30cd94f`）。
-- **核心改动**：
-  - **`ShengHidInput @ 06d783c`**：
-    - `NativeHidInput.cpp`：抬笔点坐标冻结（`penWasContact` / `penLastContactX` / `penLastContactY`，`MouseUp` 与 Digitizer tip-up 闭合于最终接触点，消除尾勾与小控件误拖）；在屏 120 Hz 按键上升沿经 `inputLoop` 串行即时触发快捷键且离屏释放不误清按住态，`penActionTick` 连接态轮询由 `25 ms` 收紧至 `15 ms`；兼容 Focus Pen Pro（`0x0022:0x5081`，`"BluetoothLowEnergy"` 传输名与 `0x58` 双击键映射）。
-    - `PenBlePressure.h`：新增 `sheng_pen_ble_decode_pressure_for_pid()` 支持 P81c `0x5081` 14 字节 Report 5 压感线性缩放（`0..16383 → 0..8191`，保留轻触不归零），M80p `0x4d80` 行为完全不变；`PenMotion.h` One Euro 滤波器断帧复位阈值微调至 `150 ms`。
-    - 新增 ASan/UBSan 回归测试 `test_pen_send.py`。
-  - **`UniXNU-sheng @ 9810860`**：
-    - `package/TouchPenStroke.h` + `package/TouchProbe.cpp`（仅 macOS `touch-pen=1`，iPadOS 零变更）：分离悬停（`100 ms` / 2 帧失帧）与按压（`150 ms`、BLE 活跃 `200 ms`、外缘 48 px `300 ms`）超时；按压中途 THP 丢帧时即时重采 BLE，正压期间保活不断笔、BLE 归零立即于最后接触点干净抬笔；按压态 `assert_wait_deadline` 每 `25 ms` 检活；引入 32 槽 `PressureHistory` 防前笔旧压感串扰，及自适应 `BleCadence`（连续 ≥3 帧 `< 60 ms` 自动将压感超时由 `500 ms` 收紧至 `240 ms`，退回慢批量自动恢复 `500 ms`）。
-    - `scripts/pen/xiaomi-pen-status.m` + `PenBatteryPolicy.h` + `FocusPenKeymap.h`：新增经严格 ABI 校验的 `setDesiredConnectionLatency:-8`（`Low-Fixed`）与 `didUpdateConnectionParameters:` 慢连接限次重试（`> 30 ms` 或 `latency > 0` 时最多重试 1 次），消除实测 103–311 ms BLE 批量延迟；订阅 BLE `180F`/`2A19` 电量与 `ShengBattery` PMIC 磁吸/充电电流（`TxIout`）统一裁决，取下笔写字时菜单栏/控制面板/灵动胶囊持续显示实时电量，并弱链接发布 `IOPowerSources` 配件电源；`FocusPenKeymap.h` 同步兼容 `0x5081`。
-- **主机与目标编译验证（ALL PASS，Not run on hardware）**：
-  - `check-pen-port-host.py`（全部 13 套 ASan/UBSan `-Wall -Wextra -Werror` 测试含新增 `pen_stroke_host.cpp`、`battery.c`、`test_pen_send.py` 与 `native.m` 低延迟/BLE 电量回调）全绿；
-  - `check-pen-addon-host.py`（真实 `arm64e` 编译、签名、`Xiaomi Pen.app` + `unixnu-focus-pen` 合并与 trustcache CDHash 核验）PASS；
-  - `ShengHidInput/test_touch_send.py`、`check-log-formats.py`（98 条）、`check-touch-diag-export-host.py`（100）、`check-touch-lid-host.py`（323）全绿；
-  - 真实 macOS 27.3 `26C5035r` `arm64e` 内核编译配方验证 `NativeHidInput.cpp`（405,736 B，0 新增警告）与 `TouchProbe.cpp`（368,672 B，`-mgeneral-regs-only`，0 新增警告）及 `-UXNU_TARGET_OS_OSX` 非 macOS 保护编译均 PASS。下次重打整合镜像（`cd88d`）时自动生效。
+### 0. 最新整合构建：`cd88d-wifi-bpf-airplay-sw`（2026-12-03 22:05 构建，**Not run on hardware**，离线全量审计通过）
+- **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88d-wifi-bpf-airplay-sw.img`（`210,915,328` B，SHA-256 `cc31d488387354eb38dea635e6476f7348d5d64d62cd05035bdf5cbe84d35f30`；复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b4…`；新内核 `kernel.macho` `143,884,288` B，SHA-256 `168791f55ef272c48f4a03a390c54ed4a920f8f91638eb75632bfa95fee7f567`；载荷 `payload.cd88d-wifi-bpf-airplay-sw.img` `209,715,200` B，SHA-256 `dfad3573ed314c76553867d83a330a777dd343799c83744992d105f3759f4de1`；溯源 `UniXNU/out/provenance/cd88d-wifi-bpf-airplay-sw.json`；默认 `awdl=0`）。
+- **在 `cd88c` 基础上整合的 3 项改动（均已做上游核查）**：
+  - **项 1 — Wi-Fi 2.4G→5G 切频 60 s 状态栏/设置同步延迟修复（`UniXNU-sheng @ fff060f`）**：
+    - 上游核查：查过 `UniXNU/*`（`gh search prs --owner UniXNU 'bpf'` 仅无关 PR `#151`）、`CrossDarwin/*`、`rponeawa/*`，无现成补丁；`UniXNU/docs/devices/evb10.md` 曾记录同类 `64 s` ARP/BPF 根因。
+    - 根因与修复：`WifiNet::on_rx_packet()` 与 `WifiAwdl::onAwdlRx()` 绕过 `IONetworkInterface::inputPacket()` 直接调 `ifnet_input()`，从未触发 `bpf_tap_in()`，导致 `IPConfiguration` 的 `arp_client_detect()` 无法通过 `/dev/bpf` 收到路由器 ARP 应答，触发 `RouterARPTimedOut : TRUE` 并卡住 IPv4 发布与状态栏/系统设置同步整整 60 s。在两处 `mbuf_adj(m, 14)` 剥离以太网头之前补调 `bpf_tap_in(ifp, DLT_EN10MB, m, nullptr, 0)`（空闲时 XNU `ifp->if_bpf == NULL` 无锁秒返）；实测反汇编核实 macOS 27.3 `IONetworkInterface::dequeueOutputPackets`（`0xfffffe000acaa4f0..514`）已在 TX 路径调用 `feedPacketOutputTap`，因此 `WifiNet::if_output()` 中 `bpf_tap_out()` 仅在 `#if !(defined(SHENG_WIFI_ETHERNET) && SHENG_WIFI_ETHERNET)`（原始 ifnet / iPadOS）下生效，避免 macOS 重复 TX tap。
+    - **主机验证（PASS，Not run on hardware）**：`check-wifi-rx.py`（`[eth=1]` 与 `[eth=0]` 均 PASS，覆盖单帧、42 B `0x0806` ARP 应答帧、4096 B 分片链与丢包排除）、`wifi_tx_host.cpp`（ASan/UBSan `-Werror` 下 `SHENG_WIFI_ETHERNET=0` `bpf_tap_out=6`、`SHENG_WIFI_ETHERNET=1` 零重复 tap）、`check-wifi-awdl-host.py`（36 项 + `WifiAwdl.cpp` RX BPF 顺序断言）、`check-wifi-association.py` 与 `check-log-formats.py`（98 条）全绿。
+  - **项 2A — AirPlay 屏幕镜像 / 拓展屏幕黑屏修复：TCP + `AppleH264SW` 软编码（`UniXNU @ 0085c7a`）**：
+    - 根因与反汇编实证：`cd88c` 实机日志确认 `WindowServer` / `NativeMetal` 零崩溃且握手成功，但 `AVConference` UDP 镜像路径（`APEndpointStreamScreenUDP` → `VCPRealtimeEncoder` `'ftvh'`）硬编码依赖 SM8550 缺失的 Apple AVE 硬件编码器，导致 `Enc_fps=0.00, Tx_fps=0.00` 黑屏。反汇编 `AirPlaySupport` / `AirPlaySender` / `MediaToolbox` 并在宿主机 macOS 实测 `VideoToolbox` 验证：置 `/Library/Preferences/com.apple.airplay.plist` `AVConfBasedMirroringSenderAllowAllDevices = false` 使 `APSHasUDPMirroringSenderSupport()` 返回 `false`，切换至经典 TCP `APEndpointStreamScreen`（`FigVirtualDisplayProcessor` `'avc1'`）；置 `/Library/Preferences/com.apple.coremedia.plist` `wirelessdisplay_enable_hw_acc = false` 使 `fvdp_ensureEncoderAndPools` 向 `VTCompressionSessionCreate` 传 `EnableHardwareAcceleratedVideoEncoder = false`，由系统内置 `AppleH264SW.bundle` 完成软编码（主机全 4 种像素格式 `420f`/`420v`/`444f`/`BGRA` 编码返回 `0` 且成功出帧；不影响 `QcomIris` 硬件视频解码、AirPlay 音频与 AirPlay 接收端）。
+    - 实现：`UniXNU/scripts/build-boot-runtime.py` 新增 `airplay_sw_encoder_prefs()`，在 `macos27` 的 `NGPUADD2` 中打包 `Library/Preferences/com.apple.airplay.plist` 与 `Library/Preferences/com.apple.coremedia.plist`（默认开启，未来启用硬编时可通过 `runtime.airplay_sw_encoder=false` 关闭），由内核在 `launchd`/`cfprefsd`/`AirPlayXPCHelper` 启动前以 `0644` 写入 `/Library/Preferences/`，规避 `APSHasUDPMirroringSenderSupport` 的 `dispatch_once` 竞态。
+    - **主机验证（PASS，Not run on hardware）**：`UniXNU/tests/build` 全量 **59/59 PASS**（含新增 `test_airplay_sw_encoder_prefs.py` 校验载荷内容与 `addon-add-dir.py` `0644` 打包往返）。
+  - **Focus Pen 交互优化整合入镜像（`UniXNU-sheng @ 9810860` + `ShengHidInput @ 06d783c`）**：
+    - 上游核查：查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`，无现成 BLE 低延迟协商/笔画状态机/统一电量实现；方案落盘 [`docs/superpowers/plans/2026-12-03-focus-pen-interaction-optimization.md`](docs/superpowers/plans/2026-12-03-focus-pen-interaction-optimization.md)，清洁室 `BSD-2-Clause-Patent` 适配自 [`Allenwdk/NativeFocusPenPro`](https://github.com/Allenwdk/NativeFocusPenPro)（`30cd94f`）。
+    - 核心改动：`ShengHidInput @ 06d783c`（抬笔点坐标冻结、在屏 120 Hz 按键即时派发、15 ms 轮询、Focus Pen Pro `0x0022:0x5081` 14 B Report 5 压感线性缩放与 One Euro 150 ms 断帧复位）+ `UniXNU-sheng @ 9810860`（`TouchPenStroke.h` 悬停/按压分离超时、32 槽 `PressureHistory`、自适应 `BleCadence`、`xiaomi-pen-status.m` `setDesiredConnectionLatency:-8` 低延迟协商与 BLE `180F`/`2A19` + `ShengBattery` PMIC 统一电量及 `IOPowerSources` 弱链接发布）。前序主机 13 套 ASan/UBSan + `arm64e` 目标编译全绿，本次正式打入 `cd88d`。
+- **离线全量审计（PASS）**：
+  - `bootimg-contents.py` 校验 v4 镜像与 `10.32 GiB` UEFI（`472370e2…`）+ `payload.cd88d-wifi-bpf-airplay-sw.img`（`dfad3573…`）一致；`boot-args` 长度 **`884 / 1000 B`**（默认 `awdl=0`）。
+  - `check-mainline-link.py`：**`128 objects; 13 XNU imports; 0 missing imports; 0 duplicate definitions`**。
+  - `WifiNet.o` 与 `WifiAwdl.o` 均仅引用 `_bpf_tap_in`（确认 macOS 下未编译 `_bpf_tap_out` 零重复 tap）；`kernel.macho` 确认含 `_bpf_tap_in`、`_bpf_tap_out`、`_nw_wifi_teardown_pending`、全部 6 个 `_nw_wifi_awdl_*`、`_qbt_set_wifi_coex`、`_native_aks_soft_screen_lock` 及全部 8 项诊断/特性串。
+  - `NGPUADD2`（**407** 项，`17,300,624` B，与 `owner-trust.bundle` 均逐字节核实位于 `payload.cd88d-wifi-bpf-airplay-sw.img` 内）：确认含 `Library/Preferences/com.apple.airplay.plist`（`0644`，`AVConfBasedMirroringSenderAllowAllDevices=False`）与 `Library/Preferences/com.apple.coremedia.plist`（`0644`，`wirelessdisplay_enable_hw_acc=False`）；**0** 个非固件 ELF；`bin/unixnu-corefp-helper`（`128,944` B，`6cc7fa5f…`）为纯 `arm64`（`cpusubtype=0x0`、**0 条 PAC 指令**）；`Applications/Xiaomi Pen.app/Contents/MacOS/xiaomi-pen-status`（`170,672` B，`9c061e59…`）含 `setDesiredConnectionLatency:`；`fingerprint/bootstrap.sh` 与 `UniXNU-sheng` 逐字节一致；全部 **19/19** addon Mach-O CDHash 均在 `owner-trust.bundle` 内（**`missing=0`**）；OS DMG 已干净卸载。待用户同意后上板实测。
 
-### 0. 最新整合构建：`cd88c-wifi-corefp-awdl`（2026-12-03 20:49 构建，**Not run on hardware**，离线全量审计通过）
-- **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88c-wifi-corefp-awdl.img`（`210,915,328` B，SHA-256 `c1e4229f4d892bfa441302e6466bb296448e633416cbf0106269aaccdcc05e33`；复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b4…`；新内核 `kernel.macho` `143,884,288` B，SHA-256 `dc2a3f6cfabe1aff5254bc04f78c54fd1e667f9b663f742da872f0ac262397e8`；载荷 `payload.cd88c-wifi-corefp-awdl.img` `209,715,200` B，SHA-256 `1646ddd350f8cf2c34eaca1de6476867747651067c46b4aa5d6672c082e41f08`；溯源 `UniXNU/out/provenance/cd88c-wifi-corefp-awdl.json`；默认 `awdl=0`，如需实测 AirDrop 可用 `make-payload-variant.py` 追加 `awdl=1` 生成 `891 B` 变体）。
+### 0b. 上一实机测试构建：`cd88c-wifi-corefp-awdl`（2026-12-03 20:49 构建，**已上板实测并通过键盘/锁屏/Metal/Wi-Fi 基础回归，并完成剩余 2 项精确定位**，已被 `cd88d` 取代）
+- **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88c-wifi-corefp-awdl.img`（`210,915,328` B，SHA-256 `c1e4229f4d892bfa441302e6466bb296448e633416cbf0106269aaccdcc05e33`；溯源 `UniXNU/out/provenance/cd88c-wifi-corefp-awdl.json`）
+- **实机验证结果（On hardware）**：
+  - **键盘热重启恢复 PASS**：热重启后外接键盘套正常恢复输入，无须冷启。
+  - **原厂壁纸+大时钟锁屏 PASS**：锁屏/解锁正常无回归。
+  - **`WindowServer` / `NativeMetal` 屏幕镜像稳定性 PASS**：发起屏幕镜像与拓展屏幕投屏全程 **0 次 `WindowServer` 崩溃、0 次 `VideoProcessing Code=-5`**，握手成功。
+  - **5 GHz Wi-Fi / DHCP / `unixnu-corefp-helper` 在线 PASS**：5 GHz Wi-Fi 2.7 s 完成关联与 DHCP，无 `cd88b` 切频黑洞与 `disassoc(4)`；`unixnu-corefp-helper` 在线就绪。
+  - **实机定位出的 2 项残余问题（已全部在 `cd88d` 中修复）**：① 2.4G→5G 切换后状态栏与系统设置仍延迟 60 s 同步（日志证实 `RouterARPTimedOut : TRUE`，因 RX 缺 `bpf_tap_in()`）；② 屏幕镜像/拓展屏幕投送到 Mac 显示黑屏（日志证实 `APEndpointStreamScreenUDP` / `VCPRealtimeEncoder` `Enc_fps=0.00, Tx_fps=0.00`，因 SM8550 无 Apple AVE 硬件编码器）。
 - **在 `cd88b` 基础上整合的全部修复与新能力（均查过上游 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`，无现成修复）**：
   - **Wi-Fi 唤醒/切频黑洞与状态栏同步修复（`Ath12kWifi @ c88ff9b` + `UniXNU-sheng @ ff5a226`）**：
     - `Ath12kWifi @ c88ff9b`：暴露 `nw_wifi_teardown_pending()`，跟踪 `teardown_active` 并在 `-ENOTCONN`/`-ERFKILL` 时清空单槽 `ui`；`nw_cfg80211_begin_attempt()` 在 `dev_close` 与 `dev_open` 之间执行 `netif_carrier_off()`、释放 `rtnl_lock` 并 `lx_pump()` + `rcu_barrier()` 排空延迟卸载与 RCU 回调；`dev_open()`/`dev_close()` 清零 `stopped_queues` 并补充限流丢包日志。
@@ -118,10 +128,10 @@
 
 | 类别 | 路径 | 保留内容 |
 |---|---|---|
-| v4 启动镜像（内置 SSD） | `UniXNU/out/flash/` | `cd88c-wifi-corefp-awdl`（最新未上板）、`cd88b-airplay-lockscreen`、`cd88-airplay-lockscreen`、`cd87b-ids-airplay`、`cd87-ids-airplay`、`cd86b-lockscreen`、`cd86-features`、`cd85-sched-perf`、`cd84-2077` |
+| v4 启动镜像（内置 SSD） | `UniXNU/out/flash/` | `cd88d-wifi-bpf-airplay-sw`（最新未上板）、`cd88c-wifi-corefp-awdl`、`cd88b-airplay-lockscreen`、`cd88-airplay-lockscreen`、`cd87b-ids-airplay`、`cd87-ids-airplay`、`cd86b-lockscreen`、`cd86-features`、`cd85-sched-perf`、`cd84-2077` |
 | 实机取证日志（内置 SSD） | `UniXNU/out/boot-logs/` | `cd83b-*`、`cd83c-*`、`cd84-*`（近期 2077 与内存取证） |
 | 溯源与构建日志（内置 SSD） | `UniXNU/out/{provenance,build-logs,nm-perf,ssh}/` | 全量 JSON 溯源、构建日志、性能报告、平板 SSH 密钥（`0700`/`0600`） |
-| 外置载荷（`/Volumes/UniXNUBuild`） | `.../sheng_macos/payload/` | `payload.img`、`payload.json`、`payload.cd88c-wifi-corefp-awdl.{img,json}`、`payload.cd88b-airplay-lockscreen.img`、`payload.cd85-sched-perf.{img,json}`、`payload.cd84-2077.img` |
+| 外置载荷（`/Volumes/UniXNUBuild`） | `.../sheng_macos/payload/` | `payload.img`、`payload.json`、`payload.cd88d-wifi-bpf-airplay-sw.{img,json}`、`payload.cd88c-wifi-corefp-awdl.{img,json}`、`payload.cd88b-airplay-lockscreen.img`、`payload.cd85-sched-perf.{img,json}`、`payload.cd84-2077.img` |
 | 外置内核（`/Volumes/UniXNUBuild`） | `.../sheng_macos/kernel/` | `kernel.{macho,json,map.json}`、`kernel.macho.cd83-ba8220ff` |
 | 外置 UEFI 固件（`/Volumes/UniXNUBuild`） | `.../sheng_macos/boot/` | `10.32 GiB` 验证版 `SILICIUM_UEFI.m60-12g-v2.fd` + `boot-bigwin-m60-12g-v2.img` + `boot.json`；兜底基线 `SILICIUM_UEFI.f7dff3b5.fd` + `boot-bigwin.img` |
 | 增量构建缓存 | 内置 `UniXNU/{build,.cache}` + 外置 `.../sheng_macos/tree/` | `NativeMetal` 必需的 `mesa-work` / `mesa-tu-macos27` / `mesa-compiler-host` / `native-metal-air-seed-macos27` / `native-metal-v2-work` 与 `tree/build/xnu`（所有 `m2v` 遗留产物已移除） |
@@ -135,8 +145,8 @@
 
 | 目录 | 活跃分支 | 当前提交 | 说明 |
 |---|---|---|---|
-| `UniXNU/` | `main` | `00a833d` | 含 `385c713`（Phase B `unixnu-corefp-helper` 完整 Bionic 垫片/SAP+ADI IPC/runtime 打包）、`00a833d`（`awdl=1` 放行 `wifip2pd`）、`Adreno740` `95f6fa7`、`GopFramebuffer` `d6ffddf`、`DarwinBoot` `2f804f7`、`AppleKeyStoreState` `9de5dbd` 等子模块 |
-| `UniXNU-sheng/` | `main` | `9810860` | 含 `9810860`（Focus Pen 笔画状态机/BLE `-8` 低延迟/统一电量，含 `ShengHidInput @ 06d783c` 抬笔点冻结/120 Hz 按键/P81c 兼容）、`Ath12kWifi` `3c2e5e8`（`c88ff9b` teardown/队列修复 + M-C2 软 AWDL 协议引擎与 WMI 桥）、`QcaBluetooth` `34db3ae`（2.4 GHz BT/Wi-Fi LE 扫描限幅）、`ff5a226`（Wi-Fi 幂等电源/teardown 等待/4 个 Apple80211 状态 IOCTL）、`37189d5`（键盘热重启 GENI 中止与重试）、`ce9a5cc`（`awdl0` + Apple80211 AWDL IOCTL + 同步休眠确认）、`eef7a5a`（锁屏恢复加固）、`d5859c3`（根 `mlb-serial-number`）；**工作区有 9 个未提交的本机根卷策略文件（绝不提交）** |
+| `UniXNU/` | `main` | `0085c7a` | 含 `0085c7a`（`NGPUADD2` 预置 AirPlay TCP + `AppleH264SW` 软编码系统偏好，支持 `runtime.airplay_sw_encoder=false` 退出）、`385c713`（Phase B `unixnu-corefp-helper` 完整 Bionic 垫片/SAP+ADI IPC/runtime 打包）、`00a833d`（`awdl=1` 放行 `wifip2pd`）、`Adreno740` `95f6fa7`、`GopFramebuffer` `d6ffddf`、`DarwinBoot` `2f804f7`、`AppleKeyStoreState` `9de5dbd` 等子模块 |
+| `UniXNU-sheng/` | `main` | `fff060f` | 含 `fff060f`（`en0`/`awdl0` RX 补齐 `bpf_tap_in()` 根治 60 s ARP/状态栏同步延迟 + 非 macOS TX `bpf_tap_out()`）、`9810860`（Focus Pen 笔画状态机/BLE `-8` 低延迟/统一电量，含 `ShengHidInput @ 06d783c` 抬笔点冻结/120 Hz 按键/P81c 兼容）、`Ath12kWifi` `3c2e5e8`（`c88ff9b` teardown/队列修复 + M-C2 软 AWDL 协议引擎与 WMI 桥）、`QcaBluetooth` `34db3ae`（2.4 GHz BT/Wi-Fi LE 扫描限幅）、`ff5a226`（Wi-Fi 幂等电源/teardown 等待/4 个 Apple80211 状态 IOCTL）、`37189d5`（键盘热重启 GENI 中止与重试）、`ce9a5cc`（`awdl0` + Apple80211 AWDL IOCTL + 同步休眠确认）、`eef7a5a`（锁屏恢复加固）、`d5859c3`（根 `mlb-serial-number`）；**工作区有 9 个未提交的本机根卷策略文件（绝不提交）** |
 | `UniXNU-sm8550-common/` | `main` | `2dc650c` | 与上游一致（0/0） |
 | `uefi-sheng/` | `sheng` | `1f116c58` | 含 12 GiB ABL 动态内存图与 9 GiB 窗口上限，53 个子模块对齐 |
 | `NativeMetal/` | `local/integration-20261202-2077` | `79eea6e` | 基于 `upstream/2077` 叠 A740/CP2077 + AirPlay `air.abs_diff`/quadgroup/RO↔RW shadow fallback + 回收 `IOSurfaceID`/自冲突加固；`./unixnu` 默认直接读取 `../NativeMetal` |
@@ -182,17 +192,21 @@
 
 ## 仍未关闭的事项与后续路线图
 
-1. **`cd88c-wifi-corefp-awdl` 实机验收（获用户当次同意后 `fastboot boot`，默认 `awdl=0` 基线镜像已就绪）**：
-   - **Wi-Fi 与状态栏回归（1）**：验证睡眠唤醒、2.4G↔5G 手动切换及持续使用下不再出现切频 DHCP 黑洞或 `disassoc(4)`，且菜单栏 Wi-Fi 图标与系统设置实时同步（不再 52 s 脱节）。
-   - **键盘热重启与 AirPlay 屏幕镜像回归（2）**：验证热重启后键盘套稳定识别（如发生重试在 `kern.unixnu_keyboard` 日志可见 `sheng keyboard: boot attempt`），并补测控制中心「屏幕镜像」投屏至局域网 Mac 不再触发 `WindowServer` `SIGABRT` / `VideoProcessing Code=-5`；复核原厂壁纸+大时钟锁屏（`eef7a5a`）与蓝牙零回归。
-   - **Phase B 实机联调（3）**：验证 `/private/var/ngpu/bin/unixnu-corefp-helper` 与 `org.unixnu.corefp-helper` 在线，待用户同意后经 SSH 将本机 `UniXNU/.cache/corefp/*.so` 拷贝至平板持久路径 `/private/var/db/unixnu-corefp/lib/` 并测试实机 `SAP_INIT`/`SAP_EXCHANGE`/`SAP_SIGN` 与 `identityservicesd` 注册（突破 `status=6001`）。
-   - **Phase C M-C2 / M-C3 实机联调（另打 `awdl=1` 变体）**：默认基线稳固后，可用 `make-payload-variant.py` 追加 `awdl=1`（`891 / 1000 B`）验证 `ifconfig awdl0`、`/usr/libexec/wifip2pd` 零崩溃、`en0` 吞吐与 `< 50 ms` 休眠确认，进而推进 M-C3 与 Mac/iPhone 实机 AirDrop 互发及 M-C4 iPhone 镜像。
-2. **Phase B & Phase C 设计与路线图参考**：
-   - 完整架构见 [`docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md`](docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md) 与 [`docs/superpowers/plans/2026-12-03-ath12k-awdl0-airdrop-plan.md`](docs/superpowers/plans/2026-12-03-ath12k-awdl0-airdrop-plan.md)；Phase B 主机真实 `libCoreFP.so` 与 Phase C M-C2 已全部完成代码与主机/目标编译验收（详见 §0），下一里程碑即上板实测与 M-C3 AirDrop 互操作调优。
-3. **Phase 4（前后置摄像头）**：已查上游 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*` 均无 SM8550 CSI/Spectra 驱动，路线图见 [`docs/superpowers/plans/2026-12-03-cd86-sleep-fingerprint-pen-camera-roadmap.md`](docs/superpowers/plans/2026-12-03-cd86-sleep-fingerprint-pen-camera-roadmap.md)（`M4.1 → M4.5`）。
-4. **第 18 条低优先级遗留**：Cyberpunk 2077 开启 `MTLFXTemporalScaler` 时存在细密 `8×8` 砖纹（推荐使用 `FSR2 Performance`，已 100% 干净且更快）；详报见 [`docs/issues/2026-12-02-cp2077-overexposed-rendering-and-upstream-diff.md`](docs/issues/2026-12-02-cp2077-overexposed-rendering-and-upstream-diff.md)。
-5. **第 16 条方向 B（长期架构备选）**：App Store 已装软件状态识别已通过方向 A（`appstoreagent` 8B fixup，`cd81r+` 实机关闭）解决；方向 B（VFS 虚拟卷组 60-bit inode 前缀根治）架构设计已落盘 [`docs/superpowers/specs/2026-12-02-vfs-volume-group-root-data-design.md`](docs/superpowers/specs/2026-12-02-vfs-volume-group-root-data-design.md)，暂不实施。
-6. **早期未关问题与硬件边界**：
+1. **`cd88d-wifi-bpf-airplay-sw` 实机验收（获用户当次同意后 `fastboot boot`，默认 `awdl=0` 基线镜像已就绪）**：
+   - **项 1（Wi-Fi 2.4G↔5G 瞬时状态同步）**：验证从 2.4 GHz 切至 5 GHz 后状态栏 Wi-Fi 图标与系统设置瞬时同步（不再等待 60 s `RouterARPTimedOut`），且 `IPConfiguration` 日志不再出现 `RouterARPTimedOut : TRUE`。
+   - **项 2A（AirPlay 屏幕镜像 / 拓展屏幕出画）**：验证 `/Library/Preferences/com.apple.airplay.plist` 与 `/Library/Preferences/com.apple.coremedia.plist` 在 `launchd` 启动前已就位，控制中心「屏幕镜像」与「拓展屏幕」投送至局域网 Mac 出现真实画面（`Enc_fps > 0`、`Tx_fps > 0`），且 `QcomIris` 硬件视频解码、锁屏、键盘、蓝牙无回归。
+   - **Focus Pen 交互优化（`9810860` + `06d783c`）**：验证抬笔无尾勾、120 Hz 在屏按键响应、BLE 低延迟协商与脱磁写字实时电量显示。
+   - **Phase B（另开会话推进）& Phase C M-C2/M-C3 实机联调**：待用户同意后经 SSH 投放 `UniXNU/.cache/corefp/*.so` 至 `/private/var/db/unixnu-corefp/lib/` 测试实机 FairPlay SAP/ADI 与 `identityservicesd`（突破 `status=6001`）；另可用 `make-payload-variant.py` 追加 `awdl=1`（`891 / 1000 B`）验证 `awdl0` 与 AirDrop。
+2. **AirPlay / VideoToolbox 硬件编码备选路线（项 2B — 备选落盘，当前暂不实施）**：
+   - **背景与上游核查**：查过 `UniXNU/*`（`gh search prs --owner UniXNU 'iris'` 仅有解码 PR `#87`/`#90`，无编码 PR）。`cd88d` 项 2A 使用 CPU `AppleH264SW.bundle` 解决黑屏；如后续需要更低 CPU 占用、更高帧率/分辨率（4K/60 FPS）的 AirPlay 屏幕镜像或通用硬编能力，可启用本备选方案。
+   - **代码现状**：`UniXNU-sheng/drivers/QcomIris/kernel/VtHost.cpp`（`VTHostBuildVersion = UniXNU iris`）已为 H.264/HEVC 解码提供 `AppleVideoToolboxParavirtualizationDriver`（`IrisMediaDecoder`），且已包含约 600 行 `ParavirtualizedVideoEncoder` 框架脚手架，当前由 `VtHost.cpp:98` 的 `constexpr bool VtEncoder = false;` 禁用（`IrisMedia.h`/`.cpp` 尚未实现 `IrisMediaEncoder`）。
+   - **实施要点**：① 在 `UniXNU-sheng/drivers/QcomIris` 的 `IrisMedia.{h,cpp}` 基于 SM8550 Iris HFI 固件实现 `IrisMediaEncoder`（H.264/HEVC 编码会话、输入 NV12/420v `IOSurface` 映射、比特率/GOP/低延迟配置、Annex-B→AVCC/HVCC 封装与码流回调）；② 打开 `VtHost.cpp` 中 `VtEncoder = true` 并核验 `VideoToolbox` paravirtualized encoder ID 注册与 4:2:0/低延迟参数透传；③ 硬件编码稳定后，在 `board.toml` 设 `runtime.airplay_sw_encoder = false`（或在 `com.apple.coremedia.plist` 仅关闭 `AVConference` `'ftvh'` 或让 `FigVirtualDisplayProcessor` 走 `QcomIris` 硬编）即可零侵入切回硬编。
+3. **Phase B & Phase C 设计与路线图参考**：
+   - 完整架构见 [`docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md`](docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md) 与 [`docs/superpowers/plans/2026-12-03-ath12k-awdl0-airdrop-plan.md`](docs/superpowers/plans/2026-12-03-ath12k-awdl0-airdrop-plan.md)；Phase B 主机真实 `libCoreFP.so` 与 Phase C M-C2 已全部完成代码与主机/目标编译验收（详见 §0b），下一里程碑即上板实测与 M-C3 AirDrop 互操作调优。
+4. **Phase 4（前后置摄像头）**：已查上游 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*` 均无 SM8550 CSI/Spectra 驱动，路线图见 [`docs/superpowers/plans/2026-12-03-cd86-sleep-fingerprint-pen-camera-roadmap.md`](docs/superpowers/plans/2026-12-03-cd86-sleep-fingerprint-pen-camera-roadmap.md)（`M4.1 → M4.5`）。
+5. **第 18 条低优先级遗留**：Cyberpunk 2077 开启 `MTLFXTemporalScaler` 时存在细密 `8×8` 砖纹（推荐使用 `FSR2 Performance`，已 100% 干净且更快）；详报见 [`docs/issues/2026-12-02-cp2077-overexposed-rendering-and-upstream-diff.md`](docs/issues/2026-12-02-cp2077-overexposed-rendering-and-upstream-diff.md)。
+6. **第 16 条方向 B（长期架构备选）**：App Store 已装软件状态识别已通过方向 A（`appstoreagent` 8B fixup，`cd81r+` 实机关闭）解决；方向 B（VFS 虚拟卷组 60-bit inode 前缀根治）架构设计已落盘 [`docs/superpowers/specs/2026-12-02-vfs-volume-group-root-data-design.md`](docs/superpowers/specs/2026-12-02-vfs-volume-group-root-data-design.md)，暂不实施。
+7. **早期未关问题与硬件边界**：
    - **终端安装 Command Line Tools**：`/Library/Apple` 只读链接问题，平板修复脚本 [`scripts/tablet-fix-library-apple.sh`](scripts/tablet-fix-library-apple.sh) 与计划 [`docs/superpowers/plans/2026-11-26-command-line-tools-install.md`](docs/superpowers/plans/2026-11-26-command-line-tools-install.md)（待实机在放开 SIP 维护镜像下执行）。
    - **iCloud 钥匙串 & 原生 FairPlay**：用户已验证主账户 iCloud 钥匙串密码本可正常同步（`imagent` `IMCloudKitAccountStatusKey=4`、`CloudKitEligibleToToggleMiCSwitch=1`）；原生 FairPlay Streaming 暂由 `Music.app` 进程内 Widevine EME+MSE 桥接（`UniXNU#334`）覆盖，后续由 Phase B `libCoreFP.so` 方案演进替换。
    - 其余早期问题与实测记录见 [`docs/issues/2026-11-27-issue-tracker.md`](docs/issues/2026-11-27-issue-tracker.md) 与历史归档。
