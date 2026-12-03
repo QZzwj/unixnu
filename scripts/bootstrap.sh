@@ -21,6 +21,8 @@ REPOS=(
   "UniXNU-sheng|main|recursive"
   "UniXNU-sm8550-common|main|none"
   "uefi-sheng|sheng|recursive"
+  "NativeMetal|2077|none"
+  "LLM-Docs|main|none"
 )
 
 for entry in "${REPOS[@]}"; do
