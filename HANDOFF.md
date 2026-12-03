@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-03 14:48
+更新时间：2026-12-03 15:40
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -10,16 +10,16 @@
 
 ## 当前状态与最近里程碑
 
-### 1. 最新镜像：`cd87-ids-airplay`（2026-12-03 14:45 构建，**Not run on hardware**，待用户同意后 `fastboot boot`）
-- **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd87-ids-airplay.img`（`210,915,328` B，SHA-256 `7d8f37cccf079927e02844ba9992ff6bd96090c2a893f8b142cbe7534b08fb92`；溯源 `UniXNU/out/provenance/cd87-ids-airplay.json`）
-- **设计计划与事前查重**：[`docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md`](docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md)（已查 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*` 无 iMessage/AWDL/Continuity PR；仅 `UniXNU#328` 禁用了 `wifip2pd`；参考 `ios-on-switch-lmao @ fdf962b83` 架构思路但未复制任何 GPL 代码，全部洁净重写）。
-- **核心改动（解决 `cd86b` 实机 iMessage 登录失败、APNS 推送被拒与 AirPlay VM 跳过）**：
-  - `UniXNU-sheng` `f7534eb`：`FairPlayIdentity.{h,cpp}` 在 `platform-serial=1`（macOS 默认，`platform-serial=0` 可关闭）下于 `OSKextGetLoadedKextSummaryForAddress` 之前向根 `IOPlatformExpertDevice` 放行确定性 10 位随机 `serial-number`，令核心内核 `IOPlatformExpertDevice::configureDefaults()` 发布 `IOPlatformSerialNumber` 解决 `apsd` 因 `"unknown"` 被 `albert.apple.com` 拒签问题（`product-id` 与 `unique-device-id` 保持严格 `FairPlayIOKit` 隔离以防 Photos XDR 崩溃）；`BootWatchdogPolicy.c` 将 `vmm-hide=` 扩展纳入 `apsd,identityservicesd,imagent,AirPlayXPCHelper,AirPlayUIAgent,sharingd,rapportd`（139 B `< 256`）。
-  - `UniXNU` `37dd0af`：将 `drivers/AppleKeyStoreState` 子模块与 `components.toml` 正式对齐至 `9de5dbd`，确保保留 `cd86b` 锁屏修复。
-  - `UniXNU` `ab53221`：泛化 `macos-music-bridge-inject.patch` 为规则表新增 `ids-compat=1`（`com.apple.identityservicesd`，`ids-compat=0` 可关闭），新增纯洁净实现 `scripts/ids-compat/{IdsCompat.mm,build.py}` → `/usr/lib/libunixnu_ids_compat.dylib`，在无 SEP 时为 `MessageProtection.framework` `SecKeyP256Private` 提供软件 P-256 兜底（严格满足 Apple 紧凑公钥规范 $Y \le (p-1)/2$、正确区分 `+compactPrivateKeyWithAccessControl:` 返回 `NSData`、`"UXSWP256"` 105 B 持久化回读）。
+### 1. 最新镜像：`cd87b-ids-airplay`（2026-12-03 15:39 构建，**Not run on hardware**，待用户同意后 `fastboot boot`）
+- **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd87b-ids-airplay.img`（`210,915,328` B，SHA-256 `53ff7b8c5e6a84fbc820e99525e4eedca88567b06853878ec3b897b79a84b474`；溯源 `UniXNU/out/provenance/cd87b-ids-airplay.json`）
+- **基于 `cd87-ids-airplay` 实机验收（`bootsessionuuid=02728A18-07FC-4669-AB11-2D7B8C8A36A5`）定位并修复的两处精确问题**：
+  - `cd87` 实机已验证 PASS：`vmm_hide_hits=258`（`AirPlayXPCHelper` 的 `VirtualMachine` 跳过日志已消失）；`libunixnu_ids_compat.dylib` 成功注入 `identityservicesd`，软件 P-256 `SigningKey` + `DHKey` 签验全部通过。
+  - **修 1（`UniXNU-sheng` `3c0457b`）**：`cd87` 实机 `IOPlatformSerialNumber` 仍缺失，查 `osfmk/kern/startup.c:808-817` 确认 `PE_init_iokit()` → `ConfigureIOKit()` 运行在开抢占前（`preemption_enabled() == FALSE`），已将 `sheng_fp_public_serial` 移至 `preemption_enabled()` 之前（`OSKextGetLoadedKextSummaryForAddress` 仍受 `preemption_enabled()` 保护，`product-id`/`unique-device-id` 仍严格仅限 `FairPlayIOKit`）。
+  - **修 2（`UniXNU` `e4f613e`）**：`cd87` 实机 `identityservicesd` 跑通软 P-256 后在 PQ3 后量子密钥 `Kyber1024ObjC.KeyGen()` → `KyberObjCAdapter.swift:50` 触发 `try!` `SIGTRAP`（`AKSError=-536870201`）；实机验证 `Kyber1024ObjCPrivateKey -initWithApKeyBytes:error:` 原生接收 `libcorecrypto.dylib` `cckem_kyber1024()` 导出的 `4736` B（`priv[3168] || pub[1568]`）并支持原生 `protobufData` / `initWithProtoBufData:error:` 往返；已在 `libunixnu_ids_compat.dylib` 中补齐 `Kyber1024ObjC.KeyGen` 与 `Kyber1024ObjCPrivateKey -init` 的软件 AP 兜底（自动探测无 SEP 时绕开 `try!`）。
 - **主机验证与离线审计（PASS；Not run on hardware）**：
-  - 主机测试：`UniXNU-sheng` 9 项（含 `check-fairplay-identity-host.py`、`check-fairplay-diag-export-host.py`、`check-boot-watchdog-policy.py`、`check-log-formats.py`、指纹/休眠）全过；`UniXNU/tests/macos` 21/21 全过（含 `test_ids_compat.py` ASan/UBSan 实测真 `MessageProtection.framework` 16 轮紧凑公钥签验、`NGMFullDeviceIdentity` 全流程与 `keyRollingTicket` 轮换）；`tests/build` 57/57、`AppleKeyStoreState/test_closed_boundary.py`、`check-unixnu.py` 全过（注：`local-tools/tests/test_window_layout.py` 有一处既有旧长度断言 `872 != 895` 未改动）。
-  - 离线审计：复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img`（`ede749b4…` / 内核 `472370e2…`），新 `kernel.macho`（`b10e74be…`，已确认含 `_native_aks_soft_screen_lock`、`platform-serial`、完整 `vmm-hide` 及注入规则）、`payload.img`（`1564a3d8…`，`unixnu.toml` `args=884 B <= 1000 B`）；18/18 addon Mach-O CDHash（含 `libunixnu_ids_compat.dylib` `1e8ac358…`、`libunixnu_music_bridge.dylib` `32f02dc0…`）全部验证在 `kernel.macho.trustcache` 中（`missing=0`）；只读 OS DMG 已干净卸载。
+  - 主机 ASan/UBSan：`check-fairplay-identity-host.py`、`check-fairplay-diag-export-host.py`、`check-log-formats.py`、`test_ids_compat.py`（真 `MessageProtection.framework` 下强制软件 P-256 + 软件 `Kyber1024` + `NGMFullDeviceIdentity` + `keyRollingTicket` 轮换）全过。
+  - 离线审计：复用 `10.32 GiB` UEFI（`472370e2…`），新 `kernel.macho`（`a3536a9e…`，含 `_native_aks_soft_screen_lock`、`platform-serial`、扩展 `vmm-hide`、双注入规则）、`payload.img`（`113e2006…`，`args=884 B <= 1000 B`），18/18 addon Mach-O CDHash（含 `libunixnu_ids_compat.dylib` `2535cef4…`、`libunixnu_music_bridge.dylib` `32f02dc0…`）全在 trustcache（`missing=0`），只读 OS DMG 已干净卸载。
+- **设计计划与前序 `cd87` 记录**：[`docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md`](docs/superpowers/plans/2026-12-03-imessage-fairplay-continuity-plan.md)（含 `UniXNU-sheng @ f7534eb`、`UniXNU @ 37dd0af` + `ab53221` 与 Phase B/C 路线图）。
 
 ### 2. `cd86b-lockscreen`（2026-12-03 13:26 构建，13:33 已上板运行）
 - **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd86b-lockscreen.img`（`210,915,328` B，SHA-256 `6fca0740e8f61256761811bbf6dfe44f4f2f7498f5b0b13230bae5fc4fdec9d3`；溯源 `UniXNU/out/provenance/cd86b-lockscreen.json`）
@@ -66,8 +66,8 @@
 
 | 目录 | 活跃分支 | 当前提交 | 说明 |
 |---|---|---|---|
-| `UniXNU/` | `main` | `ab53221` | 含 `Adreno740` `95f6fa7`、`GopFramebuffer` `d6ffddf`、`DarwinBoot` `2f804f7`、`AppleKeyStoreState` `9de5dbd`（已对齐）等子模块 |
-| `UniXNU-sheng/` | `main` | `f7534eb` | 含 `Ath12kWifi` `85eeb06`、`ShengNovatekTouch` `c5987b8`、`ShengHidInput` `e877b61`；**工作区有 9 个未提交的本机根卷策略文件（绝不提交）** |
+| `UniXNU/` | `main` | `e4f613e` | 含 `Adreno740` `95f6fa7`、`GopFramebuffer` `d6ffddf`、`DarwinBoot` `2f804f7`、`AppleKeyStoreState` `9de5dbd`（已对齐）等子模块 |
+| `UniXNU-sheng/` | `main` | `3c0457b` | 含 `Ath12kWifi` `85eeb06`、`ShengNovatekTouch` `c5987b8`、`ShengHidInput` `e877b61`；**工作区有 9 个未提交的本机根卷策略文件（绝不提交）** |
 | `UniXNU-sm8550-common/` | `main` | `2dc650c` | 与上游一致（0/0） |
 | `uefi-sheng/` | `sheng` | `1f116c58` | 含 12 GiB ABL 动态内存图与 9 GiB 窗口上限，53 个子模块对齐 |
 | `NativeMetal/` | `local/integration-20261202-2077` | `20258a0` | 基于 `upstream/2077` 叠 5 项 A740/CP2077 修复；已与原 `NativeMetal-integration/` 合并为单一目录，`./unixnu` 默认直接读取 `../NativeMetal` |
