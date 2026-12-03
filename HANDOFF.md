@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-03 22:10
+更新时间：2026-12-04 00:33
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -10,8 +10,30 @@
 
 ## 当前状态与最近里程碑
 
-### 0. 最新整合构建：`cd88d-wifi-bpf-airplay-sw`（2026-12-03 22:05 构建，**Not run on hardware**，离线全量审计通过）
-- **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88d-wifi-bpf-airplay-sw.img`（`210,915,328` B，SHA-256 `cc31d488387354eb38dea635e6476f7348d5d64d62cd05035bdf5cbe84d35f30`；复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b4…`；新内核 `kernel.macho` `143,884,288` B，SHA-256 `168791f55ef272c48f4a03a390c54ed4a920f8f91638eb75632bfa95fee7f567`；载荷 `payload.cd88d-wifi-bpf-airplay-sw.img` `209,715,200` B，SHA-256 `dfad3573ed314c76553867d83a330a777dd343799c83744992d105f3759f4de1`；溯源 `UniXNU/out/provenance/cd88d-wifi-bpf-airplay-sw.json`；默认 `awdl=0`）。
+### 0. 最新整合构建：`cd88e-airplay-clone-fix`（2026-12-04 00:22 构建，**Not run on hardware**，离线全量审计通过）
+- **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88e-airplay-clone-fix.img`（`210,915,328` B，SHA-256 `9015ab55b0119d1e110ab7eb98020a785a95542f59b4f909bf0d32162abf4541`；复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b4…`；新内核 `kernel.macho` `143,884,288` B，SHA-256 `6f157b04a98443216250697f6fd52b33c402d12e9a1e1effbdb3b59eb21d1513`；载荷 `payload.cd88e-airplay-clone-fix.img` `209,715,200` B，SHA-256 `d65f993c349db659de91a7773e2196ff177325c061b8315c15833440c6bbaaa2`；溯源 `UniXNU/out/provenance/cd88e-airplay-clone-fix.json`；默认 `awdl=0`）。
+- **在 `cd88d` 基础上整合的 3 项 AirPlay 实机修复（查过上游 `UniXNU/*`、`UniXNU/GopFramebuffer` PR `#1`–`#13`、`CrossDarwin/*`、`rponeawa/*`，均无现成修复）**：
+  - **AirPlay 软编零前瞻 30 fps 全量配置固盘（`UniXNU @ 2e0a551`）**：
+    - 根因与实机验证：`cd88d` 实机排查发现 `AppleH264SW` 在默认 `EncoderUsage = 20`（`'airplay'`）下需缓冲 13 帧前瞻才吐出首帧，与 `FigVirtualDisplayProcessor` 默认 `wirelessdisplay_encodermaxframes = 3` 形成死锁（`fvdp_shouldDropFrame: pending (3) == limit (3)` → `Bytes 0`）。反汇编 `MediaToolbox::prefsGetH264EncoderUsageIfValid`（`0x19f7a5c6c`）并在平板实测 `VideoToolbox` 验证 `'facetime'`（`EncoderUsage = 1`）开启零前瞻实时模式（1080p 软编 `37.4 fps`），实机热写全部 6 项 `com.apple.coremedia.plist` 后 `AirPlayXPCHelper` 稳定输出 **`Submits 30 | Encodes 30 | EncDrops 0 | Bytes 83K–264K/s`**，接收端 Mac 画面与光标流畅显示。
+    - 实现：更新 `UniXNU/scripts/build-boot-runtime.py` 的 `airplay_sw_encoder_prefs()` 与 `UniXNU/tests/build/test_airplay_sw_encoder_prefs.py`，在 `NGPUADD2` 中完整打包 6 项已实机验证键值（`wirelessdisplay_enable_hw_acc=False`、`wirelessdisplay_encoder_codec_type='avc1'`、`wirelessdisplay_encoder_input_pixel_format='420f'`、`wirelessdisplay_writeback_pixel_format='420f'`、`wirelessdisplay_encoderusage='facetime'`、`wirelessdisplay_encodermaxframes=8`），并同步更新 `drivers/GopFramebuffer` 子模块指针至 `3214cb4`。
+  - **平板镜像从屏冻结与本机光标不刷新修复 — `GopFramebuffer`（`UniXNU/drivers/GopFramebuffer @ 3214cb4`）+ `QuartzCore` `text_fixups`（`UniXNU-sheng @ c166dd6`）**：
+    - 根因与反汇编实证：`cd88d` 两次投屏期间（`Display 5`/`Display 6` 为主、`Display 1` 为镜像克隆）`WindowServer` 每帧均报 `failed to copy main layer`（`7,575` 次 / `3,831` 次，100% 丢帧），导致平板内屏画面完全静止、无光标更新且与接收端不同步。反汇编平板 `QuartzCore` 证实 `IOMFBDisplay::clone_update()`（`0x18e1fde04..0x18e1fde50`）在无 `AppleM2ScalerCSC` 硬件（`CA::ScalerUtil::get_io_service() == 0`）时本已自动置 `flags |= 0x800` 走 `MetalContext::copy_surface()` GPU 拷贝，但同时被两处拦死：`IOMFBDisplay::copy_surface()`（`0x18e1e2bc4..0x18e1e2bd8`）只要 `(flags & 0xb000) | colorRemapMode != 0` 即清零 `can_use_gpu`：① `NativeLegacyDisplay.cpp:2283` 默认 `colorRemapMode = 6`（真实 Apple Silicon Mac 返回 `0`）；② `0x18e1fde50` 执行 `orr w3, w22, w8, lsl #12`（`w8 = CADeviceIsVirtualized() == 1`）置位 `0x1000`（与 `board.toml:280` `0x5de1134` 同属 `CADeviceIsVirtualized()` 误判）。
+    - 实现：`GopFramebuffer @ 3214cb4` 将 `NativeLegacyDisplay::colorRemapMode` 默认值改为 `0`；`UniXNU-sheng @ c166dd6` 在 `board.toml` 的 `text_fixups`（走 ADT `/chosen/text-fixups`，不占 `boot-args` 字节）新增 `"dyld_shared_cache_arm64e.03,5dfde50,c332082a,e303162a"`（`orr w3, w22, w8, lsl #12` → `mov w3, w22`）。
+    - 关于“主/从颠倒与 HiDPI”：实机 `ControlCenter` / `WindowServer` 日志证实 macOS 原生屏幕镜像首次连接 1080p AirPlay 接收端默认选「优化为：接收端」（接收端为主 `1920x1080 1x`、内置屏为从）并持久化在 `/Library/Preferences/com.apple.windowserver.displays`；在系统设置→显示器或菜单栏屏幕镜像下拉中切换「优化为：UniXNU Display」即可让平板保持 HiDPI（`1524x1016 @2x`）主显示，`SkyLight` 的 `WSDisplayStreamGetDisplayForUnit` → `displaystream_get_airplay_mirror_master` 会直接从 `Display 1` 经 Metal `SLContentStream` 采集推流。
+- **主机验证（ALL PASS，Not run on hardware）**：`UniXNU/tests/build` **59/59 PASS**、`UniXNU/tests/macos` **72/72 PASS**、`GopFramebuffer/Test/check-console-handoff.py` PASS、`check-system-framebuffer-client.py` PASS、`board.toml` 3 项 `text_fixups` 格式校验 PASS。
+- **离线全量审计（PASS）**：
+  - `bootimg-contents.py` 校验 v4 镜像与 `10.32 GiB` UEFI（`472370e2…`）+ `payload.cd88e-airplay-clone-fix.img`（`d65f993c…`）一致；`boot-args` 长度 **`884 / 1000 B`**（默认 `awdl=0`）。
+  - `kernel.macho.adt`（`18,564` B，SHA-256 `675aa7b1…`）逐字节核实 `/chosen/text-fixups` 含全部 3 条精确补丁（`5de1134`、`5dfde50`、`appstoreagent:6d3388`）。
+  - `NativeLegacyDisplay.o` 反汇编核实 `__ZN19NativeLegacyDisplayC2EPK11OSMetaClass` 以 `str wzr, [x0, #0x295c]` 初始化 `colorRemapMode = 0`。
+  - 编译产物 `ath12k-wifi` 链接核验：**`128 objects; 13 XNU imports; 0 missing imports; 0 duplicate definitions`**；`kernel.macho` 确认含 `_bpf_tap_in`、`_bpf_tap_out`、`_nw_wifi_teardown_pending`、6 个 `_nw_wifi_awdl_*`、`_qbt_set_wifi_coex`、`_native_aks_soft_screen_lock`、`_native_legacy_display_allocate`。
+  - `NGPUADD2`（**407** 项，`17,300,720` B，SHA-256 `fd9dbe85…`）确认含 `Library/Preferences/com.apple.airplay.plist`（`0644`）与完整 6 键 `Library/Preferences/com.apple.coremedia.plist`（`0644`）、**0** 个非固件 ELF、纯 `arm64`（0 PAC）`unixnu-corefp-helper`、全部 **19/19** addon Mach-O CDHash 在 `kernel.macho.trustcache` 内（**`missing=0`**）；OS DMG 已干净卸载。待用户同意后上板实测。
+
+### 0a. 上一实机测试构建：`cd88d-wifi-bpf-airplay-sw`（2026-12-03 22:05 构建，**已上板实测，验证 AirPlay 30 fps 软编突破并定位平板克隆冻结根因**，已被 `cd88e` 取代）
+- **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88d-wifi-bpf-airplay-sw.img`（`210,915,328` B，SHA-256 `cc31d488387354eb38dea635e6476f7348d5d64d62cd05035bdf5cbe84d35f30`；复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b4…`；溯源 `UniXNU/out/provenance/cd88d-wifi-bpf-airplay-sw.json`；默认 `awdl=0`）。
+- **实机验证结果（On hardware）**：
+  - **开机 Wi-Fi BPF/ARP**：启动阶段 `RouterARPTimedOut` 降为 0（手动 2.4G→5G 切频体感确认待在 `cd88e` 一并验收）。
+  - **AirPlay TCP + `AppleH264SW` 软编 30 fps 突破 PASS**：热写 6 项 `com.apple.coremedia.plist` 后接收端 Mac 稳定 `30 fps / 0 drops / 83K–264K/s` 显示实时桌面与光标。
+  - **现场定位并转入 `cd88e` 修复的问题**：`WindowServer` `IOMFBDisplay::clone_update` 因 `colorRemapMode=6` 与 `0x18e1fde50` `CADeviceIsVirtualized()<<12` 导致 `failed to copy main layer`（`7,575` / `3,831` 次），使平板作为镜像从屏时画面静止且无光标更新。
 - **在 `cd88c` 基础上整合的 3 项改动（均已做上游核查）**：
   - **项 1 — Wi-Fi 2.4G→5G 切频 60 s 状态栏/设置同步延迟修复（`UniXNU-sheng @ fff060f`）**：
     - 上游核查：查过 `UniXNU/*`（`gh search prs --owner UniXNU 'bpf'` 仅无关 PR `#151`）、`CrossDarwin/*`、`rponeawa/*`，无现成补丁；`UniXNU/docs/devices/evb10.md` 曾记录同类 `64 s` ARP/BPF 根因。
