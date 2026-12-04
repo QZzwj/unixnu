@@ -13,7 +13,9 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import shlex
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -24,6 +26,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT = ROOT / "UniXNU/.cache/corefp"
 HELPER_BUILD = ROOT / "UniXNU/scripts/corefp-helper/build.py"
+DEFAULT_REMOTE_DIR = "/private/var/db/unixnu-corefp/lib"
+DEFAULT_HELPER_SOCKET = "/private/var/run/unixnu-corefp-helper.sock"
 
 COREFP_LIBS = (
     "libCoreFP.so",
@@ -165,7 +169,11 @@ def verify_with_helper(out_dir: Path) -> dict[str, object]:
             if not status_json.get("lib_loaded"):
                 raise SystemExit(f"libCoreFP.so failed to load: {status_json}")
 
-            result: dict[str, object] = {"status": status_json}
+            sock_mode = stat.S_IMODE(sock_path.stat().st_mode)
+            result: dict[str, object] = {
+                "status": status_json,
+                "socket_mode": f"{sock_mode:04o}",
+            }
             mods = status_json.get("apple_modules", {})
             if mods.get("sap"):
                 st_i, sid, _ = ipc_call(sock_path, 9)  # COREFP_OP_SAP_INIT
@@ -175,6 +183,14 @@ def verify_with_helper(out_dir: Path) -> dict[str, object]:
                 if st_t != 0:
                     raise SystemExit(f"SAP_TEARDOWN failed: status={st_t}")
                 result["sap_init_teardown"] = "ok"
+            if mods.get("fpdi_lifecycle"):
+                st_fc, fsid, fbody = ipc_call(sock_path, 24)  # COREFP_OP_FPDI_CREATE
+                if st_fc != 0 or fsid == 0 or len(fbody) == 0:
+                    raise SystemExit(f"FPDI_CREATE failed: status={st_fc} len={len(fbody)}")
+                st_fd, _, _ = ipc_call(sock_path, 28, session_id=fsid)  # COREFP_OP_FPDI_DESTROY
+                if st_fd != 0:
+                    raise SystemExit(f"FPDI_DESTROY failed: status={st_fd}")
+                result["fpdi_create_bytes"] = len(fbody)
             if mods.get("adi"):
                 st_a, _, body_a = ipc_call(sock_path, 14, payload=struct.pack("<Q", 0))  # COREFP_OP_ADI_STATUS
                 if st_a != 0 or len(body_a) != 4:
@@ -190,6 +206,142 @@ def verify_with_helper(out_dir: Path) -> dict[str, object]:
                 proc.wait()
 
 
+def build_remote_install_script(
+    remote_tmp: str,
+    remote_dir: str,
+    manifest: dict[str, dict[str, object]],
+    restart_ids: bool,
+) -> str:
+    """Build a fail-fast POSIX shell script to verify, atomically stage, and reload on target."""
+    q_tmp = shlex.quote(remote_tmp)
+    q_dir = shlex.quote(remote_dir)
+    q_parent = shlex.quote(str(Path(remote_dir).parent))
+    lines = [
+        "set -eu",
+        f'cleanup() {{ rm -rf {q_tmp}; }}',
+        "trap cleanup EXIT",
+    ]
+    for name, info in manifest.items():
+        expected = str(info["sha256"])
+        q_file = shlex.quote(f"{remote_tmp}/{name}")
+        lines.append(
+            f'actual=$(shasum -a 256 {q_file} | awk \'{{print $1}}\'); '
+            f'if [ "$actual" != "{expected}" ]; then '
+            f'echo "sha256 mismatch for {name}" >&2; exit 1; fi'
+        )
+    lines.extend([
+        'SUDO=""',
+        'if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi',
+        f"$SUDO install -d -m 0755 {q_parent} {q_dir}",
+    ])
+    for name in manifest:
+        q_src = shlex.quote(f"{remote_tmp}/{name}")
+        q_dst = shlex.quote(f"{remote_dir}/{name}")
+        lines.append(f"$SUDO install -m 0644 {q_src} {q_dst}")
+    lines.extend([
+        "$SUDO launchctl kickstart -k system/org.unixnu.corefp-helper 2>/dev/null "
+        "|| $SUDO launchctl load -w /Library/LaunchDaemons/org.unixnu.corefp-helper.plist",
+        "sleep 1",
+        "python3 - <<'PYSTATUS'\n"
+        "import json, socket, struct\n"
+        f"sock_path = {DEFAULT_HELPER_SOCKET!r}\n"
+        "hdr = struct.pack('<IHHIIII', 0x43465031, 1, 2, 0, 0, 0, 0)\n"
+        "with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:\n"
+        "    s.settimeout(5.0)\n"
+        "    s.connect(sock_path)\n"
+        "    s.sendall(hdr)\n"
+        "    rh = s.recv(24)\n"
+        "    magic, ver, op, st, sid, rlen, _ = struct.unpack('<IHHIIII', rh)\n"
+        "    body = b''\n"
+        "    while len(body) < rlen:\n"
+        "        chunk = s.recv(rlen - len(body))\n"
+        "        if not chunk:\n"
+        "            break\n"
+        "        body += chunk\n"
+        "data = json.loads(body.decode('utf-8'))\n"
+        "print(json.dumps(data, indent=2))\n"
+        "if st != 0 or not data.get('lib_loaded'):\n"
+        "    raise SystemExit('unixnu-corefp-helper did not load libCoreFP.so')\n"
+        "PYSTATUS",
+    ])
+    if restart_ids:
+        lines.append("$SUDO killall -TERM identityservicesd rapportd 2>/dev/null || true")
+    return "\n".join(lines) + "\n"
+
+
+def deploy_via_ssh(
+    out_dir: Path,
+    manifest: dict[str, dict[str, object]],
+    ssh_target: str | None,
+    ssh_key: Path | None,
+    ssh_port: int | None,
+    remote_dir: str,
+    restart_ids: bool,
+    execute: bool,
+) -> None:
+    if "libCoreFP.so" not in manifest:
+        raise SystemExit("cannot deploy: required libCoreFP.so is not staged")
+    if not remote_dir.startswith("/") or any(c in remote_dir for c in ("\n", "\r", "\0")):
+        raise SystemExit(f"invalid --remote-dir: {remote_dir!r}")
+
+    staged_files = [out_dir / name for name in manifest]
+    target_label = ssh_target or "<user>@<tablet-host>"
+    ssh_opts = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+    scp_opts = ["-O", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+    if ssh_key is not None:
+        ssh_opts.extend(["-i", str(ssh_key)])
+        scp_opts.extend(["-i", str(ssh_key)])
+    if ssh_port is not None:
+        ssh_opts.extend(["-p", str(ssh_port)])
+        scp_opts.extend(["-P", str(ssh_port)])
+
+    if not execute:
+        print("\n[DRY-RUN] --deploy-ssh plan (no SSH/SCP commands executed; pass --execute after user consent):")
+        print(f"  Target:      {target_label}")
+        print(f"  Remote dir:  {remote_dir}")
+        print(f"  Files ({len(staged_files)}):")
+        for name, info in manifest.items():
+            print(f"    {name:18s} {info['size']:>10d} B  sha256={str(info['sha256'])[:16]}...")
+        print(f"  Restart IDS: {'yes (identityservicesd + rapportd)' if restart_ids else 'no (helper only)'}")
+        print("  Remote steps:")
+        print("    1. Verify remote SHA-256 of every uploaded ELF64 AArch64 library")
+        print(f"    2. Atomically install into {remote_dir} (mode 0644)")
+        print("    3. Kickstart system/org.unixnu.corefp-helper")
+        print(f"    4. Probe COREFP_OP_STATUS on {DEFAULT_HELPER_SOCKET} and assert lib_loaded=true")
+        if restart_ids:
+            print("    5. Send SIGTERM to identityservicesd and rapportd for clean reload")
+        return
+
+    if not ssh_target:
+        raise SystemExit("--deploy-ssh --execute requires explicit --ssh-target <user@host>")
+
+    remote_tmp = subprocess.check_output(
+        ["ssh", *ssh_opts, ssh_target, "mktemp -d /tmp/unixnu-corefp-stage.XXXXXX"],
+        text=True,
+    ).strip()
+    if not remote_tmp.startswith("/tmp/unixnu-corefp-stage."):
+        raise SystemExit(f"unexpected remote staging directory: {remote_tmp!r}")
+
+    try:
+        subprocess.run(
+            ["scp", *scp_opts, *[str(p) for p in staged_files], f"{ssh_target}:{remote_tmp}/"],
+            check=True,
+        )
+        exec_script = build_remote_install_script(remote_tmp, remote_dir, manifest, restart_ids)
+        subprocess.run(
+            ["ssh", *ssh_opts, ssh_target, "sh -s"],
+            input=exec_script,
+            text=True,
+            check=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        subprocess.run(
+            ["ssh", *ssh_opts, ssh_target, f"rm -rf {shlex.quote(remote_tmp)}"],
+            check=False,
+        )
+        raise SystemExit(f"SSH deployment failed (rc={exc.returncode})") from exc
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     src = parser.add_mutually_exclusive_group()
@@ -199,6 +351,29 @@ def main() -> None:
     parser.add_argument("--adb-serial", default=None, help="Optional ADB serial if multiple devices are attached")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Gitignored staging directory")
     parser.add_argument("--verify", action="store_true", help="Run live offline smoke test with unixnu-corefp-helper")
+    parser.add_argument(
+        "--deploy-ssh",
+        action="store_true",
+        help="Plan (dry-run default) or execute SSH deployment to persistent tablet storage",
+    )
+    parser.add_argument(
+        "--execute",
+        action="store_true",
+        help="Actually run SSH/SCP commands for --deploy-ssh (requires explicit user consent and --ssh-target)",
+    )
+    parser.add_argument("--ssh-target", default=None, help="Target SSH destination (<user@host>) for --deploy-ssh")
+    parser.add_argument("--ssh-key", type=Path, default=None, help="Optional SSH identity key path for --deploy-ssh")
+    parser.add_argument("--ssh-port", type=int, default=None, help="Optional SSH port for --deploy-ssh")
+    parser.add_argument(
+        "--remote-dir",
+        default=DEFAULT_REMOTE_DIR,
+        help=f"Remote library directory on tablet (default: {DEFAULT_REMOTE_DIR})",
+    )
+    parser.add_argument(
+        "--restart-ids",
+        action="store_true",
+        help="Also restart identityservicesd and rapportd after helper reload (--deploy-ssh)",
+    )
     args = parser.parse_args()
 
     out_dir = args.out.resolve()
@@ -224,6 +399,18 @@ def main() -> None:
         res = verify_with_helper(out_dir)
         print("Live unixnu-corefp-helper offline smoke test PASS:")
         print(json.dumps(res, indent=2))
+
+    if args.deploy_ssh:
+        deploy_via_ssh(
+            out_dir=out_dir,
+            manifest=manifest,
+            ssh_target=args.ssh_target,
+            ssh_key=args.ssh_key,
+            ssh_port=args.ssh_port,
+            remote_dir=args.remote_dir,
+            restart_ids=args.restart_ids,
+            execute=args.execute,
+        )
 
 
 if __name__ == "__main__":
