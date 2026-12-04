@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-04 12:22
+更新时间：2026-12-04 13:10
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -10,7 +10,44 @@
 
 ## 当前状态与最近里程碑
 
-### 0. 最新本地整合构建：`cd89-hw-interaction`（2026-12-04 12:22 构建，**Not run on hardware**，离线全量审计通过）
+### 0. 最新本地整合构建：`cd89b-hw-interaction-hotfix`（2026-12-04 13:05 构建，**Not run on hardware**，离线全量审计通过）
+- **定位**：针对 `cd89-hw-interaction` 首次上板实测暴露的 3 项交互/温控/显示热修（`WindowServer` 颜色矩阵空转致 97.5 °C、`ThermalTrap.app` 95 °C 抖动刷屏弹窗、亮度 1 格全黑）做精准修复，并同步带入 `main` 上已就绪的 AirPlay TCP 4:2:0 强制回退与 `awdl0` `IFEF_AWDL` 标志（复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`；新内核 `kernel.macho` `143,949,824` B，SHA-256 `d62a217854f406b2090f1c65181698709d039b454c167a64fcb46614a664f260`；构建日志 `UniXNU/out/build-logs/cd89b-hw-interaction-hotfix.log`）：
+  - **启动镜像（默认 `awdl=0`，`boot-args` `884 / 1000 B`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd89b-hw-interaction-hotfix.img`（`210,915,328` B，SHA-256 `0a75270a2fcee32a5e7c18a8b493a0237349cb017618ae1175da28e1c876cf6a`）
+  - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd89b-hw-interaction-hotfix.img`（`209,715,200` B，SHA-256 `49fbc35059a1b4b831ce419ec0504cd8a5467571e32531ccbb3031aa808c9ba8`）
+  - **溯源**：`UniXNU/out/provenance/cd89b-hw-interaction-hotfix.json`（同步镜像至 `/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/provenance/cd89b-hw-interaction-hotfix.json`）
+  - **整合基线提交**：
+    - `UniXNU/drivers/GopFramebuffer @ 5fbe9d1`（`fix(display): default legacy-hw-color=1 to stop WindowServer matrix spin-loop`）
+    - `UniXNU @ ada8cd4`（含 `af9ad55` `AVConfBasedMirroringReceiverAllowAllDevices=false` 禁用 AVConference UDP 4:4:4 接收端 + `ada8cd4` 同步 `GopFramebuffer @ 5fbe9d1`）
+    - `UniXNU-sheng @ 14c7a3f`（在 `fb87d4a` 之上新增 3 个原子提交：`3406d79` `awdl0` `IFEF_AWDL` 标志与控制诊断、`eddf1d9` `IOPM` 温控告警仅限 `TRAPPING`/`SLEEPING` 并带 10 s 清除保持、`14c7a3f` macOS 17 阶 MacBook 背光曲线 `0=off` / `1-bar=2 nits`）
+    - 其余子模块与仓库：`Ath12kWifi @ 57f4d56`、`AppleKeyStoreState @ 9de5dbd`、`Adreno740 @ 95f6fa7`、`DarwinBoot @ 2f804f7`、`QcaBluetooth @ 34db3ae`、`ShengHidInput @ 06d783c`、`NativeMetal @ 79eea6e`、`uefi-sheng @ 1f116c58`。
+- **相对 `cd89-hw-interaction` 新增修复**：
+  1. **显示颜色矩阵默认恢复 `legacy-hw-color=1`（`GopFramebuffer @ 5fbe9d1` + `UniXNU @ ada8cd4`）**：
+     - `NativeLegacyDisplay.cpp` 将 `legacy-hw-color` 默认值由 `0` 切回 `1`（返回 `kIOReturnSuccess`），彻底消除 `cd89` 上 `WindowServer` 每 ~18 ms 报 `IOMFB was not able to set accessibility matrix.` 并持续 53–86 FPS / 83% CPU / 94% GPU 空转导致 SoC 飙至 97.5 °C 的问题；保留 `legacy-hw-color=0` 为显式实验开关与 `colorRemapMode=0`，`kArg` 位于 `__DATA_CONST,__const`。
+  2. **温控 `IOPM` 告警去噪与 10 s 清除保持（`UniXNU-sheng @ eddf1d9`）**：
+     - `ThermalLevel.h` 将 `thermal_level_iopm_warning()` 调整为 `NOMINAL(0)/MODERATE(1)/HEAVY(2) -> 0 (kIOPMThermalLevelNormal)`、`TRAPPING(3) -> 100 (kIOPMThermalLevelWarning)`、`SLEEPING(4) -> 110 (kIOPMThermalLevelTrap)`（同时保留 `kIOPMOverTemp`），90–95 °C 常规高载仅走静默 `mTPL` + CPU/GPU 软降频而不触发 `ThermalTrap.app` 弹窗与音频压低。
+     - `ThermalLevel.cpp` `notifyThermalRootDomain()` 在锁保护下追踪有效 `gIopmNotifiedVal`，仅当有效 `iopmVal` 变化时才调用 `systemPowerEventOccurred()` 与 `IOLog()`（消除 `0 <-> 1 <-> 2` 刷屏），并对任何非零告警回落至 `0` 施加 10 s 清除保持（`kIopmClearHoldNs`，期间若反弹回非零自动重置计时）。
+  3. **macOS 17 阶 MacBook 背光曲线（`UniXNU-sheng @ 14c7a3f`，iPadOS 零改动）**：
+     - `AppleARMBacklight.cpp` 将 macOS `kMinNits = 2`、`kMinLevel = 228`（`1.003040572^228 = 2.00 nits`），新增源自实测 Apple Silicon MacBook Pro `ioreg` 的 17 项 `kMacMarketingTable[17]`（位于 `__DATA_CONST,__const`，`0 格 = 0.00 nits -> 0` 全黑熄灭、`1 格 = 2.00 nits -> 228` 隐约可见、`12 格 = 140.00 nits -> 1627`、`16 格 = 500.00 nits -> 2047`），发布非零 `LminProduct = 2` / `LmidProduct = 140` / `LmaxProduct = 500` 及 `BrightnessMilliNits.min = 2000`，同时将 `kExpBitQ24` 迁入 `__DATA_CONST,__const`。经核对 KTZ8866 数据手册与 `UniXNU-sheng` 历史（`bbd54f7`/`PR #153`），写 11 位码 `0`（`0x04=0x00, 0x05=0x00`）已内部关断升压与全部 6 路 LED 电流源，保持 `0x08`（`BL_EN`）不动以避免未经采样的双芯片 I2C 风险。
+     - `ShengPowerPolicy.h` 将 `SHENG_BL_MACOS_MIN_LEVEL` 更新为 `228u`，使 `sheng_backlight_lpm_scale()` 在 `0..2047` 全区间连续单调（`227->173`、`228->174`、`892->838`、`2047->1993`）。
+  4. **同步合入 `main` 上两项前序提交**：`UniXNU @ af9ad55`（`com.apple.airplay.plist` 增写 `AVConfBasedMirroringReceiverAllowAllDevices=false` 强制经典 TCP 4:2:0 路径）与 `UniXNU-sheng @ 3406d79`（`awdl0` 设置 `IFEF_AWDL` 扩展标志与限频控制诊断）。
+- **主机验证与离线全量审计（ALL PASS，**Not run on hardware**）**：
+  - 主机套件：`check-color-matrix.py`、`check-console-handoff.py`、`check-thermal-level-host.py`（C11 + 生产 C++ 10 s hold 全路径）、`check-backlight-curve-host.py`（macOS `393,628` 项 + iPadOS/unset 各 `129,809` 项）、`check-power-policy-host.py`（`8,440` pure-C + `43` C++）、`check-lid-clamshell-host.py`（`71` 项）、`check-log-formats.py`（`119` 条 `IOLog` 全字面量）、`check-wifi-awdl-host.py`（`1,400` 项 + 静态不变量）、`test_airplay_sw_encoder_prefs.py`（2/2）全部 PASS。
+  - 硬核离线镜像审计（基于实打包 `payload.cd89b-hw-interaction-hotfix.img` 与 `boot-v4-payload.bigwin-cd89b-hw-interaction-hotfix.img`）：
+    - `bootimg-contents.py` 逐字节校验 UEFI（`472370e2…`）与 payload（`49fbc350…`，`signature=0`）；`EFI/UniXNU/unixnu.toml` `boot-args` **`884 / 1000 B`**（`awdl=0`）。
+    - XNU `__PRELINK_TEXT` 非代码 `__TEXT` 节区总计 **`1,934,267 B`**（上限 `0x1db000 = 1,945,600 B`，余量 **`11,333 B`**）；12 项关键符号全量核验；实测 `kernel.macho` 二进制直接检出 68 B `kMacMarketingTable[17]`（偏移 `0xece2c0`）与 `legacy-hw-color`（偏移 `0xec7938`），且 `NativeLegacyDisplay.late.o`（`unsigned v=1`）、`ThermalLevel.late.o`（`gIopmClearPending`/`gIopmClearSinceNs`）、`AppleARMBacklight.late.o` 均于本次增量重编。
+    - Mode B `_native_stock_audio`（prelinked VA `0xfffffff007ed9498`，文件偏移 `0xed5498`）+ `LC_DYLD_CHAINED_FIXUPS`（`ptr_fmt=8`，`479,535` 项）：`available=1`、`dap_iid=0x4615`、4 子图 `[0xb0000002, 0xb0000008, 0xb000001c, 0xb0000001]`、`graph=2744 B`、`calibration=7224 B`、`enable=24 B`、55 固件段、182 控件（`ctrl[0]='HALO_STATE'`）、6 功放系数 `[326, 313, 327, 313, 326, 326]`；`ShengStockAudioData.o` 占 `__TEXT=0 B` / 可写 `__DATA=0 B` / `__DATA_CONST,__const=115,392 B`。
+    - `NGPUADD2`（**409** 项，`17,321,272` B）与 `kernel.macho.trustcache`（`451,772` B，4 表 `18,819` 条 CDHash，与 `owner-trust.bundle` 逐字节一致）：**20/20** addon Mach-O CDHash 全中（**`missing=0`**），**0** 非固件 ELF（仅 7 份固件 ELF）；`bin/sheng-power-bridge`（`57,488 B`，`arm64e`，`mod_init=False`，`ea232f28…`）+ `org.unixnu.sheng-power-bridge.plist`（`0o644`）、`ShengAudio.driver`（`70,608 B`，`arm64e`，`mod_init=False`，`61f3bb69…`）、`NativeAdrenoMetal`（`arm64e`，`ab639912…`）、`bin/unixnu-corefp-helper`（纯 `arm64` + 双 JIT entitlements，`06698165…`）、`lib/libunixnu_ids_compat.dylib`（`arm64e`，`mod_init=False`，`fca88e52…`）、`com.apple.airplay.plist`（`0o644`，`receiverSupports444=False` + `AVConfBasedMirroringSenderAllowAllDevices=False` + `AVConfBasedMirroringReceiverAllowAllDevices=False`）与 `com.apple.coremedia.plist` 完整；OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载。
+- **待上板实机验收清单（须先获用户当次同意后 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd89b-hw-interaction-hotfix.img`）**：
+  1. **显示与温度**：桌面空闲时确认零 `IOMFB was not able to set accessibility matrix.` 日志，`WindowServer` CPU/GPU 恢复正常低载，SoC 温度回归正常；高载 90–95 °C 不再弹 `ThermalTrap.app` 且无音频压低。
+  2. **17 阶背光体验**：0 格（F1 到底）完全黑屏熄灭；1 格（倒数第一格）呈现约 `2 nits` 隐约可见画面而非黑屏；向上逐格平滑递增，LPM 切换时低亮度平滑微暗不回跳。
+  3. **电源桥接、电池、休眠与外设**：继续验收 `sheng-power-bridge`、AC/500 mA 充放电、健康度、可选 80% 充停、休眠/唤醒静默、HAL 静音 + Mode B Dolby DAP、键盘背光/Mic LED、前置绿色隐私灯与 AirPlay 4:2:0 投屏。
+
+### 0.0 上一实机验证构建：`cd89-hw-interaction`（2026-12-04 12:22 构建，已上板实测，由 `cd89b-hw-interaction-hotfix` 取代）
+- **实机验证结论（`boot-v4-payload.bigwin-cd89-hw-interaction.img`）**：
+  - 成功上板并暴露 3 项精准可修问题（均已于 `cd89b-hw-interaction-hotfix` 闭环修复）：
+    1. **`WindowServer` 空转 83% CPU / 94% GPU -> SoC 97.5 °C**：`legacy-hw-color=0` 默认返回 `kIOReturnUnsupported` 触发 `WindowServer` 每 ~18 ms 反复输出 `IOMFB was not able to set accessibility matrix.` 并以 53–86 FPS 持续重绘空转（`cd89b` 已将默认切回 `legacy-hw-color=1`）。
+    2. **`ThermalTrap.app` 每 0.5–1.5 s 弹窗刷屏与音频压低**：`ThermalLevel.h` 将 `THERMAL_LEVEL_HEAVY (2, 95 °C)` 映射为 `kIOPMThermalLevelWarning (100)`，受 `WindowServer` 高热叠加 `cpu7` 在 95 °C 附近 `level 1 <-> 2` 震荡影响导致持续触发告警（`cd89b` 已收紧至仅 `TRAPPING/SLEEPING` 上报并加 10 s 清除保持）。
+    3. **背光倒数第一格（1 格）全黑无画面**：原 3 项 `{15, 140, 500}` 营销表缺少 0 格 `0 nits` 且 `<= 15 nits` 截断为 `0`，把 1 格一并拉黑（`cd89b` 已换用实测 MacBook Pro 17 阶表：`0 格 = 0` 全灭、`1 格 = 2 nits / code 228` 隐约可见）。
 - **定位**：在 `cd88j`（含 AirPlay 4:2:0/软编/镜像修复、CoreFP `MAP_JIT` helper + IDS BAA 降级、`awdl0` IOUC Event Pipe + `P2P_DEVICE` 修复）与 Mode B 原厂 Dolby DAP + 6 功放 HALO DSP 基础上，一次性整合全部 5 条软硬件交互与电源/温控/外设主线（复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`；新内核 `kernel.macho` `143,949,824` B，SHA-256 `473d5306e6d9da71c7b97946bc1b78f9d9d2976f17bea44b66c22814f0b6e229`；构建日志 `UniXNU/out/build-logs/cd89-hw-interaction.log`）：
   - **启动镜像（默认 `awdl=0`，`boot-args` `884 / 1000 B`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd89-hw-interaction.img`（`210,915,328` B，SHA-256 `a6cbed645259fb07e5075f7eff60e7d7741e0f47f7db0d1c152274c18693a618`）
   - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd89-hw-interaction.img`（`209,715,200` B，SHA-256 `e07c1ac558c4e76635a42468efd750715978294fb14141473162d114087af816`）
