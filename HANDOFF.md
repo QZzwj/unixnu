@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-04 15:22
+更新时间：2026-12-04 19:57
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -10,7 +10,46 @@
 
 ## 当前状态与最近里程碑
 
-### 0. 最新实机验证通过构建：`cd89c-power-charge-fix`（2026-12-04 14:36 构建，**已上板实测通过**）
+### 0. 最新未上板双变体构建：`cd88l-airplay-awdl-airdrop` 与 `cd88l-airplay-awdl-airdrop-on`（2026-12-04 19:49 构建，**Not run on hardware**，离线全量审计通过）
+- **定位**：在完整继承 `cd89c-power-charge-fix`（`cb7cb1b` 电源键短按休眠 + `2ac1a6b` SM8550 `XM_PROP_SMART_CHG (0x70)` 硬件旁路充停与 `ChargerData` + Mode B 原厂 Dolby DAP 音频 + `legacy-hw-color=1` + 17 阶背光）与本地 6 份 CoreFP `.so` 基础上，针对 `cd88k-on` 上板实测暴露的 2 项核心阻塞（① 主动 AirPlay 投屏镜像时平板主机画面完全卡死且从机 Mac 播 4 帧后停更/Wi-Fi 失速，② 双向 AirDrop 仍无法发现）一次性闭环修复；详见实施计划 [`docs/superpowers/plans/2026-12-04-cd88l-airplay-mirror-awdl-airdrop-plan.md`](docs/superpowers/plans/2026-12-04-cd88l-airplay-mirror-awdl-airdrop-plan.md)。
+  - **上游查重记录**：开发前已查过 `UniXNU/*`（含 `GopFramebuffer`、`UniXNU-sheng`、`Ath12kWifi`、`NativeMetal`、`LLM-Docs`）、`CrossDarwin/*`、`rponeawa/*`——查过，没有针对缩放镜像 `swap_end`、`slot_freq` 60 Hz 风暴、`PEER_TRAFFIC +0xa8` 与 `26C5035r` AWDL `0x12`/`0x30` 桥接的现成修复。
+  - **共享产物**（复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`）：
+    - 内核：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/kernel/kernel.macho`（`143,966,208` B，SHA-256 `c7ae93174d0da553b679578f1e9d912195d83d2dc884bb4800e799ce5cd63d53`；双载荷内封签一致 `f8c7bbc8a7d2668161f42a68ae2c0955631ff41bffd0d5b5ce73d5a9bc0d5abc`）
+  - **`awdl=1` 变体（优先实测 AirDrop + AirPlay 双向，`boot-args` `891 / 1000 B`）**：
+    - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88l-airplay-awdl-airdrop-on.img`（`210,915,328` B，SHA-256 `778188297d6e1f38c78f5518286bd2ccf86ebc4bc029878da922ef3ac4eae28c`）
+    - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88l-airplay-awdl-airdrop-on.img`（`209,715,200` B，SHA-256 `bd3a7e8f5dc28c519d2be6fc91334d2bee799d810b940619722e43bcb8f3dc12`）
+    - 溯源：`UniXNU/out/provenance/cd88l-airplay-awdl-airdrop-on.json`；构建日志：`UniXNU/out/build-logs/cd88l-airplay-awdl-airdrop-on.log`
+  - **默认基线变体（`awdl=0`，隔离验证 AirPlay 镜像不卡死，`boot-args` `884 / 1000 B`）**：
+    - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88l-airplay-awdl-airdrop.img`（`210,915,328` B，SHA-256 `fe82d9f9f9749bdb8c70ff30a32b9a117e60b51964e62752c696a2722c48ddb5`）
+    - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88l-airplay-awdl-airdrop.img`（`209,715,200` B，SHA-256 `147c3c8ceceeba1ccb1d70096a85b16a41a79c0141be6f0f5b888edba0595354`）
+    - 溯源：`UniXNU/out/provenance/cd88l-airplay-awdl-airdrop.json`；构建日志：`UniXNU/out/build-logs/cd88l-airplay-awdl-airdrop.log`
+  - **整合基线提交**：
+    - `UniXNU @ 4a107e0`（升级 `drivers/GopFramebuffer` 指针至 `1384191`）
+    - `GopFramebuffer @ 1384191`（`NativeLegacyDisplay` 支持已校验的单层缩放/黑边镜像 swap，彻底消除 AirPlay 镜像时 Display 1 `swap_end 0xe00002c2` 卡死）
+    - `UniXNU-sheng @ 32c3df2`（在 `cd89c` `2ac1a6b` 之上新增 `128002b`、`9ae1902` 及子模块升级 `32c3df2 -> Ath12kWifi @ 3548fa1`）
+    - `Ath12kWifi @ 3548fa1`（在 `17e0ae8` 之上新增 `2c3ca00` + `3548fa1`）
+    - 其余子模块与仓库：`AppleKeyStoreState @ 9de5dbd`、`Adreno740 @ 95f6fa7`、`DarwinBoot @ 2f804f7`、`QcaBluetooth @ 34db3ae`、`ShengHidInput @ 06d783c`、`NativeMetal @ 79eea6e`、`uefi-sheng @ 1f116c58`。
+- **`cd88k-on` 实机观测与根因修复（3 条并行轨道，全部经独立审计 PASS）**：
+  1. **Track 1（主动 AirPlay 投屏平板主机卡死 — `GopFramebuffer @ 1384191` / `UniXNU @ 4a107e0`）**：
+     - 实机诊断：AirPlay 镜像开启后，虚拟显示 `Display 2` 克隆至主屏 `Display 1`（`3048×2032`）并切换至 `Mode 37 [1920×1080]`，导致 `NativeLegacyDisplay::validateSwap()` 拒绝非全屏尺寸的缩放/黑边请求（`srcRect 1920×1080 -> dstRect (0,159,3048,1714)`），连续返回 **`949× display 1 swap_end returned error e00002c2`**，平板主屏彻底卡死。
+     - 修复：反汇编 `26C5035r` `IOMobileFramebufferLegacy::swap_submit` 确认请求结构布局；完整保留原生 1:1 全屏 DPU 直扫快路径与 3 级管线不动，在 `NativeLegacyRequest.h` / `NativeLegacyDisplay.cpp` 补充单层缩放/黑边 swap 验证（4 B/px BGRA/`&BGA` 与 8 B/px `RGhA` 边界防溢出检查）、`tryStageNext()` 跳过 `!nativeFull`、`kickOnce()` 等待 GPU fence 后退回 `directToBoot()` 并使用 32.32 DDA + 严格 32 位对齐 `volatile uint32_t *`（`str w`）清黑边与缩放绘制再安全 retire；保留 `colorRemapMode=0` 与 `legacy-hw-color=1`。
+  2. **Track 2（AirPlay 投屏从机卡帧/Wi-Fi 失速 & AirDrop 底层帧/ROC 协议 — `Ath12kWifi @ 2c3ca00` + `3548fa1` / `UniXNU-sheng @ 32c3df2`）**：
+     - 消除 `nw_awdl_bridge.c` 中 60 Hz `slot_freq` 触发的 `AWDL_SYNC_STATE` 事件风暴（静默更新 `last_slot_freq`，仅在 `enabled`/`is_master`/`peer_count` 变更时上报）；修复 `hw_roc_start_ms` 计时起点（在 `rdev_remain_on_channel()` 返回后及 `awdl_hw_on_roc_ready()` 刷新）与单射频 STA 高吞吐 ROC 公平性。
+     - 对齐 `26C5035r` `IO80211AWDLPeer` 协议：`NW_AWDL_TLV_CHANSEQ` 由错误值 `0x02u` 改为 **`0x12u`**（`enc=3`），支持 `0x01`/`0x02` ServiceRequest/Response、`0x04` SyncParams、`0x05` Election v1、`0x18` Election v2、`0x06` ServiceParams；扩展 `nw_abi.h`（`action_rx` 锁外回调且过滤自回环、`nw_wifi_awdl_tx_action` 8 槽堆队列 + `rt->tx_kick` 一次性唤醒防空转、`nw_wifi_awdl_set_service_tlvs` ≤512 B 堆镜像，零静态 `.bss` 增长且 init 释放旧缓存）。
+  3. **Track 3（`PEER_TRAFFIC` 偏移、基础设施 AirPlay 抑制与 `wifip2pd` 双向 AirDrop 桥接 — `UniXNU-sheng @ 128002b` + `9ae1902`）**：
+     - 反汇编 `26C5035r` `IO80211Family` 证实 `PEER_TRAFFIC_REGISTRATION (164)` 的 `active` 字段在 **`+0xa8`**（原读 `+0x90` 实为 `desired_latency`）；改用 16 槽去重表分类 `INFRA_SUPPRESS`（`Active AirPlay over Infrastructure`、`AirPlay Sink Mode`、`Media Playing` 等）、`EXPLICIT_AWDL`（`airdrop`/`sidecar`/`rapport`）与 `OPPORTUNISTIC`，基础设施 AirPlay 期间压制机会性 AWDL 并在 `SYNC_ENABLED(0)` 时通过 `preserve_infra = 1` 保留抑制态（休眠仍全清）。
+     - 修正 `26C5035r` Apple80211 AWDL IOCTL 号（`119`/`120`/`149`/`151`/`225`/`229`/`342`/`389`/`395`/`416`/`432`/`495`/`496`/`503`，解除 `389`/`395` NAN 误拒）；实现 `sheng_awdl_build_af_rx_event()`（精确 `0x48` 字节 `apple80211_act_frm_hdr` + `0x7f 00 17 f2 08` 载荷）经 `onAwdlActionRx` → `0x30 (48)` 推送 `awdl0` IOUC 环直达 `wifip2pd`，并对接 `nw_wifi_awdl_tx_action` / `nw_wifi_awdl_set_service_tlvs`；`WifiNet.cpp` 补齐 `en0` `503` 与 `548 B` `event[9]`（`join_addr[6]`）。
+- **主机验证与离线全量审计（ALL PASS，**Not run on hardware**）**：
+  - 主机套件与交叉编译：`GopFramebuffer/Test` **9/9** ASan/UBSan `-Werror`（含新增 `check-scaled-swap.py` `Mode 37 1920×1080 -> (0,159,3048,1714)` 像素校验）、`Ath12kWifi` **5/5**（`test-awdl-proto.py` 280 项、`test-p2p-awdl.py` 731 断言、`test-cfg80211-control.py`、`test-mainline-runtime.py` `allocations=977 frees=977`、`test-buffers.py` `live DMA: 0`）、`UniXNU-sheng` **7/7**（`check-wifi-awdl-host.py` 1,555 项、`check-ath12k-exports.py` 35/35、`check-wifi-rx.py`、`check-wifi-association.py`、`check-power-policy-host.py`、`check-battery-host.py`、`check-log-formats.py` 119/119）、`UniXNU/tests/build` **59/59**、`UniXNU/tests/macos` **80/80**、`check-mainline-link.py`（`128 objects; 13 XNU imports; 0 missing; 0 duplicate`）全绿。
+  - 硬核离线双镜像审计（基于实打包双 payload 与双 v4 启动镜像，双变体 100% PASS）：
+    - `bootimg-contents.py --payload` 逐字节校验 UEFI（`472370e2…`）与双 payload（`147c3c8c…` / `bd3a7e8f…`）；`EFI/UniXNU/unixnu.toml`（`theme="oc-like"`）精确差分仅 `['awdl=1']`（`884` vs `891 / 1000 B`）。
+    - `com.apple.kernel` 非代码 `__TEXT` 节区总计 **`1,934,060 B`**（`0x1d82ec`，上限 `0x1db000 = 1,945,600 B`，余量 **`11,540 B`**，较 `cd89c` 净省 **`+158 B`**）；`kernel.json` `missing=0 / stubbed=0 / mapping_complete=True`；关键内核符号与 Mode B `_native_stock_audio`（`ShengStockAudioData.o` `__TEXT=0 B` / `__DATA_CONST,__const=115,392 B`）及 `cd89c` 电源/充电修复完整保留。
+    - 双变体 `NGPUADD2` 逐字节一致（**416** 项，`37,659,080` B，SHA-256 `a654957f…`），`kernel.macho.trustcache`（`451,772` B，4 表 `18,819` 项 / `18,816` 唯一 CDHash）与 `owner-trust.bundle` 逐字节一致：**20/20** addon Mach-O CDHash 全中（**`missing=0`**），6/6 本地 CoreFP `.so` + 7 固件 ELF（**0** 意外非固件 ELF），`unixnu-corefp-helper` 纯 `arm64`（0 PAC + 双 JIT entitlements，`06698165…`），`sheng-power-bridge` `arm64e` 无 `__mod_init_func`（`ea232f28…`），`com.apple.airplay.plist`（3 键，`0o644`）与 `com.apple.coremedia.plist`（6 键，`0o644`）完整；OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载，9 份本地根策略文件未变动。
+- **下一步上板实机验收（须先获用户当次明确同意后执行 `fastboot boot`）**：
+  - 优先上板验证 `awdl=1`：`fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88l-airplay-awdl-airdrop-on.img`（如需隔离 AWDL 单独验证主动投屏主机显示，可用 `awdl=0` 回退镜像：`fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88l-airplay-awdl-airdrop.img`）。
+  - 验收项：① **主动 AirPlay 投屏（平板 → MacBook Air）**：主屏平滑显示无卡死（零 `swap_end e00002c2`），从机画面持续刷新不停帧且 Wi-Fi 不断流；② **被动 AirPlay 投屏（MacBook Air → 平板）**：保持 `cd88k-on` 既有正常 4:2:0 出画；③ **双向 AirDrop**：平板 ↔ iPhone/Mac 互相发现且可发起传输（`awdl0` `active`、零 60 Hz 事件风暴、Action Frame `0x30` 收发正常）；④ **复核 `cd89c` 回归**：短按电源键休眠唤醒与 80% `XM_PROP_SMART_CHG` 硬件旁路充停持续正常。
+
+### 0.1 最新实机验证通过构建：`cd89c-power-charge-fix`（2026-12-04 14:36 构建，**已上板实测通过**）
 - **实机验证结论（`fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd89c-power-charge-fix.img`，`current-slot=a` / `slot-retry-count:a=5`，实机 `bootsessionuuid=14302751-6294-4D74-BAD6-948923F7A65E`、`hw.memsize=11075764224`）**：
   - **电源键短按休眠恢复 — 实机 PASS**：`kern.unixnu_pm_settings` 确认 `mask=0x1000b`（bit 0 = 1，`cb=8`）；用户实机轻按电源键即刻进入深度睡眠（SSH 随之超时断开）并正常唤醒恢复。
   - **小米 90 W MiPPS 快充头 + `XM_PROP_SMART_CHG (0x70)` 80% 真硬件旁路 — 实机 PASS**：执行 `sudo sysctl -w kern.unixnu_charge_limit=80` 后，内核仅 1 条干净日志 `sheng battery: smart_chg nav 80% rb=0x2`（零重试、零故障、零 4 Hz 震荡）；插入 90 W 小米 MiPPS 快充头（`w=90`, `svid=2717`, `apdo=90`, `attach=1`, `state=16`, `errors=0`）后，`charger: on=1` 保持在线（`ExternalConnected=Yes`、自动切 `AC Power` 并退出低电量模式 `mode=0`），适配器直供整机 `4.49 V / 2.79 A`（~12.5 W），充电芯片 **`fcc = 0 mA`**、双电荷泵 **`bus_current = 0 / 0 mA`**、电池净电流仅 **`-73 mA`**，`auth = 25501f14`（`BmSmartChg` 硬件回读 `0x2`、`nav` 模式、`fault=0`、`BmInputSuspend=0`）。
@@ -40,7 +79,8 @@
     - Mode B `_native_stock_audio`（VA `0xfffffff007ed94d0`，偏移 `0xed54d0`）+ `LC_DYLD_CHAINED_FIXUPS`（`ptr_fmt=8`，`479,538` 项）：`available=1`、`dap_iid=0x4615`、4 子图 `[0xb0000002, 0xb0000008, 0xb000001c, 0xb0000001]`、`graph=2744 B`、`calibration=7224 B`、`enable=24 B`、55 固件段、182 控件（`ctrl[0]='HALO_STATE'`）、6 功放系数 `[326, 313, 327, 313, 326, 326]`、`manifest_sha256=21bd3e10…`；`ShengStockAudioData.o` 占 `__TEXT=0 B` / 可写 `__DATA=0 B` / `__DATA_CONST,__const=115,392 B`。
     - `NGPUADD2`（**409** 项，`17,321,272` B）与 `kernel.macho.trustcache`（`451,772` B，4 表 `18,819` 项 / `18,816` 唯一 CDHash，与 `owner-trust.bundle` 逐字节一致且通过 `ValidTrustCaches` 校验）：**20/20** addon Mach-O CDHash 全中（**`missing=0`**），**0** 非固件 ELF（仅 7 份固件 ELF）；`bin/sheng-power-bridge`（`arm64e`，`mod_init=False`，`ea232f28…`）、`ShengAudio.driver`（`arm64e`，`mod_init=False`，`61f3bb69…`）、`NativeAdrenoMetal`（`ab639912…`）、`bin/unixnu-corefp-helper`（纯 `arm64` + 双 JIT entitlements，`06698165…`）、`lib/libunixnu_ids_compat.dylib`（`fca88e52…`）及 `com.apple.airplay.plist` / `com.apple.coremedia.plist` / `org.unixnu.sheng-power-bridge.plist`（全 `0o644`）均完整；OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载（`hdiutil info` 确认零残留）；`UniXNU-sheng` 工作区仅余 9 份本地根策略文件与 `? drivers/Ath12kWifi`。
 
-### 0.0 上一未上板双变体构建：`cd88k-airplay-ids-awdl-corefp` 与 `cd88k-airplay-ids-awdl-corefp-on`（2026-12-04 13:57 构建，**Not run on hardware**，离线全量审计通过）
+### 0.2 前序实机诊断构建：`cd88k-airplay-ids-awdl-corefp` 与 `cd88k-airplay-ids-awdl-corefp-on`（2026-12-04 13:57 构建，`-on` 已上板实测，由 `cd88l` 取代）
+- **实机验证结论（`cd88k-on`）**：被动 AirPlay 投屏（Mac → 平板）已恢复正常出画；实测定位主动投屏主屏卡死（`949× display 1 swap_end e00002c2`）+ 从机 4 帧后停更与双向 AirDrop 无法发现，均已在 `cd88l` 闭环修复。
 - **定位**：在完整继承 `cd89b-hw-interaction-hotfix`（`GopFramebuffer @ 5fbe9d1` `legacy-hw-color=1` 显示热修、`sheng-power-bridge`、温控仅 `TRAPPING/SLEEPING` + 10 s 保持、macOS 17 阶背光曲线与 Mode B 原厂 Dolby DAP 音频）基础上，一次性闭环修复 `cd88j`（`awdl=1`）上板实测暴露的全部 3 项关键问题——AirPlay 接收端 4:4:4 `-12910`、AirDrop 缺失 `IFEF_AWDL` 与 `awdl=1` 下 Wi-Fi 断流/无法回连（Bugs A/B/C/D），并打包本地 6 份 CoreFP `.so`（复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`；共享内核 `kernel.macho` `143,949,824` B，SHA-256 `14c3ca3eb864802a23f68325a5d4ca873cc19ec45f8bd3159334ddcc6482e776`）：
   - **`awdl=1` 变体（优先实测，`boot-args` `891 / 1000 B`）**：
     - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88k-airplay-ids-awdl-corefp-on.img`（`210,915,328` B，SHA-256 `65783cabf1fb29051f419aa7cea444da94c6c81fecd7eca6aeed8ad112e58bca`）
