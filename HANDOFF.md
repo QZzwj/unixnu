@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-04 09:40
+更新时间：2026-12-04 10:50
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -10,7 +10,37 @@
 
 ## 当前状态与最近里程碑
 
-### 0. 最新本地整合构建：`cd88h-airplay-ids-awdl-corefp` 与 `cd88h-airplay-ids-awdl-corefp-on`（2026-12-04 09:40 构建，**Not run on hardware**，离线全量审计通过）
+### 0. 最新本地整合构建：`cd88i-airplay-ids-awdl-corefp` 与 `cd88i-airplay-ids-awdl-corefp-on`（2026-12-04 10:50 构建，**Not run on hardware**，离线全量审计通过）
+- **基于 `cd88h-airplay-ids-awdl-corefp-on` 实机排查一次性收口全部 3 条主线（复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`；新内核 `kernel.macho` `143,884,288` B，SHA-256 `c6fb32133eb5932f2a27fdb8415c3ed80b38cf315d4f673f1fdc78407bf9ca76`）**：
+  - **`awdl=1` 变体（优先实测，`boot-args` `891 / 1000 B`）**：
+    - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88i-airplay-ids-awdl-corefp-on.img`（`210,915,328` B，SHA-256 `d518bfec36a769f7c0e7a1a1d5ef279ffa2f4189b016754e87b8966a01ae2ee3`）
+    - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88i-airplay-ids-awdl-corefp-on.img`（`209,715,200` B，SHA-256 `ac605db7f7cea65b5a431dc724ec8e1547cc1c59c07a441a9cc09989f2189a42`）
+    - 溯源：`UniXNU/out/provenance/cd88i-airplay-ids-awdl-corefp-on.json`
+  - **默认基线（`awdl=0`，`boot-args` `884 / 1000 B`）**：
+    - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88i-airplay-ids-awdl-corefp.img`（`210,915,328` B，SHA-256 `5e8357ce444a7a33be78891eccd737af1dc6ef57d9237fe1edeaf1e50b8ae2e1`）
+    - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88i-airplay-ids-awdl-corefp.img`（`209,715,200` B，SHA-256 `7df36c1f9e84c21fa980a81346d49b36953a3eb0a73b3828b7bb9cd0811a82dd`）
+    - 溯源：`UniXNU/out/provenance/cd88i-airplay-ids-awdl-corefp.json`
+  - **整合基线提交**：`UniXNU @ 36228d8`（含 `22efaab` + `36228d8`）、`UniXNU-sheng @ 6e853e5`（含 `9e429a6` + `a1aadda` + `6e853e5`）、`Ath12kWifi @ 525840e`、`GopFramebuffer @ 3214cb4`、`NativeMetal @ 79eea6e`、`uefi-sheng @ 1f116c58`。
+- **上游核查**：查过 `gh search prs --owner UniXNU`（关键词 `receiverSupports444`、`AirPlay`、`useIOUCEventPipe`）与本地仓库，均无现成修复。
+- **相对 `cd88h` 新增 3 项精准修复（覆盖全部 3 条主线）**：
+  1. **主线 1 — AirPlay 投屏接收端 4:4:4 → 4:2:0 协商 + `QcomIris` 4 瓦片轻量并发会话（`UniXNU @ 36228d8` + `UniXNU-sheng @ 9e429a6`）**：
+     - 实机根因（`cd88h` 平板 `avconferenced` + 宿主机 `AirPlayXPCHelper` + `VtHost.cpp:2397`）：`AirPlayReceiver` 的 `APReceiverSystemInfoCopyDisplaysInfoForUserVersion` 调用 `APSSettingsGetIntWithDefault("receiverSupports444", 1)` 默认返回 `true`，导致宿主机 MacBook Air 协商 `HEVC_Main444_AutoLevel`（`'444f'` 4:4:4、4 路 `2204x368` 瓦片）；高通 SM8550 Iris VPU 仅支持 4:2:0（`VtHost.cpp:2397` 返回 `-12910` `kVTVideoDecoderUnsupportedDataFormatErr`），而 `VCPDec` 强制 `HW decoder only (SW:0)` 不回退软解，导致逐帧失败（`VideoPlayer_DecodeFrame failed 80040011`）。同时 `VtHost.cpp:151` 原 `HardDeviceSessions=3` 会在 4 瓦片并行投屏时每帧互逐。
+     - 修复：`UniXNU/scripts/build-boot-runtime.py` 在 `/Library/Preferences/com.apple.airplay.plist` 写入 `receiverSupports444=False`（`NGPUADD2` 开机自动覆写于 `launchd`/`cfprefsd` 启动前），使 Mac 发送端协商高通 Iris 原生硬解的 4:2:0 HEVC；`UniXNU-sheng/drivers/QcomIris/kernel/VtHost.cpp` 为 8-bit 轻量会话新增 12 Mpx 总像素预算下的 5 soft / 6 hard 并发上限（低于 `IrisMedia` `MaxSessions=8`，保留 10-bit / 多路 4K 原 2/3 上限不变）。
+  2. **主线 2 — `unixnu-corefp-helper` `MAP_JIT` + `allow-jit` entitlements 修复 `CODESIGNING / Invalid Page`（`UniXNU @ 22efaab`）**：
+     - 实机根因（`cd88h` 平板崩溃报告与内核日志）：trustcache 平台进程运行在 `CS_ENFORCEMENT` 下，匿名 `MAP_ANON` 页执行加载的 ELF `.init_array` 触发 `CODESIGNING / Invalid Page`（`SIGKILL`，`reason=3/0x2`）。
+     - 修复：`UniXNU/scripts/corefp-helper/elf_loader.c` 改用 `MAP_PRIVATE|MAP_ANON|MAP_JIT` 分配 ELF 映射（并在 `mprotect` 前显式保留 W^X 拒绝检查），`build.py` 为 `unixnu-corefp-helper` 签入 `com.apple.security.cs.allow-jit` 与 `com.apple.security.cs.allow-unsigned-executable-memory` entitlements 并自检。
+  3. **主线 3 — `awdl0` `IO80211` IOUC 共享内存事件通道 + `GATEWAY_ADDRESS (450)` SET（`UniXNU-sheng @ a1aadda` + `6e853e5`）**：
+     - 实机根因（`cd88h` 平板 `wifip2pd` 日志 + `IO80211.framework` 反汇编）：`wifip2pd` 的 `Apple80211RawP2PEventMonitoringInit` → `Apple80211EventMonitoringInitIOUC` 强制要求 selector `5`（`useIOUCEventPipe`）返回 `1`，无 `PF_SYSTEM` KEV 回退，导致 `AWDLInterface` 初始化报 `-3903`（`Operation Not Supported`）。
+     - 修复：新增独立头文件 `package/WifiAwdlIoucRing.h` 实现精确 48 B `IO80211` 环形事件头（`0x57` 有效 / `0x50` 尾部填充回绕 / 边界与未对齐 `read_offset` 防护）；在 `package/ShengEthernet.cpp` 对 `awdl0` 实现 selector `5` 返回 `1`（`en0` 保持 `0`）、selector `3` 分配 64 KiB `ringBuffer` + 1 页 `ringState` 并经 `clientMemoryForType(1/2)` 映射、selector `2` 保存 `OSAsyncReference64` 并以 `sendAsyncResult64WithOptions(..., kIOUserNotifyOptionCanDrop)` 唤醒、selector `4`/`clientClose`/`free` 清理退订与端口引用；`package/WifiAwdl.cpp` 的 `postAwdlEvent` 同步推送至 KEV 与 IOUC 通道；并在 `awdl=1` 时于 `en0` 接受 `APPLE80211_IOC_GATEWAY_ADDRESS (450)` SET 返回 `0`。
+- **主机验证与离线全量审计（ALL PASS，Not run on hardware）**：
+  - 主机测试：`UniXNU/tests/macos` **74/74 PASS**（含 `test_corefp_helper.py` 5/5 ASan/UBSan）、`UniXNU/tests/build` **59/59 PASS**（含 `test_airplay_sw_encoder_prefs.py` `receiverSupports444=False`）、`UniXNU-sheng` `check-wifi-awdl-host.py`（**1400 项检查** + 静态不变量）、`check-vmm-hide-policy-host.py`（`162/255 B`）、`check-vt-surface-cache-host.py`（含 4 瓦片 vs 4K/10-bit 会话预算 ASan/UBSan）全绿。
+  - 离线镜像审计（双镜像均通过）：`bootimg-contents.py` 逐字节校验 UEFI (`472370e2…`) 与 payload (`signature=0`)；`EFI/UniXNU/unixnu.toml` 核验 `awdl=0`/`awdl=1` 启动参数；`kernel.macho` 导出 `_sheng_ethernet_awdl_post_event`；`NGPUADD2`（**414** 项，`37,648,320` B）含 `com.apple.airplay.plist`（`0644`，`AVConfBasedMirroringSenderAllowAllDevices=False` + `receiverSupports444=False`）、纯 `arm64` 0 PAC 且带 `allow-jit` + `allow-unsigned-executable-memory` entitlements 的 `bin/unixnu-corefp-helper`（CDHash `066981656a44d9938bbc77fef727daa4e30d9ae1`）、6/6 逐字节吻合本地 `.cache/corefp/` 的 `.so`（含 `libc++_shared.so`）、**0** 意外非固件 ELF、**19/19** Mach-O CDHash 全量命中 `kernel.macho.trustcache`（`missing=0`，与 `owner-trust.bundle` `451,748` B 一致）；OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载。待用户同意后 `fastboot boot` 上板实测。
+
+### 0.0 上一实机验证构建：`cd88h-airplay-ids-awdl-corefp` 与 `cd88h-airplay-ids-awdl-corefp-on`（2026-12-04 09:40 构建，`-on` 变体已上板实测，由 `cd88i` 取代）
+- **实机验证结论（`boot-v4-payload.bigwin-cd88h-airplay-ids-awdl-corefp-on.img`，槽位 `a`）**：
+  - **主线 1（AirPlay 投屏接收）**：宿主机 MacBook Air 成功发现、配对、建链并推流音视频，但平板 `avconferenced` 因 `receiverSupports444` 默认 `true` 协商了 4:4:4 HEVC 触发 `VtHost` `-12910` 无法解码画面（已于 `cd88i` 修复）。
+  - **主线 2（CoreFP `.so` 落盘与 helper）**：本地 `.so` 已随 `NGPUADD2` 永久解压至平板 Data 卷 `/private/var/ngpu/lib/corefp/`（`0644`），定位 `unixnu-corefp-helper` 首次加载 ELF `.init_array` 触发 `CODESIGNING / Invalid Page`（已于 `cd88i` 以 `MAP_JIT` + entitlements 修复）。
+  - **主线 3（`wifip2pd` / `awdl0`）**：`setSelectedMedium(medium)` 生效，`wifip2pd` 识别 `en0`/`awdl0` 并实例化 `IO80211Driver[AWDL: awdl0]` / `AWDLInterface[awdl0]`，定位仅缺 `awdl0` IOUC Event Pipe 致 `-3903`（已于 `cd88i` 实现）。
 - **基于 `cd88g-airplay-ids-awdl-on` 实机排查定位的 `wifip2pd` 接口发现修复 + 按用户要求经 `UNIXNU_COREFP_LOCAL_DIR` 打包本地 5 份 CoreFP `.so`（仅本机测试镜像、绝不入 git/PR；复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`；新内核 `kernel.macho` `143,884,288` B，SHA-256 `d4821ed0c6eb2a152652b74630bfd0d72199daf8a383b0d8f4ebe17eb0dfad9b`；构建日志 `UniXNU/out/build-logs/cd88h-airplay-ids-awdl.log`）**：
   - **`awdl=1` 变体（优先实测，`boot-args` `891 / 1000 B`）**：
     - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88h-airplay-ids-awdl-corefp-on.img`（`210,915,328` B，SHA-256 `0676c04ec8d41d1339de8833b5dd638c469239486fb98b0720cb5de1767df995`）
