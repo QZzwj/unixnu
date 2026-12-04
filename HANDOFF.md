@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-04 11:50
+更新时间：2026-12-04 12:22
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -10,7 +10,51 @@
 
 ## 当前状态与最近里程碑
 
-### 0. 最新本地整合构建：`cd88j-airplay-ids-awdl-corefp` 与 `cd88j-airplay-ids-awdl-corefp-on`（2026-12-04 11:50 构建，**Not run on hardware**，离线全量审计通过）
+### 0. 最新本地整合构建：`cd89-hw-interaction`（2026-12-04 12:22 构建，**Not run on hardware**，离线全量审计通过）
+- **定位**：在 `cd88j`（含 AirPlay 4:2:0/软编/镜像修复、CoreFP `MAP_JIT` helper + IDS BAA 降级、`awdl0` IOUC Event Pipe + `P2P_DEVICE` 修复）与 Mode B 原厂 Dolby DAP + 6 功放 HALO DSP 基础上，一次性整合全部 5 条软硬件交互与电源/温控/外设主线（复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`；新内核 `kernel.macho` `143,949,824` B，SHA-256 `473d5306e6d9da71c7b97946bc1b78f9d9d2976f17bea44b66c22814f0b6e229`；构建日志 `UniXNU/out/build-logs/cd89-hw-interaction.log`）：
+  - **启动镜像（默认 `awdl=0`，`boot-args` `884 / 1000 B`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd89-hw-interaction.img`（`210,915,328` B，SHA-256 `a6cbed645259fb07e5075f7eff60e7d7741e0f47f7db0d1c152274c18693a618`）
+  - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd89-hw-interaction.img`（`209,715,200` B，SHA-256 `e07c1ac558c4e76635a42468efd750715978294fb14141473162d114087af816`）
+  - **溯源**：`UniXNU/out/provenance/cd89-hw-interaction.json`
+  - **整合基线提交**：
+    - `UniXNU/drivers/GopFramebuffer @ 83665e3`（`fix(display): gate hardware color matrix and gamma stubs for Night Shift`）
+    - `UniXNU @ 1c501c3`（`feat(macos): add sheng-power-bridge daemon and bump GopFramebuffer for Night Shift`）
+    - `UniXNU-sheng @ fb87d4a`（7 个原子提交：`d875213` 电源策略/0%黑屏背光/WillNotSleep/休眠钩子/sysctl、`e81e944` 电池AC防抖/健康度/可选80%充停、`5700221` 均衡LPM CPU/GPU/调度与多源温控闭环、`ec67817` 音频静音/HAL静音/键盘背光与Mic灯/前置绿灯/BT休眠/Wi-Fi省电/输入防息屏、`0dedefd` `sheng_screen_blanked` 静态链接定义、`fb87d4a` `BootDiagExport` 格式串与 DVFS/GPU/温控只读表迁入 `__DATA_CONST,__const` 释放 `+6,184 B` `__PRELINK_TEXT` 余量）
+    - 其余子模块与仓库：`Ath12kWifi @ 57f4d56`、`AppleKeyStoreState @ 9de5dbd`、`Adreno740 @ 95f6fa7`、`DarwinBoot @ 2f804f7`、`QcaBluetooth @ 34db3ae`、`ShengHidInput @ 06d783c`、`NativeMetal @ 79eea6e`、`uefi-sheng @ 1f116c58`。
+- **上游核查**：查过 `UniXNU/UniXNU-sheng` PR `#152`、`#164`、`#166`、`#167` 与 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`——`#164`（TouchDoze）、`#166`（充电认证）、`#167`（CpuFreq/LMh/AppsSmmuLock）均已 100% 存在于本地并补齐回归测试；`#152`（键盘盖防抖/认证断电重启/跨拔插持久 HID）已无损整合同时保留本地 MiAuth、`ShengTrackpadCover` 双设备与 `37189d5` 热启 GENI 恢复；其余 5 条主线无现成上游实现。
+- **相对 `cd88j` 新增内容（5 条主线 + Mode B 原厂音频 + `__PRELINK_TEXT` 余量加固）**：
+  1. **用户态电源桥接 & Night Shift 软着陆（`GopFramebuffer @ 83665e3` + `UniXNU @ 1c501c3`）**：
+     - 新增零轮询事件驱动 `sheng-power-bridge` LaunchDaemon（`arm64e`、`-Wl,-no_inits`，订阅 Darwin notify + `IOPS` + `SCPreferences` + `DISPATCH_SOURCE_TYPE_VNODE` 含原子重命名重挂，按当前 AC/Battery 电源解析 `LowPowerMode`/`HighPowerMode`/`PowerMode` 并写入 root-only `kern.unixnu_power_mode`），已打入 `NGPUADD2` 与 trustcache。
+     - `GopFramebuffer` 新增 boot-arg `legacy-hw-color`（默认 `0` 使 macOS `setGammaTable`/`swapSetColorMatrix` 返回 `kIOReturnUnsupported` 放行 GPU 着色器 Night Shift / ColorSync，`legacy-hw-color=1` 一键回退；保持 `colorRemapMode=0`）。
+  2. **内核电源策略控制器、0% 全黑背光、`WillNotSleep` 恢复与休眠静默框架（`UniXNU-sheng @ d875213`）**：
+     - `ShengPowerPolicy.{h,cpp}` 注册 `IOPMrootDomain` 6 项 `PMSetting`（`Sleep On Power Button` / `Wake On Clamshell Open` / `Wake On AC Change` / `Display Sleep Uses Dim` / `SilentRunning` / `ProModeControl`）；`BootDiagExport.c` 暴露 4 项 root-only RW sysctl（`kern.unixnu_power_mode` / `kern.unixnu_charge_limit` / `kern.unixnu_kb_backlight` / `kern.unixnu_led_mode`）与只读 `kern.unixnu_pm_settings`。
+     - `AppleARMBacklight.cpp` 将 macOS 最低亮度（`<= 15 nits` / F1）映射至硬件电平 `0`（完全黑屏，保持 `LminProduct = 15` 避免 CoreBrightness 除零），修复 `kIOMessageSystemWillNotSleep` 状态残留并叠加 LPM `-54` 档平滑降亮（不改动 `self->level`）。
+     - `ButtonProbe.cpp` 与 `ShengSleep.cpp` 分别遵循 `Sleep On Power Button` / `Wake On Clamshell Open`，睡眠时按序执行 `audio -> bt -> gpu -> cpufreq -> wifi_awdl` 静默钩子；`AppleKeyStoreState` 经审计确认保留 `9de5dbd` 不动。
+  3. **电池 AC 同步/防抖、健康度元数据与可选 80% 充停（`UniXNU-sheng @ e81e944`）**：
+     - `ShengBattmgr.{h,c}` 扩宽 `uint64_t` 有效掩码，新增慢速轮询 `BmHealth`/`BmSoh`、2×500 ms PD 瞬断防抖（UCSI 显式拔线立即生效）、500 mA SDP 净放电（`current_ma < -50`）置 `IsCharging=0`、以及默认关闭的可选 `BmInputSuspend (0x2a)` 滞回充停（`60..95%`，带回读校验与失败自动回退 `0`）。
+     - `ShengBattery.cpp` 开机首样本同步 `IOPMrootDomain` AC 状态，遵循 `Wake On AC Change`，发布 `AtWarnLevel`/`AdapterInfo`/`Serial("SHENG-BAT-0001")`/`BatteryHealth`/`MaximumCapacityPercent`/`BatteryData`，导出 `sheng_battery_charge_limit_refresh()`。
+  4. **均衡 LPM CPU/GPU/调度偏向、休眠静默与多源温控闭环（`UniXNU-sheng @ 5700221`）**：
+     - `CpuFreqProbe.cpp` + `patches/xnu-12377/sheng-cpu-sched-ccidx.patch`：LPM 下关 turbo、柔和 200 ms 60% HID boost、限频 Gold `<=1600 MHz` / X3 `<=1800 MHz`（保 E 核 `768 MHz`）、L3 自适应降档、MemBCM `<= Tier 1` 关 ACV，并置 `sheng_sched_low_power = 1` 让普通/后台线程优先走 A710/A715 而交互线程保留 X3；息屏与睡眠静默 `sheng_cpufreq_sleep_quiesce()` 降全核/L3 至最低安全档并释放 `AppsSmmuLock`。
+     - `GpuPowerProbe.cpp` + `GpuDcvsPolicy.h`：LPM 限 `L1..L5`（475 MHz）、息屏限 `L1..L3`、温控压至 `L1`（220 MHz），新增 `sheng_gpu_sleep_quiesce()` 与睡眠期 `heartbeat()` MMIO 门禁。
+     - `ThermalProbe.{h,cpp}` + `ThermalLevel.{h,cpp}`：融合 SoC TSENS、电池温度（`42/45/48/52 °C`）与充电器 `BmThermalLevel`（`8/12/15`），向 `IOPMrootDomain` 上报 `kIOPMThermalLevelWarningKey` 及持续过温 `kIOPMOverTemp`，导出 `sheng_thermal_pressure_level` 驱动 CPU/GPU 软降频。
+  5. **外设全栈补齐 + Mode B 原厂音频整合（`UniXNU-sheng @ ec67817` + `0dedefd` + `fb87d4a`）**：
+     - 音频：`ShengAudioPlugIn.c` 新增原生 `kAudioMuteControlClassID`（`kMute=7`，480 帧无爆音淡入淡出，共享位 `1u<<4`），`AudioProbe.cpp` 新增 `sheng_audio_sleep_quiesce()` 与 6 功放硬件静音/暂停，且经外部 `SHENG_STOCK_AUDIO_MANIFEST` 完整合入 Mode B Dolby DAP（`iid=0x4615`）+ 6 颗 CS35L43 HALO 固件与系数。
+     - 键盘与指示灯：`KeyboardProbe.cpp`/`KeyboardCover.cpp`/`Wn8030.h` 支持运行期键盘背光（`kern.unixnu_kb_backlight`）、30 s 无操作自动灭灯、麦克风联动键盘 Mic LED、250 ms 打字防误触与 PR `#152` 增强；新增 fail-closed 的 PM8550 SPMI v7 LPG+TRILED 前置绿色隐私指示灯驱动 `ShengLed.{h,cpp}`（`kern.unixnu_led_mode` `0=auto/1=off/2=on`）。
+     - 蓝牙 / Wi-Fi / 输入：`BluetoothProbe.cpp` 新增 `sheng_bt_sleep_quiesce()` 与休眠恢复；`WifiNet.cpp` 实现 `kPowerSave`（`0..2`、空闲 DMA 池裁剪、60 s 后台扫描节流，不断电 PCIe0/WCN）；键盘/触屏/HID 统一接入 3 s 限频 macOS `requestUserActive` 防息屏。
+- **主机验证与离线全量审计（ALL PASS，**Not run on hardware**）**：
+  - 主机全套单测与 XNU 12377 `arm64e` 交叉编译：`UniXNU/tests/macos` **80/80**、`UniXNU/tests/build` **59/59**、`GopFramebuffer/Test`（`check-color-matrix.py` + `check-console-handoff.py` + 6 项 C/C++ ASan/UBSan）、`UniXNU-sheng` 全部电源/背光/睡眠/电池/充电/CPUFreq/GPU/温控/LED/音频/键盘/触控/蓝牙/Wi-Fi 主机套件及 `check-log-formats.py`（117 条）全绿。
+  - 硬核离线镜像审计（基于实打包 `payload.cd89-hw-interaction.img` 与 `boot-v4-payload.bigwin-cd89-hw-interaction.img`）：
+    - `bootimg-contents.py` 逐字节校验 UEFI（`472370e2…`）与 payload（`e07c1ac5…`，`signature=0`）；`EFI/UniXNU/unixnu.toml` `boot-args` **`884 / 1000 B`**（`awdl=0`）。
+    - XNU `__TEXT` 节区总计 `1,933,971 B`（上限 `0x1db000 = 1,945,600 B`，余量充足）；9 项新增/关键符号（`_sheng_power_policy_probe`、`_sheng_led_probe`、`_sheng_cpufreq_sleep_quiesce`、`_sheng_gpu_sleep_quiesce`、`_sheng_audio_sleep_quiesce`、`_sheng_bt_sleep_quiesce`、`_sheng_sched_low_power`、`_sheng_battery_charge_limit_refresh`、`_native_stock_audio`）全量核验。
+    - Mode B `_native_stock_audio` 实测二进制 + `LC_DYLD_CHAINED_FIXUPS`（`DYLD_CHAINED_PTR_64_KERNEL_CACHE=8`，`479,535` 项）：`available=1`、`dap_iid=0x4615`、4 子图、`graph=2744 B`、`calibration=7224 B`、55 固件段、182 控件（`ctrl[0]='HALO_STATE'`）、6 功放系数 `[326, 313, 327, 313, 326, 326]`、`ShengStockAudioData.o` 占 `__TEXT=0 B` / 可写 `__DATA=0 B` / `__DATA_CONST,__const=115,392 B`。
+    - `NGPUADD2`（**409** 项，`17,321,272` B）与 `kernel.macho.trustcache`（`451,772` B，4 表 `18,816` 条 CDHash，与 `owner-trust.bundle` 逐字节一致）：**20/20** addon Mach-O CDHash 全中（**`missing=0`**），**0** 非固件 ELF（仅 7 份固件 ELF）；确认 `bin/sheng-power-bridge`（`57,488 B`，`arm64e`，`-Wl,-no_inits`，CDHash `ea232f28…`）+ `Library/LaunchDaemons/org.unixnu.sheng-power-bridge.plist`（`0o644`）、新版 `ShengAudio.driver`（`70,608 B`，CDHash `61f3bb69…`）、`NativeAdrenoMetal`（`ab639912…`）、`bin/unixnu-corefp-helper`（纯 `arm64` + 双 JIT entitlements，`06698165…`）、`lib/libunixnu_ids_compat.dylib`（`arm64e` `-Wl,-no_inits`，`fca88e52…`）、`com.apple.airplay.plist`（`receiverSupports444=False`）与 `com.apple.coremedia.plist` 完整；OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载。
+- **待上板实机验收清单（须先获用户当次同意后 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd89-hw-interaction.img`）**：
+  1. **电源模式与 `sheng-power-bridge`**：确认 `launchctl list org.unixnu.sheng-power-bridge` 常驻且空闲 CPU ~0%；系统设置切换低电量模式时 `sysctl kern.unixnu_power_mode kern.unixnu_pm_settings` 实时同步 `0 <-> 1`。
+  2. **背光与夜览**：F1 / 亮度滑块拉到最低时屏幕完全熄灭（黑屏）；拉高一格即恢复可见；开启 Night Shift 色温正常变暖（如需回退支持 `legacy-hw-color=1`）。
+  3. **电池与充电**：开机拔插充电器无假闪烁，拔插 500 mA USB-A 净放电时不误报充电；系统信息显示电池健康度与最大容量；可选测试 `sudo sysctl -w kern.unixnu_charge_limit=80` 充停及拔线清零恢复（默认 `0` 关闭）。
+  4. **休眠/唤醒与外设静默**：验证电源键单击与合盖唤醒遵循 `pmset`；进软件睡眠时无功放爆音、唤醒后音频/BT/Wi-Fi/背光/键盘全部正常恢复。
+  5. **音频静音、键盘背光、前置隐私灯与温控**：测试系统静音键（原生 HAL mute）与 Mode B Dolby DAP 听感；测试 `sudo sysctl -w kern.unixnu_kb_backlight=50` 及 30 s 自动灭灯、开麦联动键盘 Mic LED 与前置绿色隐私灯（`kern.unixnu_led_mode`）；验证 LPM 下高负载 CPU/GPU 频点与温度表现。
+
+### 0.0 上一未上板整合构建：`cd88j-airplay-ids-awdl-corefp` 与 `cd88j-airplay-ids-awdl-corefp-on`（2026-12-04 11:50 构建，**Not run on hardware**，离线全量审计通过，由 `cd89-hw-interaction` 继承并扩展）
 - **在 `cd88i` 实机验证基础上补齐 `P2P_DEVICE` `cfg80211` 注册修复（独立干净只读克隆构建，零干扰主工作区并发修改；复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`；新内核 `kernel.macho` `143,884,288` B，SHA-256 `bdf62a0130d9c7fb8039745f7cb5ca38c24c1680aba6957c380c3e579a3383b8`）**：
   - **`awdl=1` 变体（优先实测，`boot-args` `891 / 1000 B`）**：
     - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88j-airplay-ids-awdl-corefp-on.img`（`210,915,328` B，SHA-256 `6997ddcb649985f384d210c6b9b5772ed6d5d7e0e336eff7ef70a340e98bccf5`）
@@ -290,10 +334,10 @@
 
 | 类别 | 路径 | 保留内容 |
 |---|---|---|
-| v4 启动镜像（内置 SSD） | `UniXNU/out/flash/` | `cd88e-airplay-ids-awdl`（默认 `awdl=0`，最新整合未上板）、`cd88e-airplay-ids-awdl-on`（`awdl=1` 变体，最新整合未上板）、`cd88f-dolby-audio`（Mode B 原厂 Dolby DAP + 6 功放 HALO 独立构建，未上板）、`cd88e-airplay-clone-fix`、`cd88d-wifi-bpf-airplay-sw`、`cd88c-wifi-corefp-awdl`、`cd88b-airplay-lockscreen`、`cd88-airplay-lockscreen`、`cd87b-ids-airplay`、`cd87-ids-airplay`、`cd86b-lockscreen`、`cd86-features`、`cd85-sched-perf`、`cd84-2077` |
+| v4 启动镜像（内置 SSD） | `UniXNU/out/flash/` | `cd89-hw-interaction`（最新整合未上板，含 5 条软硬件交互主线 + Mode B 原厂 Dolby DAP/HALO 音频）、`cd88j-airplay-ids-awdl-corefp{,-on}`、`cd88i-airplay-ids-awdl-corefp{,-on}`、`cd88h-airplay-ids-awdl-corefp{,-on}`、`cd88g-airplay-ids-awdl{,-on}`、`cd88f-dolby-audio`、`cd88e-airplay-ids-awdl{,-on}`、`cd88e-airplay-clone-fix`、`cd88d-wifi-bpf-airplay-sw`、`cd88c-wifi-corefp-awdl`、`cd88b-airplay-lockscreen`、`cd88-airplay-lockscreen`、`cd87b-ids-airplay`、`cd87-ids-airplay`、`cd86b-lockscreen`、`cd86-features`、`cd85-sched-perf`、`cd84-2077` |
 | 实机取证日志（内置 SSD） | `UniXNU/out/boot-logs/` | `cd83b-*`、`cd83c-*`、`cd84-*`（近期 2077 与内存取证） |
 | 溯源与构建日志（内置 SSD） | `UniXNU/out/{provenance,build-logs,nm-perf,ssh}/` | 全量 JSON 溯源、构建日志、性能报告、平板 SSH 密钥（`0700`/`0600`） |
-| 外置载荷（`/Volumes/UniXNUBuild`） | `.../sheng_macos/payload/` | `payload.img`、`payload.json`、`payload.cd88e-airplay-ids-awdl.{img,json}`、`payload.cd88e-airplay-ids-awdl-on.{img,json}`、`payload.cd88f-dolby-audio.img`、`payload.cd88e-airplay-clone-fix.{img,json}`、`payload.cd88d-wifi-bpf-airplay-sw.{img,json}`、`payload.cd88c-wifi-corefp-awdl.{img,json}`、`payload.cd88b-airplay-lockscreen.img`、`payload.cd85-sched-perf.{img,json}`、`payload.cd84-2077.img` |
+| 外置载荷（`/Volumes/UniXNUBuild`） | `.../sheng_macos/payload/` | `payload.img`、`payload.json`、`payload.cd89-hw-interaction.{img,json}`、`payload.cd88j-airplay-ids-awdl-corefp{,-on}.img`、`payload.cd88i-airplay-ids-awdl-corefp{,-on}.img`、`payload.cd88h-airplay-ids-awdl-corefp{,-on}.img`、`payload.cd88g-airplay-ids-awdl{,-on}.img`、`payload.cd88f-dolby-audio.img`、`payload.cd88e-airplay-ids-awdl{,-on}.{img,json}`、`payload.cd88e-airplay-clone-fix.{img,json}`、`payload.cd88d-wifi-bpf-airplay-sw.{img,json}`、`payload.cd88c-wifi-corefp-awdl.{img,json}`、`payload.cd88b-airplay-lockscreen.img`、`payload.cd85-sched-perf.{img,json}`、`payload.cd84-2077.img` |
 | 外置内核（`/Volumes/UniXNUBuild`） | `.../sheng_macos/kernel/` | `kernel.{macho,json,map.json}`、`kernel.macho.cd83-ba8220ff` |
 | 外置 UEFI 固件（`/Volumes/UniXNUBuild`） | `.../sheng_macos/boot/` | `10.32 GiB` 验证版 `SILICIUM_UEFI.m60-12g-v2.fd` + `boot-bigwin-m60-12g-v2.img` + `boot.json`；兜底基线 `SILICIUM_UEFI.f7dff3b5.fd` + `boot-bigwin.img` |
 | 增量构建缓存 | 内置 `UniXNU/{build,.cache}` + 外置 `.../sheng_macos/tree/` | `NativeMetal` 必需的 `mesa-work` / `mesa-tu-macos27` / `mesa-compiler-host` / `native-metal-air-seed-macos27` / `native-metal-v2-work` 与 `tree/build/xnu`（所有 `m2v` 遗留产物已移除） |
@@ -307,8 +351,8 @@
 
 | 目录 | 活跃分支 | 当前提交 | 说明 |
 |---|---|---|---|
-| `UniXNU/` | `main` | `76e7f3e` | 含 `76e7f3e`（`unixnu-corefp-helper` `0666` socket/自动建目录/确定性设备 ID/ADI+FPDI+SAP 完整 IPC 与 `libunixnu_ids_compat.dylib` 无 SEP BAA 降级 + helper 探针）、`2e0a551`（6 项实机验证 AirPlay 30 fps 软编 prefs + `GopFramebuffer @ 3214cb4`）、`0085c7a`、`385c713`、`00a833d`（`awdl=1` 放行 `wifip2pd`）、`Adreno740` `95f6fa7`、`DarwinBoot` `2f804f7`、`AppleKeyStoreState` `9de5dbd` 等子模块 |
-| `UniXNU-sheng/` | `main` | `298783a` | 含 `298783a`（Mode B 原厂音频生成表与 182 控制名全入 `__DATA_CONST,__const`，消除 `__PRELINK_TEXT` 溢出与可写 `__DATA` 占用 + 节区守护测试）、`05dd220`（M-C3 `awdl0` `"AirLink"` 角色、`en0` `CAP_AWDL`/虚接口创建、macOS 27 IOCTL/事件对齐与 `Ath12kWifi @ 525840e` 实时 AWDL 收发/CN 社交信道）、`abdad6d`（`vmm-hide` 追加 `,ControlCenter` 启用 AirPlay 接收端）、`c166dd6`（`QuartzCore` `5dfde50` `text_fixups` 修复镜像从屏冻结）、`fff060f`（RX `bpf_tap_in`）、`9810860`（Focus Pen + `ShengHidInput @ 06d783c`）、`QcaBluetooth` `34db3ae`、`ff5a226`、`37189d5`、`ce9a5cc`、`eef7a5a`、`d5859c3`；**工作区有 9 个未提交的本机根卷策略文件（绝不提交）** |
+| `UniXNU/` | `main` | `1c501c3` | 含 `1c501c3`（事件驱动 `sheng-power-bridge` LaunchDaemon、`NGPUADD2`/trustcache 集成与 `GopFramebuffer @ 83665e3` Night Shift 门控）、`36228d8`（AirPlay `receiverSupports444=False`）、`22efaab`（`unixnu-corefp-helper` `MAP_JIT` + entitlements）、`05ccfed`（`FTAuthKitManager` 剥离 `akd` BAA 头）、`76e7f3e`、`2e0a551`、`Adreno740` `95f6fa7`、`DarwinBoot` `2f804f7`、`AppleKeyStoreState` `9de5dbd` 等子模块 |
+| `UniXNU-sheng/` | `main` | `fb87d4a` | 含 `fb87d4a`（`BootDiagExport` 与 DVFS/GPU/温控只读表迁入 `__DATA_CONST,__const` 释放 `+6,184 B` `__PRELINK_TEXT`）、`0dedefd`（`sheng_screen_blanked` 静态链接定义）、`ec67817`（音频休眠/HAL 原生静音、键盘背光/Mic LED/`#152`、前置绿灯 `ShengLed`、BT 休眠、Wi-Fi `kPowerSave`、输入防息屏）、`5700221`（均衡 LPM CPU/GPU/`sched_prim.c` 调度偏向、休眠静默、多源温控闭环）、`e81e944`（电池 AC 同步/防抖、健康度与可选 80% 充停）、`d875213`（电源策略、0% 黑屏背光、`WillNotSleep`、休眠钩子、sysctl）、`416baf2`（`Ath12kWifi @ 57f4d56` `P2P_DEVICE` wdev 修复）、`6e853e5`/`a1aadda`（`awdl0` IOUC Event Pipe）、`9e429a6`（`QcomIris` 4 瓦片预算）、`298783a`（Mode B 原厂音频 `__DATA_CONST` 修复）、`QcaBluetooth` `34db3ae`、`ShengHidInput` `06d783c`；**工作区有 9 个未提交的本机根卷策略文件（绝不提交）** |
 | `UniXNU-sm8550-common/` | `main` | `2dc650c` | 与上游一致（0/0） |
 | `uefi-sheng/` | `sheng` | `1f116c58` | 含 12 GiB ABL 动态内存图与 9 GiB 窗口上限，53 个子模块对齐 |
 | `NativeMetal/` | `local/integration-20261202-2077` | `79eea6e` | 基于 `upstream/2077` 叠 A740/CP2077 + AirPlay `air.abs_diff`/quadgroup/RO↔RW shadow fallback + 回收 `IOSurfaceID`/自冲突加固；`./unixnu` 默认直接读取 `../NativeMetal` |
