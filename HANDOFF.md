@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-04 10:50
+更新时间：2026-12-04 11:50
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -10,7 +10,28 @@
 
 ## 当前状态与最近里程碑
 
-### 0. 最新本地整合构建：`cd88i-airplay-ids-awdl-corefp` 与 `cd88i-airplay-ids-awdl-corefp-on`（2026-12-04 10:50 构建，**Not run on hardware**，离线全量审计通过）
+### 0. 最新本地整合构建：`cd88j-airplay-ids-awdl-corefp` 与 `cd88j-airplay-ids-awdl-corefp-on`（2026-12-04 11:50 构建，**Not run on hardware**，离线全量审计通过）
+- **在 `cd88i` 实机验证基础上补齐 `P2P_DEVICE` `cfg80211` 注册修复（独立干净只读克隆构建，零干扰主工作区并发修改；复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`；新内核 `kernel.macho` `143,884,288` B，SHA-256 `bdf62a0130d9c7fb8039745f7cb5ca38c24c1680aba6957c380c3e579a3383b8`）**：
+  - **`awdl=1` 变体（优先实测，`boot-args` `891 / 1000 B`）**：
+    - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88j-airplay-ids-awdl-corefp-on.img`（`210,915,328` B，SHA-256 `6997ddcb649985f384d210c6b9b5772ed6d5d7e0e336eff7ef70a340e98bccf5`）
+    - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88j-airplay-ids-awdl-corefp-on.img`（`209,715,200` B，SHA-256 `498d6597ec3a0c4a9a7bdfd43ec00f629448899e5b581dbd2efbce36c2245981`）
+    - 溯源：`UniXNU/out/provenance/cd88j-airplay-ids-awdl-corefp-on.json`
+  - **默认基线（`awdl=0`，`boot-args` `884 / 1000 B`）**：
+    - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88j-airplay-ids-awdl-corefp.img`（`210,915,328` B，SHA-256 `4049e6e8eca6744ce324c5291c910d06efc81f3eae490643d9d717c17cbf89bc`）
+    - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88j-airplay-ids-awdl-corefp.img`（`209,715,200` B，SHA-256 `e186897902a1a48156b36833e9a551f65ce6e2c72c80d4a21b8ed5b4a03c3add`）
+    - 溯源：`UniXNU/out/provenance/cd88j-airplay-ids-awdl-corefp.json`
+  - **整合基线提交**：`UniXNU @ 36228d8`、`UniXNU-sheng @ 416baf2`、`Ath12kWifi @ 57f4d56`、`GopFramebuffer @ 3214cb4`、`NativeMetal @ 79eea6e`、`uefi-sheng @ 1f116c58`。
+- **相对 `cd88i` 新增 1 项精准修复**：
+  - **`Ath12kWifi @ 57f4d56`（`UniXNU-sheng @ 416baf2`）**：`cd88i-on` 实机 `kern.unixnu_prev_log` 符号化精确命中 `_nwk_cfg80211_rx_mgmt_ext+0xd0`（`far=0x20`，`wdev->mgmt_registrations.next == NULL`）：`awdl0` IOUC Event Pipe 使 `wifip2pd` 首次成功激活 WCN7850 AWDL ROC 并收到周边 Apple 设备空中管理帧，但 `src/nw_awdl_bridge.c` 创建无 `net_device` 的 `NL80211_IFTYPE_P2P_DEVICE` 后未按 Linux 主线 `nl80211_new_interface()` 调 `cfg80211_init_wdev(wdev)` 与 `cfg80211_register_wdev(rdev, wdev)`。补齐初始化/注册、`wdev->is_running = true` + `rdev->opencount++` 与 `cfg80211_stop_p2p_device(rdev, rt->p2p_wdev)` 清理，并在 `tools/test-awdl-proto.py` 增补静态不变量守护。
+- **主机验证与离线全量审计（ALL PASS，Not run on hardware）**：
+  - 主机测试：`Ath12kWifi` `test-awdl-proto.py`（213 项 + P2P_DEVICE 不变量）、`test-p2p-awdl.py`（683 断言）、`test-mainline-runtime.py`（`allocations=582 frees=582`）全绿。
+  - 离线镜像审计（双镜像均通过）：`bootimg-contents.py` 逐字节校验 UEFI 与 payload；确认 `nw_awdl_bridge.o` 导入 `_nwk_cfg80211_init_wdev`/`_nwk_cfg80211_register_wdev`/`_nwk_cfg80211_stop_p2p_device`；`NGPUADD2`（**414** 项，`37,648,112` B）含 `com.apple.airplay.plist`（`receiverSupports444=False`）、`bin/unixnu-corefp-helper`（纯 `arm64` 0 PAC + 双 JIT entitlements）、6/6 `.so` 校验通过、**19/19** CDHash 全中 trustcache（`missing=0`）、OS DMG 已卸载。待用户同意后 `fastboot boot` 上板实测。
+
+### 0.0 上一实机验证构建：`cd88i-airplay-ids-awdl-corefp` 与 `cd88i-airplay-ids-awdl-corefp-on`（2026-12-04 10:50 构建，双变体已上板实测，由 `cd88j` 取代）
+- **实机验证结论**：
+  - **主线 2（`unixnu-corefp-helper` `MAP_JIT` + entitlements）— 实机 PASS（彻底闭环）**：`cd88i`（`awdl=0`）上板实测 `unixnu-corefp-helper` 常驻存活、零新增 `CODESIGNING / Invalid Page` 崩溃报告，`/private/var/run/unixnu-corefp-helper.sock`（`0666`）`STATUS` IPC 返回 `status=0`、`"state":"ready"`、`"arch":"arm64"`、`"lib_loaded":true`、`"device_id_source":"iokit"`，全部 9 项 Apple 模块（`corefp_core`/`sap`/`sap_prime`/`adi`/`adi_prov`/`adi_otp`/`fpdi`/`fpdi_lifecycle`/`kd_fps`）全为 `true`。
+  - **主线 1（AirPlay `receiverSupports444=0`）— 配置实机就位**：`/Library/Preferences/com.apple.airplay` 实机生效 `receiverSupports444 = 0`，`ControlCenter` 正常监听 `TCP *:7000`；待投屏画面端到端实测。
+  - **主线 3（`awdl0` IOUC Event Pipe）— 事件通道实机通过、定位 `P2P_DEVICE` `cfg80211_init_wdev` 缺失（已于 `cd88j` 修复）**：`cd88i-on` 上 `wifip2pd` 成功通过 `AWDLInterface` 初始化并拉起 `awdl0` DAD 与 WCN7850 AWDL ROC，收到首帧空中管理帧时在 `_nwk_cfg80211_rx_mgmt_ext+0xd0` 命中 `wdev->mgmt_registrations.next == NULL`（经 `kern.unixnu_prev_log` 符号化精确锁定并已于 `cd88j` 修复）。
 - **基于 `cd88h-airplay-ids-awdl-corefp-on` 实机排查一次性收口全部 3 条主线（复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`；新内核 `kernel.macho` `143,884,288` B，SHA-256 `c6fb32133eb5932f2a27fdb8415c3ed80b38cf315d4f673f1fdc78407bf9ca76`）**：
   - **`awdl=1` 变体（优先实测，`boot-args` `891 / 1000 B`）**：
     - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88i-airplay-ids-awdl-corefp-on.img`（`210,915,328` B，SHA-256 `d518bfec36a769f7c0e7a1a1d5ef279ffa2f4189b016754e87b8966a01ae2ee3`）
