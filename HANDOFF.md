@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-04 08:16
+更新时间：2026-12-04 08:33
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -39,6 +39,21 @@
   - `bootimg-contents.py` 核验双 v4 镜像（`signature=0`，UEFI 与 payload SHA-256 逐字节匹配）；`boot-args` 默认 **`884 / 1000 B`**（无 `awdl=1`）、`-on` 变体 **`891 / 1000 B`**（含 `awdl=1`）。
   - `check-mainline-link.py`：`128 objects; 13 XNU imports; 0 missing imports; 0 duplicate definitions`；`WifiNet.o` 与 `WifiAwdl.o` 均仅引 `_bpf_tap_in`；`kernel.macho` 含全部 11 项关键导出符号与全部 12 项特性串（含 `rapportd,ControlCenter`、`AirLink`、`IO80211VirtualInterfaceRole`、`awdl: country synced to %c%c (master_ch=%u)` 等）。
   - 双载荷 `NGPUADD2`（**407** 项，`17,307,640` B）与 `owner-trust.bundle`（`451,748` B，与 `kernel.macho.trustcache` 逐字节一致）：**0** 个非固件 ELF（零专有 `.so` 入镜像）；全部 **19/19** addon Mach-O CDHash 在 trustcache 内（**`missing=0`**），含新版 `bin/unixnu-corefp-helper`（`129,808` B，纯 `arm64` 0 PAC，`f357d576…`）、新版 `lib/libunixnu_ids_compat.dylib`（`102,256` B，`arm64e` `-Wl,-no_inits`，`80240196…`）、`NativeAdrenoMetal`（`ab639912…`）、`libunixnu_music_bridge.dylib`（`32f02dc0…`）、`sheng-fp-login-policy`（`554a4579…`）、`xiaomi-pen-status`（`9c061e59…`）；`com.apple.airplay.plist`/`com.apple.coremedia.plist`（`0644`）与 `fingerprint/bootstrap.sh`（`4,399` B）完整；OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载。待用户同意后上板实测。
+
+### 0.1 原厂 Dolby DAP + 6 功放 HALO DSP（Mode B）：`cd88f-dolby-audio` 独立构建与 `UniXNU-sheng @ 298783a` 修复（2026-12-04，**Not run on hardware**，离线全量审计通过）
+- **镜像产物（复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…`；构建基于 `UniXNU @ 2e0a551` + `UniXNU-sheng @ c166dd6` 叠加 `298783a` 修复 + `NativeMetal @ 79eea6e` + `uefi-sheng @ 1f116c58`，不含更晚合入的 `76e7f3e`/`05dd220`）**：
+  - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88f-dolby-audio.img`（`210,915,328` B，SHA-256 `3964304dd321b680cabf729d64c724a4494d7166b62800b570b440d70cb338b1`）
+  - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88f-dolby-audio.img`（`209,715,200` B，SHA-256 `5081e6d3b136c60c53550dc168a43d01f571c6fd3935b813ec7df8cdeb32dad7`）
+  - 构建期内核：`kernel.macho`（`143,917,056` B，SHA-256 `eef55701f1ab5909f371e1a30feb84bb24670298a3bb3e33dff4260b6c10e242`，已完整打入上述独立载荷与 v4 镜像）
+  - 溯源：`UniXNU/out/provenance/cd88f-dolby-audio.json`
+- **原厂音频资产提取（严格位于仓库外，零专有文件入 git）**：
+  - 从本地官方线刷包 `OS3.0.305.0.WNXMIXM` 的 `super.img`（`odm_a.img` EROFS）提取并逐字节校验全部 10 个文件至 `/Volumes/UniXNUBuild/stock-audio-sheng/` 并生成清单 `manifest.json`（SHA-256 `21bd3e10d0247534…`）：`Forte_acdb_cal.acdb`（`2,804,834` B）、`resourcemanager_kalama_mtp.xml`（`114,803` B）、`mixer_paths_overlay_static.xml`（`30,823` B，小米真实 6× CS35L43 混音表，非高通公版 `mixer_paths_kalama_mtp.xml`）、`cs35l43-dsp1-spk-prot.wmfw`（`38,564` B）与 6 份 per-amp WMDR 系数（`TRL/TLH/TLL/BLH/BLL/BRL`）。
+- **核心修复已合入 `UniXNU-sheng @ 298783a`（临时工作树 `UniXNU-sheng-build-dolby/` 已清理）**：
+  - 上游核查：查过 `UniXNU/UniXNU-sheng` `main`（`bd3fa3c`）及 `gh search prs --owner UniXNU`（`prepare-sheng-stock-audio`、`DATA_CONST`），无现成修复。
+  - 根因与修复：原 `scripts/prepare-sheng-stock-audio.py` 仅将 `stock_bytes_*` 标入 `__DATA_CONST,__const`，导致 182 条控制名字符串落入 `__TEXT,__cstring`（`2,320` B）并触发 macOS 27 `XnuPrelink` `__PRELINK_TEXT` 溢出 `224` B，同时 67.6 KiB 含指针只读元数据表落入可写 `__DATA,__const`。`298783a` 将去重后的 `stock_str_*` 及 `stock_firmware` / `stock_{TRL..BRL}` / `stock_controls` / `stock_subgraphs` / `native_stock_audio` 全部放入 `__DATA_CONST,__const`，使 `ShengStockAudioData.o` 对 `__TEXT` 与可写 `__DATA` 的增量均降为 **`0 B`**（`__DATA_CONST,__const = 115,392 B`），并在 `scripts/check-stock-build-host.py` 补充生成源码注解与 Darwin `size -m` 节区回归守护。
+  - **主机验证（ALL PASS，Not run on hardware）**：`check-stock-import-host.py`（16/16）、`check-stock-build-host.py`（空描述符 + 锁定 manifest + 节区守护双 PASS）、`check-audio-stock-host.py`（321 + 59,547）、`check-audio-lifecycle-host.py`（25,264）、`check-audio-enhancement-host.py` 全绿。
+- **离线全量审计（PASS）**：
+  - 直接解析 `cd88f-dolby-audio` 内核 `_native_stock_audio`（`__DATA_CONST`）与 chained fixups：`available=1`、4 子图 `[0xb0000002, 0xb0000008, 0xb000001c, 0xb0000001]`、29 模块（`graph_bytes=2744`）、162 校准块（`calibration_bytes=7224`）、Dolby DAP `iid=0x4615`（7 个防抽吸动态 PID `0x10738/0x1073c/0x1073d/0x108e5..0x108e8` 全部 `1 -> 0`，保留原厂静态调音与 Virtual Bass `vbon`）、`48 kHz / 24-bit / 4-ch TDM`（`6.144 MHz BCLK`）、55 固件段 / 182 控件 / 6 功放系数 `326/313/327/313/326/326`、全部指针 rebase 校验通过；`boot-args` `884 / 1000 B`、`NGPUADD2` 407 项、**19/19** addon Mach-O CDHash 命中 trustcache（`missing=0`）、0 非固件 ELF、OS DMG 已卸载。后续在 `UniXNU-sheng @ 298783a+` 直接带 `SHENG_STOCK_AUDIO_MANIFEST=/Volumes/UniXNUBuild/stock-audio-sheng/manifest.json` 构建即可将 Mode B 与 `cd88e-airplay-ids-awdl` 合并打包。
 
 ### 0a. 上一未上板构建：`cd88e-airplay-clone-fix`（2026-12-04 00:22 构建，已被 `cd88e-airplay-ids-awdl` 超集取代）
 - **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88e-airplay-clone-fix.img`（`210,915,328` B，SHA-256 `9015ab55b0119d1e110ab7eb98020a785a95542f59b4f909bf0d32162abf4541`；复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b4…`；新内核 `kernel.macho` `143,884,288` B，SHA-256 `6f157b04a98443216250697f6fd52b33c402d12e9a1e1effbdb3b59eb21d1513`；载荷 `payload.cd88e-airplay-clone-fix.img` `209,715,200` B，SHA-256 `d65f993c349db659de91a7773e2196ff177325c061b8315c15833440c6bbaaa2`；溯源 `UniXNU/out/provenance/cd88e-airplay-clone-fix.json`；默认 `awdl=0`）。
@@ -180,14 +195,14 @@
 
 | 类别 | 路径 | 保留内容 |
 |---|---|---|
-| v4 启动镜像（内置 SSD） | `UniXNU/out/flash/` | `cd88e-airplay-ids-awdl`（默认 `awdl=0`，最新未上板）、`cd88e-airplay-ids-awdl-on`（`awdl=1` 变体，最新未上板）、`cd88e-airplay-clone-fix`、`cd88d-wifi-bpf-airplay-sw`、`cd88c-wifi-corefp-awdl`、`cd88b-airplay-lockscreen`、`cd88-airplay-lockscreen`、`cd87b-ids-airplay`、`cd87-ids-airplay`、`cd86b-lockscreen`、`cd86-features`、`cd85-sched-perf`、`cd84-2077` |
+| v4 启动镜像（内置 SSD） | `UniXNU/out/flash/` | `cd88e-airplay-ids-awdl`（默认 `awdl=0`，最新整合未上板）、`cd88e-airplay-ids-awdl-on`（`awdl=1` 变体，最新整合未上板）、`cd88f-dolby-audio`（Mode B 原厂 Dolby DAP + 6 功放 HALO 独立构建，未上板）、`cd88e-airplay-clone-fix`、`cd88d-wifi-bpf-airplay-sw`、`cd88c-wifi-corefp-awdl`、`cd88b-airplay-lockscreen`、`cd88-airplay-lockscreen`、`cd87b-ids-airplay`、`cd87-ids-airplay`、`cd86b-lockscreen`、`cd86-features`、`cd85-sched-perf`、`cd84-2077` |
 | 实机取证日志（内置 SSD） | `UniXNU/out/boot-logs/` | `cd83b-*`、`cd83c-*`、`cd84-*`（近期 2077 与内存取证） |
 | 溯源与构建日志（内置 SSD） | `UniXNU/out/{provenance,build-logs,nm-perf,ssh}/` | 全量 JSON 溯源、构建日志、性能报告、平板 SSH 密钥（`0700`/`0600`） |
-| 外置载荷（`/Volumes/UniXNUBuild`） | `.../sheng_macos/payload/` | `payload.img`、`payload.json`、`payload.cd88e-airplay-ids-awdl.{img,json}`、`payload.cd88e-airplay-ids-awdl-on.{img,json}`、`payload.cd88e-airplay-clone-fix.{img,json}`、`payload.cd88d-wifi-bpf-airplay-sw.{img,json}`、`payload.cd88c-wifi-corefp-awdl.{img,json}`、`payload.cd88b-airplay-lockscreen.img`、`payload.cd85-sched-perf.{img,json}`、`payload.cd84-2077.img` |
+| 外置载荷（`/Volumes/UniXNUBuild`） | `.../sheng_macos/payload/` | `payload.img`、`payload.json`、`payload.cd88e-airplay-ids-awdl.{img,json}`、`payload.cd88e-airplay-ids-awdl-on.{img,json}`、`payload.cd88f-dolby-audio.img`、`payload.cd88e-airplay-clone-fix.{img,json}`、`payload.cd88d-wifi-bpf-airplay-sw.{img,json}`、`payload.cd88c-wifi-corefp-awdl.{img,json}`、`payload.cd88b-airplay-lockscreen.img`、`payload.cd85-sched-perf.{img,json}`、`payload.cd84-2077.img` |
 | 外置内核（`/Volumes/UniXNUBuild`） | `.../sheng_macos/kernel/` | `kernel.{macho,json,map.json}`、`kernel.macho.cd83-ba8220ff` |
 | 外置 UEFI 固件（`/Volumes/UniXNUBuild`） | `.../sheng_macos/boot/` | `10.32 GiB` 验证版 `SILICIUM_UEFI.m60-12g-v2.fd` + `boot-bigwin-m60-12g-v2.img` + `boot.json`；兜底基线 `SILICIUM_UEFI.f7dff3b5.fd` + `boot-bigwin.img` |
 | 增量构建缓存 | 内置 `UniXNU/{build,.cache}` + 外置 `.../sheng_macos/tree/` | `NativeMetal` 必需的 `mesa-work` / `mesa-tu-macos27` / `mesa-compiler-host` / `native-metal-air-seed-macos27` / `native-metal-v2-work` 与 `tree/build/xnu`（所有 `m2v` 遗留产物已移除） |
-| 大体积基础输入（外置） | `/Volumes/UniXNUBuild/unixnu-out/{ipsw,feeds}`、`/Volumes/UniXNUBuild/rom/` | macOS 27.3 IPSW（29 GB）、源码 feeds（727 MB）、官方 `OS3.0.305.0.WNXMIXM` 线刷包（7.1 GB） |
+| 大体积基础输入与仓库外专有资产（外置） | `/Volumes/UniXNUBuild/unixnu-out/{ipsw,feeds}`、`/Volumes/UniXNUBuild/rom/`、`/Volumes/UniXNUBuild/stock-audio-sheng/` | macOS 27.3 IPSW（29 GB）、源码 feeds（727 MB）、官方 `OS3.0.305.0.WNXMIXM` 线刷包（7.1 GB）、Mode B 原厂 10 份音频资产与 `manifest.json`（~3 MB，严格不入 git） |
 
 ---
 
@@ -198,7 +213,7 @@
 | 目录 | 活跃分支 | 当前提交 | 说明 |
 |---|---|---|---|
 | `UniXNU/` | `main` | `76e7f3e` | 含 `76e7f3e`（`unixnu-corefp-helper` `0666` socket/自动建目录/确定性设备 ID/ADI+FPDI+SAP 完整 IPC 与 `libunixnu_ids_compat.dylib` 无 SEP BAA 降级 + helper 探针）、`2e0a551`（6 项实机验证 AirPlay 30 fps 软编 prefs + `GopFramebuffer @ 3214cb4`）、`0085c7a`、`385c713`、`00a833d`（`awdl=1` 放行 `wifip2pd`）、`Adreno740` `95f6fa7`、`DarwinBoot` `2f804f7`、`AppleKeyStoreState` `9de5dbd` 等子模块 |
-| `UniXNU-sheng/` | `main` | `05dd220` | 含 `05dd220`（M-C3 `awdl0` `"AirLink"` 角色、`en0` `CAP_AWDL`/虚接口创建、macOS 27 IOCTL/事件对齐与 `Ath12kWifi @ 525840e` 实时 AWDL 收发/CN 社交信道）、`abdad6d`（`vmm-hide` 追加 `,ControlCenter` 启用 AirPlay 接收端）、`c166dd6`（`QuartzCore` `5dfde50` `text_fixups` 修复镜像从屏冻结）、`fff060f`（RX `bpf_tap_in`）、`9810860`（Focus Pen + `ShengHidInput @ 06d783c`）、`QcaBluetooth` `34db3ae`、`ff5a226`、`37189d5`、`ce9a5cc`、`eef7a5a`、`d5859c3`；**工作区有 9 个未提交的本机根卷策略文件（绝不提交）** |
+| `UniXNU-sheng/` | `main` | `298783a` | 含 `298783a`（Mode B 原厂音频生成表与 182 控制名全入 `__DATA_CONST,__const`，消除 `__PRELINK_TEXT` 溢出与可写 `__DATA` 占用 + 节区守护测试）、`05dd220`（M-C3 `awdl0` `"AirLink"` 角色、`en0` `CAP_AWDL`/虚接口创建、macOS 27 IOCTL/事件对齐与 `Ath12kWifi @ 525840e` 实时 AWDL 收发/CN 社交信道）、`abdad6d`（`vmm-hide` 追加 `,ControlCenter` 启用 AirPlay 接收端）、`c166dd6`（`QuartzCore` `5dfde50` `text_fixups` 修复镜像从屏冻结）、`fff060f`（RX `bpf_tap_in`）、`9810860`（Focus Pen + `ShengHidInput @ 06d783c`）、`QcaBluetooth` `34db3ae`、`ff5a226`、`37189d5`、`ce9a5cc`、`eef7a5a`、`d5859c3`；**工作区有 9 个未提交的本机根卷策略文件（绝不提交）** |
 | `UniXNU-sm8550-common/` | `main` | `2dc650c` | 与上游一致（0/0） |
 | `uefi-sheng/` | `sheng` | `1f116c58` | 含 12 GiB ABL 动态内存图与 9 GiB 窗口上限，53 个子模块对齐 |
 | `NativeMetal/` | `local/integration-20261202-2077` | `79eea6e` | 基于 `upstream/2077` 叠 A740/CP2077 + AirPlay `air.abs_diff`/quadgroup/RO↔RW shadow fallback + 回收 `IOSurfaceID`/自冲突加固；`./unixnu` 默认直接读取 `../NativeMetal` |
@@ -227,7 +242,7 @@
    ```
    构建完毕后务必 `hdiutil detach`。
 3. 环境自检：`./scripts/check-env.sh` 应全绿并输出 `Environment is complete.`；`NativeMetal` 自检：`python3 UniXNU/scripts/build-native-metal-plugin.py --check-env`。
-4. **无 `sudo` 完整构建**（在 `UniXNU/` 下运行，指定 `NATIVE_METAL_DIR` 指向工作区根 `NativeMetal`，避免在 `tree/` 内查找父目录失败）：
+4. **无 `sudo` 完整构建**（在 `UniXNU/` 下运行，指定 `NATIVE_METAL_DIR` 指向工作区根 `NativeMetal`，避免在 `tree/` 内查找父目录失败；如需启用原厂 Dolby DAP + 6 功放 HALO Mode B，附加 `SHENG_STOCK_AUDIO_MANIFEST=/Volumes/UniXNUBuild/stock-audio-sheng/manifest.json`）：
    ```bash
    NATIVE_METAL_DIR="$PWD/../NativeMetal" ./unixnu build kernel payload --os macos-27 --data-ramdisk /Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/data.dbr
    ```
@@ -238,7 +253,7 @@
 ## 本机专属层（绝不提 PR、绝不入公开仓库）
 
 - **12 GiB 配置与 9 GiB 窗口**：`UniXNU-sheng/board.toml` 12 GiB 设置、`uefi-sheng` 9 GiB 窗口上限、`UniXNU/local-tools/` 本机打包/审计工具。
-- **本机未跟踪输入**：`UniXNU/unixnu.local.toml`（含芯片号）、`UniXNU/.cache/corefp/`（从用户安卓设备本地提取的 5 个 Apple Music 7.0.3 FairPlay `.so` 与 `manifest.json`，**严格 gitignored、绝不入库**）、`UniXNU/out/ssh/`、`UniXNU-sheng/scripts/policies/macos-27.3-26C5035r/` 下 9 个改过的本机根卷策略文件（与平板系统盘匹配，**绝不提交**）、`UniXNU-sheng/firmware/wcn7850/`、`UniXNU-sheng/.cache/firmware/`（2,010 个文件，含 `devauth.mbn`/`fpcsheng.mbn`/`keymint.mbn`）、`uefi-sheng/Binaries/sheng/`。
+- **本机未跟踪输入**：`UniXNU/unixnu.local.toml`（含芯片号）、`UniXNU/.cache/corefp/`（从用户安卓设备本地提取的 5 个 Apple Music 7.0.3 FairPlay `.so` 与 `manifest.json`，**严格 gitignored、绝不入库**）、`/Volumes/UniXNUBuild/stock-audio-sheng/`（从官方 `OS3.0.305.0.WNXMIXM` 提取的 10 份小米原厂音频文件与 `manifest.json`，**严格在 git 仓库外、绝不入库**）、`UniXNU/out/ssh/`、`UniXNU-sheng/scripts/policies/macos-27.3-26C5035r/` 下 9 个改过的本机根卷策略文件（与平板系统盘匹配，**绝不提交**）、`UniXNU-sheng/firmware/wcn7850/`、`UniXNU-sheng/.cache/firmware/`（2,010 个文件，含 `devauth.mbn`/`fpcsheng.mbn`/`keymint.mbn`）、`uefi-sheng/Binaries/sheng/`。
 
 ---
 
@@ -252,6 +267,8 @@
      - **基础回归**：验证 Wi-Fi 2.4G→5G 切频瞬时同步、Focus Pen 交互优化（`9810860` + `06d783c`）、`QcomIris` 硬解、锁屏、键盘、蓝牙无回归。
    - **`awdl=1` 变体实机验收（`fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88e-airplay-ids-awdl-on.img`）**：
      - 确认 `en0` 关联与吞吐无回归、`awdl0`（`IO80211VirtualInterfaceRole="AirLink"`）上线且 `wifip2pd` 启动零崩溃、国家码同步（`CN` ch 6+149 master=149）、休眠确认 `< 50 ms`；验证平板与局域网 Mac 双向 AirDrop 发现与文件传输。
+   - **Mode B 原厂 Dolby DAP + 6 功放 HALO 实机试听（`fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88f-dolby-audio.img`，或基于 `UniXNU-sheng @ 298783a` 重新带 `SHENG_STOCK_AUDIO_MANIFEST` 打进合包）**：
+     - 确认开机音频就绪、内核日志 `DAP` 回读与 6 颗 CS35L43 HALO DSP 零报错、低音与整体听感（Virtual Bass `vbon`）及音量曲线正常。
 2. **AirPlay / VideoToolbox 硬件编码备选路线（项 2B — 备选落盘，当前暂不实施）**：
    - **背景与上游核查**：查过 `UniXNU/*`（`gh search prs --owner UniXNU 'iris'` 仅有解码 PR `#87`/`#90`，无编码 PR）。`cd88d` 项 2A 使用 CPU `AppleH264SW.bundle` 解决黑屏；如后续需要更低 CPU 占用、更高帧率/分辨率（4K/60 FPS）的 AirPlay 屏幕镜像或通用硬编能力，可启用本备选方案。
    - **代码现状**：`UniXNU-sheng/drivers/QcomIris/kernel/VtHost.cpp`（`VTHostBuildVersion = UniXNU iris`）已为 H.264/HEVC 解码提供 `AppleVideoToolboxParavirtualizationDriver`（`IrisMediaDecoder`），且已包含约 600 行 `ParavirtualizedVideoEncoder` 框架脚手架，当前由 `VtHost.cpp:98` 的 `constexpr bool VtEncoder = false;` 禁用（`IrisMedia.h`/`.cpp` 尚未实现 `IrisMediaEncoder`）。
