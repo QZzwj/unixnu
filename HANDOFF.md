@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-04 19:57
+更新时间：2026-12-05 00:24
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -10,7 +10,33 @@
 
 ## 当前状态与最近里程碑
 
-### 0. 最新未上板双变体构建：`cd88l-airplay-awdl-airdrop` 与 `cd88l-airplay-awdl-airdrop-on`（2026-12-04 19:49 构建，**Not run on hardware**，离线全量审计通过）
+### 0. 最新未上板双变体构建：`cd88m-awdl-tx-spin-fix` 与 `cd88m-awdl-tx-spin-fix-on`（2026-12-05 00:23 构建，**Not run on hardware**，离线全量审计通过）
+- **定位**：在完整继承 `cd88l`（**主动 AirPlay 投屏平板 → MacBook Air 已在 `cd88l` `awdl=0` 上板实测 PASS**，连续 53.4 s 画面自动同步、`0` 次 `swap_end e00002c2`）与 `cd89c` 电源/充电修复及本地 6 份 CoreFP `.so` 基础上，一次性修复 `cd88l-on`（`awdl=1`）上板实测暴露的全部 3 项 WCN7850 AWDL/Wi-Fi 缺陷：
+  1. **P0 — `failed to find arvif link id 15 for frame transmission`（AirDrop 100% 丢包）**：`ath12k_mac_find_link_id_by_ar()` 在 `!ahvif->links_map` 时将 `P2P_DEVICE` ROC 扫描 vdev 分配在 `link[0]`，而 `ath12k_wifi7_mac_op_tx()` 硬编码查 `ATH12K_FIRST_SCAN_LINK (15)` 导致全部 PSF/MIF/Action/mDNS 发包被丢弃；现改为 `P2P_DEVICE` 分配至 `link[15]` 并在 `wifi7/hw.c` 增加兜底。
+  2. **P0 — `worker active-permille 988` / `1656632 rounds` / `yields 14895`（100% CPU 永久空转）**：`awdl_apply_config_if_needed()` 在 `!cfg.enable` 时未清除 `g_awdl_cfg.sleep_quiesced`，叠加 `nw_mainline_poll()` 用包含 AWDL pending 的 `nw_mainline_pending()` 触发 `transmit_work`，导致休眠/`POWER=0` 后 Wi-Fi worker 线程永久空转；现无条件清除 `sleep_quiesced` 并将 `nw_mainline_poll()`/`nw_mainline_shutdown()` 收敛到仅判断 STA `tx_count != 0` 的 `nw_mainline_tx_pending()`。
+  3. **P0 — 30% worker 阻塞、`rx reo err 0→313` 与信道饥饿**：`ath12k_scan_vdev_clean_work()` 在 AWDL 活跃期间保留热态 `P2P_DEVICE` 扫描 vdev（停止/休眠时由 `remove_interface` 回收），消除每次 ROC ~15 条同步 WMI/HTT 建删抖动；WCN7850 混杂 `MD/MO` 数据 RXDMA 过滤改为仅在 `peer_count > 0` 时开启；`rdev_mgmt_tx()` 后立即 `wiphy_work_flush()` 推送发包；空闲发现采用 56 ms 驻留 + 128 ms 间隔 + 跨信道公平轮询（STA 连接下 escalated 保留 32 ms 最小返回间隙）；新增 `nw_awdl_mgmt_tx_compl_hook()` 与每 30 s 一条 `awdl: stat ...` 诊断行（覆盖 ROC、WMI 发包完成状态、PSF/MIF/Data 收发及管理帧/Action/Apple 厂商帧计数）。
+- **共享产物**（复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`）：
+  - 内核：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/kernel/kernel.macho`（`143,966,208` B，SHA-256 `b5adf651c5440124354c7a41149e9cede2fdc7f17c91e49452dd10d96a8a905c`；双载荷内封签一致 `abdff84075fa7dcb0286a4969fe2252730783870be4eadac7da44ff0d0fc2f1d`）
+- **`awdl=1` 变体（优先上机验证双向 AirDrop + Wi-Fi 稳定，`boot-args` `891 / 1000 B`）**：
+  - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88m-awdl-tx-spin-fix-on.img`（`210,915,328` B，SHA-256 `7955a823cd2ad7e5a6ea963ddfa17cf980c297d0bb1840f02a8cdebc7f6ad52f`）
+  - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88m-awdl-tx-spin-fix-on.img`（`209,715,200` B，SHA-256 `b7a3af91518d9f608fe89b18c2fcc42e97bddaaa30a98c7b0f13dc7de67bf29f`）
+  - 溯源：`UniXNU/out/provenance/cd88m-awdl-tx-spin-fix-on.json`；构建日志：`UniXNU/out/build-logs/cd88m-awdl-tx-spin-fix-on.log`
+- **默认基线变体（`awdl=0`，`boot-args` `884 / 1000 B`）**：
+  - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88m-awdl-tx-spin-fix.img`（`210,915,328` B，SHA-256 `e6bc7b7a1d23f769b9adda582b248879401f4c84c920ce2140259cf73ecd353f`）
+  - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88m-awdl-tx-spin-fix.img`（`209,715,200` B，SHA-256 `bb8c8e0e365de880355928168a7d310963b13f718a1e54120290ecac8783a5cb`）
+  - 溯源：`UniXNU/out/provenance/cd88m-awdl-tx-spin-fix.json`；构建日志：`UniXNU/out/build-logs/cd88m-awdl-tx-spin-fix.log`
+- **整合基线提交**：`Ath12kWifi @ fd66e94`、`UniXNU-sheng @ 930f76a`、`UniXNU @ 4a107e0`（`GopFramebuffer @ 1384191`）；其余子模块同 `cd88l`。
+- **主机验证与离线全量审计（ALL PASS，Not run on hardware）**：
+  - `Ath12kWifi` 5/5 ASan/UBSan（`test-awdl-proto.py` 280 项 + `patch --fuzz=0` + 5 文件语法检查、`test-p2p-awdl.py` 731 断言、`test-mainline-runtime.py` 含 Bug 2A/2B/3B/3D 回归零泄漏、`test-cfg80211-control.py`、`test-buffers.py`）、`UniXNU-sheng`（`check-wifi-awdl-host.py` 1,555 项、`check-ath12k-exports.py` 35/35、`check-log-formats.py` 119/119）、`check-mainline-link.py`（`128 objects; 13 XNU imports; 0 missing; 0 duplicate`）全部通过。
+  - `com.apple.kernel` 非代码 `__TEXT` 共 **`1,934,153 B`**（`0x1d8349`，上限 `0x1db000`，余量 **`11,447 B`**）；双变体 `bootimg-contents.py --payload` 逐字节校验通过，`boot-args` 精确仅差 `['awdl=1']`（`884` vs `891 / 1000 B`，`theme="oc-like"`），`NGPUADD2`（`37,659,080` B，6/6 本地 CoreFP `.so`）与 `kernel.macho.trustcache`（`451,772` B，等于 `owner-trust.bundle`）双变体逐字节一致，`_nwk_nw_awdl_mgmt_tx_compl_hook` / `awdl: stat` / `_native_stock_audio` / `cd89c` 符号与字符串均已核验；OS DMG 已干净卸载。
+- **下一步上板实机验收（须先获用户当次明确同意后执行 `fastboot boot`）**：
+  - 优先上板验证 `awdl=1`：`fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88m-awdl-tx-spin-fix-on.img`。
+  - 重点检查：① `sysctl -n kern.unixnu_wifi_log` 中零 `failed to find arvif link id 15`，`awdl: stat` 显示 `tx` 固件完成成功（`st=0`）及收到周围 Apple 管理帧；② 息屏/休眠唤醒或 `awdl0` 启停后 `worker active-permille` 恢复低占用且 `en0` 不断流、`rx reo err` 在零 peer 期间保持 `0`；③ 平板 ↔ MacBook Air 双向 AirDrop 互相发现并可发起传输。
+
+### 0.0 前序实机阶段性验证：`cd88l-airplay-awdl-airdrop` 与 `cd88l-airplay-awdl-airdrop-on`（2026-12-04 19:49 构建，**主动 AirPlay 投屏实机 PASS**，`awdl=1` 定位 3 项根因并由 `cd88m` 取代）
+- **实机验证结论**：
+  - **`cd88l`（`awdl=0`）主动 AirPlay 投屏（平板 → MacBook Air）— 实机 PASS**：用户确认主屏不再卡死且画面自动同步；SSH 实测抓到两段干净 `APEndpointStreamScreen` 会话（含 53.4 s 连续 `Display 2 add clone 1`），**`0`** 次 `swap_end` / `e00002c2` / `verify_swap` 报错，`en0` 5 GHz 正常连接且零卡顿。
+  - **`cd88l-on`（`awdl=1`）控制面验证 PASS + 定位 3 项底层的根因**：`awdl0: status: active`、`wifip2pd` 0 重试启用 AWDL、零 60 Hz 事件风暴、`mDNSResponder` 正常经 `awdl0` 发包；同时通过 live 日志与控制台截图抓到 `link id 15` 丢包、`sleep_quiesced` + `transmit_work` 98.8% CPU 空转及 vdev 建删/`rx reo err` 抖动，已在 `cd88m` 全部修复。
 - **定位**：在完整继承 `cd89c-power-charge-fix`（`cb7cb1b` 电源键短按休眠 + `2ac1a6b` SM8550 `XM_PROP_SMART_CHG (0x70)` 硬件旁路充停与 `ChargerData` + Mode B 原厂 Dolby DAP 音频 + `legacy-hw-color=1` + 17 阶背光）与本地 6 份 CoreFP `.so` 基础上，针对 `cd88k-on` 上板实测暴露的 2 项核心阻塞（① 主动 AirPlay 投屏镜像时平板主机画面完全卡死且从机 Mac 播 4 帧后停更/Wi-Fi 失速，② 双向 AirDrop 仍无法发现）一次性闭环修复；详见实施计划 [`docs/superpowers/plans/2026-12-04-cd88l-airplay-mirror-awdl-airdrop-plan.md`](docs/superpowers/plans/2026-12-04-cd88l-airplay-mirror-awdl-airdrop-plan.md)。
   - **上游查重记录**：开发前已查过 `UniXNU/*`（含 `GopFramebuffer`、`UniXNU-sheng`、`Ath12kWifi`、`NativeMetal`、`LLM-Docs`）、`CrossDarwin/*`、`rponeawa/*`——查过，没有针对缩放镜像 `swap_end`、`slot_freq` 60 Hz 风暴、`PEER_TRAFFIC +0xa8` 与 `26C5035r` AWDL `0x12`/`0x30` 桥接的现成修复。
   - **共享产物**（复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`）：
