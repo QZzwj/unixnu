@@ -4,6 +4,8 @@
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
+> **并行设备 OPD2513 / iceland（2026-12-05）**：一加平板 3 Pro 的 Phase 0 只读复验已写入 [`docs/superpowers/plans/2026-12-05-opd2513-iceland-macos-prep-plan.md`](docs/superpowers/plans/2026-12-05-opd2513-iceland-macos-prep-plan.md) 第 6 节。版本仍是 `16.0.9.403`，自动 OTA 关着，Bootloader 仍锁，平板零写入。卡在系统里没有登录中的一加账号，官方深度测试资格还没拿到。不要把 `sheng` 的镜像或 `fastboot boot` 用到这台平板上。
+
 > **2026-12-03 13:3x 本地工作环境精简完成**：原 941 KB（3,386 行）完整历史记录已原文无损归档至 [`docs/archive/HANDOFF-2026-11-17-to-12-02.md`](docs/archive/HANDOFF-2026-11-17-to-12-02.md)。`NativeMetal-integration/` 已整合回单一目录 `NativeMetal/`（`local/integration-20261202-2077 @ 79eea6e`），85 个历史 worktree 与 89 个已失效本地分支已清理（零提交丢失），内置 SSD 与外置卷 `/Volumes/UniXNUBuild` 遗留 `m2v` 产物与旧镜像已释放，同时完整保留 `NativeMetal`/XNU 增量构建能力、所有本机固件/策略/密钥与最近里程碑启动镜像。
 
 ---

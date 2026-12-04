@@ -3,7 +3,7 @@
 - **日期**：2026-12-05
 - **目标设备**：一加平板 3 Pro 国行（型号 `OPD2513` / 设备代号 `OP6547L1` / 平台代号 `iceland`）
 - **目标系统**：macOS 27.3（profile `macos-27.3-26C5035r`，`arm64e`，`Mac17,11` / `K114c`）
-- **当前状态**：上游生态查重完成、本机只读 ADB 基线采集完成、**平板全程零写入**；待完成官方 Bootloader 解锁后进入 Phase 1 原厂备份与 macOS 构建。
+- **当前状态**：Phase 0 只读复验完成（2026-12-05，平板仍零写入）。基线未变，自动 OTA 已关，深度测试 App 已安装。**卡点：系统账号里没有一加 / 欢太账号，`fastboot flashing unlock` 不能做。** Phase 1 分区备份与 Phase 3 上板都等官方审核通过之后。
 
 ---
 
@@ -116,7 +116,41 @@
 - **本地临时拉取目录**：`local/opd2513/toolkit/`（已由 `.gitignore` `/local/` 忽略，不入 Git）
 - **平板修改状态**：**无任何修改**（仅执行了只读 ADB 属性查询与 `adb pull` 拉取下载文件）
 
+## 6. Phase 0 只读复验（2026-12-05）
+
+连着 USB 的是 `OPD2513` / `OP6547L1`，当时不在 Fastboot。全程只跑了 `adb shell` 属性、`settings`、`pm`、`dumpsys`。没有 `adb install`、没有 `adb reboot`、没有 `fastboot flashing unlock`、没有刷分区。序列号不入库。
+
+| 检查项 | 结果 | 判定 |
+| :--- | :--- | :--- |
+| 版本 | `OPD2513_16.0.9.403(CN01)`，OTA `OPD2513_11.A.37_0370_202608181131`，补丁 `2026-07-01` | 与基线一致 |
+| 自动 OTA | `settings global ota_disable_automatic_update=1` | 已关 |
+| 槽位 / 锁 | 活动槽 `_a`，`flash.locked=1`，`verifiedbootstate=green`，`vbmeta.device_state=locked`，AVB `1.3` | 仍是官方锁定 |
+| OEM 解锁属性 | `sys.oem_unlock_allowed` 空，`settings global oem_unlock_allowed=null`，`development_settings_enabled=0`，`adb_enabled=1` | 开发者选项总开关当前为关；OEM 解锁开关未从标准属性读到「开」 |
+| 深度测试 | `/sdcard/Download/Browser/DeepTesting-bcf3709-all-all-domestic-all-release.apk`（9,158,089 字节，2026-12-04 22:29）；已装 `com.coloros.deeptesting` `17.0.4`（`versionCode=17000004`），入口 `com.coloros.deeptesting/.activity.MainActivity`，`notLaunched=false` | App 已装且打开过；申请是否已提交、是否审核通过，无 root 读不到私有数据 |
+| 系统账号 | `dumpsys account` 的类型里没有 `com.oplus.account` / 欢太 / 一加。已装 `com.oplus.account`，但没有登录中的一加账号 | **Phase 0 卡点** |
+| Fastboot 验收 | `fastboot devices` 为空 | `getvar unlocked` / `current-slot` / `max-download-size` 未跑。Not run on hardware |
+| 宿主机工具 | `fastboot 37.0.0`，Xcode `27.2`（`27B52`），Homebrew LLVM/clang `23.1.5`，`dtc 1.8.1`，GNU mtools `4.0.50`，`rustc 1.99.1`，Python `3.14.3` | 工具在。LLVM 是 23，不是计划里写的 22 |
+| IPSW | 在 `/`、`/Volumes/12873`、`/Volumes/UniXNUBuild`、`~/Library/Caches`、`~/.cache` 没有 `UniversalMac_27.3_26C5035r_Restore.ipsw` | 文件现在不在这些路径。`sheng` 构建树仍在 `/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/` |
+| 磁盘 | `/Volumes/UniXNUBuild` 剩余 `155 GiB`（已用 `45 GiB`）；`/Volumes/12873` 剩余 `201 GiB`；本机 `/` 剩余 `67 GiB` | `iceland` 工作区不能放本机盘。UniXNUBuild 的剩余空间与 `sheng` 共用 |
+
+### 下一步（仍属 Phase 0，要在平板上做）
+
+1. 设置 → 关于本机 → 版本号连续点，重新打开开发者选项。确认 **USB 调试** 与 **OEM 解锁** 都为开。
+2. 打开「深度测试」（`com.coloros.deeptesting`），登录一加账号。账号需已实名，且之后保持在本机登录。
+3. 在 App 里提交解锁申请。名额按月放，通过后 14 天内要完成解锁，解锁会清空用户数据。
+4. App 显示审核通过后，再进 Fastboot 做验收。验收命令：
+
+```bash
+fastboot getvar unlocked
+fastboot getvar current-slot
+fastboot getvar max-download-size
+```
+
+`unlocked` 必须是 `yes`。`fastboot flashing unlock` 会清空数据，只在审核已通过、并且当次明确同意清空之后才执行。
+
+Phase 1 的分区镜像、固件、DTS、GUID 备份放在解锁之后、任何第三方写入之前。`local/opd2513/toolkit/` 里的非官方包保持不动，不向平板推送。
+
 ### 后续接续入口
 
-1. 完成官方深度测试并执行 `fastboot flashing unlock` 后，连机执行 **Phase 0 原生 Fastboot 验收** + **Phase 1 全量原厂备份与固件/DTS/GUID 采集**。
-2. 等待深度测试审核期间，可提前在本机/远端先搭好 **Phase 2** 的 `mzakamin-hub/UniXNU-iceland` 与 `iceland-u-boot` 构建环境（不依赖真机即可推进源码拉取与编译验证）。
+1. 深度测试审核通过并完成 `fastboot flashing unlock` 后，连机执行上面的 Fastboot 验收，然后做 **Phase 1** 全量原厂备份与固件 / DTS / GUID 采集。
+2. 等审核期间，本机可先补 `UniversalMac_27.3_26C5035r_Restore.ipsw`，并在外置盘（不要放进只剩 `67 GiB` 的本机盘）准备 `mzakamin-hub/UniXNU-iceland` 与 `iceland-u-boot` 的源码树。这一步不依赖真机解锁。
