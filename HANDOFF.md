@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-04 13:10
+更新时间：2026-12-04 14:05
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -10,7 +10,46 @@
 
 ## 当前状态与最近里程碑
 
-### 0. 最新本地整合构建：`cd89b-hw-interaction-hotfix`（2026-12-04 13:05 构建，**Not run on hardware**，离线全量审计通过）
+### 0. 最新本地整合构建：`cd88k-airplay-ids-awdl-corefp` 与 `cd88k-airplay-ids-awdl-corefp-on`（2026-12-04 13:57 构建，**Not run on hardware**，离线全量审计通过）
+- **定位**：在完整继承 `cd89b-hw-interaction-hotfix`（`GopFramebuffer @ 5fbe9d1` `legacy-hw-color=1` 显示热修、`sheng-power-bridge`、温控仅 `TRAPPING/SLEEPING` + 10 s 保持、macOS 17 阶背光曲线与 Mode B 原厂 Dolby DAP 音频）基础上，一次性闭环修复 `cd88j`（`awdl=1`）上板实测暴露的全部 3 项关键问题——AirPlay 接收端 4:4:4 `-12910`、AirDrop 缺失 `IFEF_AWDL` 与 `awdl=1` 下 Wi-Fi 断流/无法回连（Bugs A/B/C/D），并打包本地 6 份 CoreFP `.so`（复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`；共享内核 `kernel.macho` `143,949,824` B，SHA-256 `14c3ca3eb864802a23f68325a5d4ca873cc19ec45f8bd3159334ddcc6482e776`）：
+  - **`awdl=1` 变体（优先实测，`boot-args` `891 / 1000 B`）**：
+    - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88k-airplay-ids-awdl-corefp-on.img`（`210,915,328` B，SHA-256 `65783cabf1fb29051f419aa7cea444da94c6c81fecd7eca6aeed8ad112e58bca`）
+    - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88k-airplay-ids-awdl-corefp-on.img`（`209,715,200` B，SHA-256 `b6c130963c9ede72165546923bcd0bb196fd6d99a2a3c925da5f8e0105dfe419`）
+    - 溯源：`UniXNU/out/provenance/cd88k-airplay-ids-awdl-corefp-on.json`；构建日志：`UniXNU/out/build-logs/cd88k-airplay-ids-awdl-corefp-on.log`
+  - **默认回退基线（`awdl=0`，`boot-args` `884 / 1000 B`）**：
+    - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88k-airplay-ids-awdl-corefp.img`（`210,915,328` B，SHA-256 `6465ebe24a6d65af077aa1551fe88b154b42451d2fbf8eb74208b87fa0ab3243`）
+    - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88k-airplay-ids-awdl-corefp.img`（`209,715,200` B，SHA-256 `03539fe002c71346d4e1e2e48706388cabf924d7d1751325efee80f40bf788ec`）
+    - 溯源：`UniXNU/out/provenance/cd88k-airplay-ids-awdl-corefp.json`；构建日志：`UniXNU/out/build-logs/cd88k-airplay-ids-awdl-corefp.log`
+  - **整合基线提交**：
+    - `UniXNU @ ada8cd4`（含 `af9ad55` `AVConfBasedMirroringReceiverAllowAllDevices=false` + `ada8cd4` 同步 `GopFramebuffer @ 5fbe9d1` + `1c501c3` `sheng-power-bridge`）
+    - `UniXNU-sheng @ 55912a3`（在 `cd89b` `14c7a3f` 与 `3406d79` `awdl0` `IFEF_AWDL` 之上新增 `584865d` macOS `AWDL_OPER_MODE` / 12 B `SYNC_ENABLED` 修复与 `55912a3` 升级 `drivers/Ath12kWifi` 指针）
+    - `Ath12kWifi @ 17e0ae8`（ROC cancel UAF/leak 修复 + `P2P_DEVICE` STA/关机静默共存）
+    - 其余子模块与仓库：`GopFramebuffer @ 5fbe9d1`、`AppleKeyStoreState @ 9de5dbd`、`Adreno740 @ 95f6fa7`、`DarwinBoot @ 2f804f7`、`QcaBluetooth @ 34db3ae`、`ShengHidInput @ 06d783c`、`NativeMetal @ 79eea6e`、`uefi-sheng @ 1f116c58`。
+- **`cd88j`（`awdl=1`）实机观测与根因诊断（对应全部 5 个新增提交）**：
+  1. **Track 2（`unixnu-corefp-helper`）— 实机 PASS**：在 `awdl=1` 下同样常驻稳定就绪、零新增崩溃。
+  2. **Track 1（AirPlay 投屏接收端 4:4:4 `-12910`）— `UniXNU @ af9ad55`（已合入 `ada8cd4`）**：
+     - 宿主机 MacBook Air `AirPlayXPCHelper` 与平板 `avconferenced` 持久化统一日志共同证实：发送端仍走 `AVConference` UDP 路径（`APEndpointStreamScreenUDP`），`VCHardwareSettingsMac` 在 macOS 上无条件通告 4 瓦片 `2204×368` `hvc1` 8-bit 4:4:4（`'444f'`，`SW:0` 强制硬解），而 `receiverSupports444=false` 仅作用于经典 TCP 路径，导致 `QcomIris` `VtHost` 返回 `-12910`（`8,571× VideoPlayer_DecodeFrame failed 80040011`，0 帧出画）。
+     - 修复：反汇编 `AirPlaySupport` 实锤在 `UniXNU/scripts/build-boot-runtime.py` 的 `com.apple.airplay.plist` 中新增 `AVConfBasedMirroringReceiverAllowAllDevices=False`（与既有 `AVConfBasedMirroringSenderAllowAllDevices=False`、`receiverSupports444=False` 并列），禁用 UDP 接收端使 Mac 发送端干净回退经典 TCP `APEndpointStreamScreen` 4:2:0 单流供 `QcomIris` 硬解。
+  3. **Track 3A（AirDrop 双向无设备发现）— `UniXNU-sheng @ 3406d79`**：
+     - 实机 `ifconfig awdl0` 显示 `eflags=40000000<FASTLN_ON>`（缺 `IFEF_AWDL`）；反汇编 `/usr/sbin/mDNSResponder`（`UpdateInterfaceList`）证实其先检查 `IFEF_AWDL (0x00100000)` 再匹配 IORegistry `AirLink`，缺失导致 `AWDLInterfaceID=0`、`mDNSResponder` 永不唤醒 `wifip2pd`。
+     - 修复：`package/ShengEthernet.cpp` 在 `ShengWifiInterface::attachToDataLinkLayer()` 中为 `awdl0` 调用 `ifnet_set_eflags()` 设置 `0x003e0000u`（`IFEF_LOCALNET_PRIVATE | IFEF_IPV6_ND6ALT | IFEF_RESTRICTED_RECV | IFEF_AWDL | IFEF_NOACKPRI`，严禁设置 `IFEF_SKYWALK_NATIVE`/`IFEF_TXSTART`）；`package/WifiAwdl.cpp` 补齐限频 AWDL 控制 SET 与状态变更诊断日志（零 MAC/IP/PII）。
+  4. **Track 3B（`awdl=1` 下 AirPlay 结束后 Wi-Fi 断流且 4 分钟无法回连，Bugs A/B/C/D）— `UniXNU-sheng @ 584865d` + `Ath12kWifi @ 17e0ae8`（`UniXNU-sheng @ 55912a3`）**：
+     - 经 `kern.unixnu_prev_log`（干净关机、零 MHI/RDDM 固件 assert）与平板持久化统一日志实证：断流期间 `en0` 扫描仍能完成（MHI/WMI/RX 环存活），根因为 4 项软件共存缺陷：
+       - **Bug A（`UniXNU-sheng @ 584865d`，`package/WifiAwdlCore.h`）**：`airportd` 关联前 `SUSPEND AWDL` 下发 `AWDL_OPER_MODE=2`，旧逻辑将任意 `mode != 0` 视为开启，反而把 `SUSPEND` 倒置触发 `awdl0 link_on` 冲撞 `en0` 关联。反汇编 `26C5035r/kernelcache.decompressed` 实锤 `awdlOperModeDesc[0..2]` 为 `0=AUTO / 1=MANUAL / 2=SUSPENDED`，12 字节 `AWDL_SYNC_ENABLED (117)` 启用位在偏移 `+8`。修复状态机严格按 `power_on && !sleeping && oper_mode != SUSPENDED && (sync_requested || peer_traffic_active > 0)` 激活，`SUSPENDED` 期间暂挂需求并于恢复时重建。
+       - **Bug B（`Ath12kWifi @ 17e0ae8`，`tools/patches/ath12k-awdl-live-bridge.patch` + `src/nw_mainline.c` + `src/nw_awdl_bridge.c`）**：`__ath12k_mac_scan_finish()` 改为先排 `ar->scan.vdev_clean_wk` 再调 `ieee80211_remain_on_channel_expired()`，`ath12k_scan_timeout_work()` 补充 `wiphy_work_flush(&ar->scan.vdev_clean_wk)`，防止 `cancel_remain_on_channel()` 内 FIFO `wiphy_work_flush()` 提前执行 `hw_roc_done` 释放 `found`（UAF / `offchannel.c:790 WARN_ON(found)` / 卡死 `scan state 3` 致 `-EBUSY`）；`nw_mainline_run()` 先调用 `nw_awdl_bridge_drain_scan_events()` 排空 WMI 扫描事件再执行 ROC preempt/tick，并加 150 ms 软件 ROC 宽限避免与硬件到期竞争。
+       - **Bug C（`Ath12kWifi @ 17e0ae8`，`src/nw_awdl_bridge.c` + `src/nw_p2p_awdl.c`）**：`rdev_remain_on_channel()` 后立即 flush `hw_roc_start`，`awdl_hw_tx_raw_dot11()` 严格门控 `hw_roc_ready`、`!scan_ev_complete` 与 `nw_roc_remaining_dwell_ms() >= 20 ms`（最小 ROC 停留 36 ms），避免 `mac80211` 泄漏未追踪 10 ms 二级 ROC 阻塞 STA 扫描。
+       - **Bug D（`Ath12kWifi @ 17e0ae8`，`src/nw_cfg80211_control.c` + `src/nw_p2p_awdl.c` + `src/nw_awdl_bridge.c`）**：`nw_p2p_sta_coex_allows_create()` 门控 `!scanning && !authenticating`；在 `nw_cfg80211_set_power(0)`、控制关闭、STA `begin_attempt` 与扫描前通过 `nw_awdl_bridge_quiesce_p2p_device()` 静默/拆毁 `p2p_wdev` 并重置 AWDL RXDMA 滤器，使 `local->open_count` 归零让 `ath12k_mac_op_stop()` 正常执行，待恢复后自动重建 `p2p_wdev`。
+- **主机验证与离线全量审计（ALL PASS，**Not run on hardware**）**：
+  - 主机套件与交叉编译：`UniXNU/tests/build` **59/59**、`UniXNU/tests/macos` **80/80**、`UniXNU-sheng/scripts/check-wifi-awdl-host.py`（**1,444 项** + 静态不变量）、`check-vt-surface-cache-host.py`、`check-vmm-hide-policy-host.py`（`14 names in 162 of 255 B`）、`Ath12kWifi` `test-awdl-proto.py`（**213 项** + bridge/`mac.c` 不变量）、`test-p2p-awdl.py`（**712 断言**，ASan/UBSan + freestanding）、`test-cfg80211-control.py`（ASan/UBSan）、`test-mainline-runtime.py`（`interfaces=0 stops=8 allocations=671 frees=671 warn_count=0`，ASan/UBSan），以及所有修改源文件的 `arm64e` `-Wall -Wextra -Werror` 交叉编译全绿。
+  - 独立离线全量镜像审计（双镜像均 100% PASS）：
+    - `bootimg-contents.py` 逐字节校验 UEFI（`472370e2…`）与双 payload（`signature=0`）；`EFI/UniXNU/unixnu.toml`（`theme = "oc-like"`）精确差分仅 `['awdl=1']`（`884` vs `891 / 1000 B`）。
+    - 重编对象与打包 `kernel.macho`（`143,949,824` B，`14c3ca3e…`；payload 封签后双镜像一致 `aa758e12…`）确认含 `_ifnet_set_eflags`、`_nwk_nw_awdl_bridge_quiesce_p2p_device`、`_nwk_nw_awdl_bridge_drain_scan_events`、`_nwk_nw_roc_remaining_dwell_ms`、`_nwk_nw_roc_set_sw_timeout_grace`、`_native_stock_audio`、`_sheng_power_policy_probe`、`_sheng_thermal_level_probe` 及新增诊断串；`ath12k_mac.o` 反汇编实证 `_nwk_wiphy_work_queue` 先于 `_nwk_ieee80211_remain_on_channel_expired` 且 `_ath12k_scan_timeout_work` 含 `_nwk_wiphy_work_flush`；Mode B 原厂 Dolby DAP 音频就位（`dap_iid=0x4615`、`manifest_sha256=21bd3e10…`）。
+    - `NGPUADD2`（**416** 项，`37,659,080` B）与 `kernel.macho.trustcache`（`451,772` B，与 `owner-trust.bundle` 逐字节一致）：`Library/Preferences/com.apple.airplay.plist`（`0o644`，`AVConfBasedMirroringSenderAllowAllDevices=False` + `AVConfBasedMirroringReceiverAllowAllDevices=False` + `receiverSupports444=False`）、`com.apple.coremedia.plist`（`0o644`）、纯 `arm64`（0 PAC）+ 双 JIT entitlements `bin/unixnu-corefp-helper`（`06698165…`）、`bin/sheng-power-bridge`（`arm64e`，无 `__mod_init_func`，`ea232f28…`）、`lib/libunixnu_ids_compat.dylib`（`fca88e52…`）、6/6 CoreFP `.so` + 7 固件 ELF（**0** 意外非固件 ELF）、**20/20** Mach-O CDHash 全中 trustcache（**`missing=0`**）；OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载并删除挂载目录。
+- **下一步上板实机验收（须先获用户当次明确同意后执行 `fastboot boot`）**：
+  - 优先上板验证 `awdl=1`：`fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88k-airplay-ids-awdl-corefp-on.img`（如需隔离 AWDL 可回退 `awdl=0`：`fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88k-airplay-ids-awdl-corefp.img`）。
+  - 验收项：① **AirPlay 4:2:0 接收出画**：MacBook → 平板投屏走经典 TCP 4:2:0 由 `QcomIris` 硬解正常出画（零 `-12910`）；② **AWDL / AirDrop**：`ifconfig awdl0` 带 `IFEF_AWDL`、`mDNSResponder` 绑定 `awdl0`、双向 AirDrop 发现与传文件；③ **`awdl=1` Wi-Fi 稳定性**：AirPlay 结束后与 Wi-Fi OFF→ON 切换期间 `en0` 不再断流或卡死回连（零 `SUSPEND` 倒置、零 `scan state 3 -EBUSY`）；④ **同步复核 `cd89b` 交互热修**：`WindowServer` 空闲低载与温度正常、无 `ThermalTrap.app` 抖动弹窗、17 阶背光 `0=全黑 / 1=2 nits 可见` 及 Mode B 音频正常。
+
+### 0.0 上一未上板整合构建：`cd89b-hw-interaction-hotfix`（2026-12-04 13:05 构建，**Not run on hardware**，离线全量审计通过，已并入 `cd88k`）
 - **定位**：针对 `cd89-hw-interaction` 首次上板实测暴露的 3 项交互/温控/显示热修（`WindowServer` 颜色矩阵空转致 97.5 °C、`ThermalTrap.app` 95 °C 抖动刷屏弹窗、亮度 1 格全黑）做精准修复，并同步带入 `main` 上已就绪的 AirPlay TCP 4:2:0 强制回退与 `awdl0` `IFEF_AWDL` 标志（复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`；新内核 `kernel.macho` `143,949,824` B，SHA-256 `d62a217854f406b2090f1c65181698709d039b454c167a64fcb46614a664f260`；构建日志 `UniXNU/out/build-logs/cd89b-hw-interaction-hotfix.log`）：
   - **启动镜像（默认 `awdl=0`，`boot-args` `884 / 1000 B`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd89b-hw-interaction-hotfix.img`（`210,915,328` B，SHA-256 `0a75270a2fcee32a5e7c18a8b493a0237349cb017618ae1175da28e1c876cf6a`）
   - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd89b-hw-interaction-hotfix.img`（`209,715,200` B，SHA-256 `49fbc35059a1b4b831ce419ec0504cd8a5467571e32531ccbb3031aa808c9ba8`）
@@ -91,7 +130,7 @@
   4. **休眠/唤醒与外设静默**：验证电源键单击与合盖唤醒遵循 `pmset`；进软件睡眠时无功放爆音、唤醒后音频/BT/Wi-Fi/背光/键盘全部正常恢复。
   5. **音频静音、键盘背光、前置隐私灯与温控**：测试系统静音键（原生 HAL mute）与 Mode B Dolby DAP 听感；测试 `sudo sysctl -w kern.unixnu_kb_backlight=50` 及 30 s 自动灭灯、开麦联动键盘 Mic LED 与前置绿色隐私灯（`kern.unixnu_led_mode`）；验证 LPM 下高负载 CPU/GPU 频点与温度表现。
 
-### 0.0 上一未上板整合构建：`cd88j-airplay-ids-awdl-corefp` 与 `cd88j-airplay-ids-awdl-corefp-on`（2026-12-04 11:50 构建，**Not run on hardware**，离线全量审计通过，由 `cd89-hw-interaction` 继承并扩展）
+### 0.0 上一实机验证构建：`cd88j-airplay-ids-awdl-corefp` 与 `cd88j-airplay-ids-awdl-corefp-on`（2026-12-04 11:50 构建，`-on` 变体已上板实测并完成 AirPlay `-12910` / `IFEF_AWDL` / AWDL-Wi-Fi Bugs A–D 取证，由 `cd88k` 取代）
 - **在 `cd88i` 实机验证基础上补齐 `P2P_DEVICE` `cfg80211` 注册修复（独立干净只读克隆构建，零干扰主工作区并发修改；复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`；新内核 `kernel.macho` `143,884,288` B，SHA-256 `bdf62a0130d9c7fb8039745f7cb5ca38c24c1680aba6957c380c3e579a3383b8`）**：
   - **`awdl=1` 变体（优先实测，`boot-args` `891 / 1000 B`）**：
     - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88j-airplay-ids-awdl-corefp-on.img`（`210,915,328` B，SHA-256 `6997ddcb649985f384d210c6b9b5772ed6d5d7e0e336eff7ef70a340e98bccf5`）
@@ -371,10 +410,10 @@
 
 | 类别 | 路径 | 保留内容 |
 |---|---|---|
-| v4 启动镜像（内置 SSD） | `UniXNU/out/flash/` | `cd89-hw-interaction`（最新整合未上板，含 5 条软硬件交互主线 + Mode B 原厂 Dolby DAP/HALO 音频）、`cd88j-airplay-ids-awdl-corefp{,-on}`、`cd88i-airplay-ids-awdl-corefp{,-on}`、`cd88h-airplay-ids-awdl-corefp{,-on}`、`cd88g-airplay-ids-awdl{,-on}`、`cd88f-dolby-audio`、`cd88e-airplay-ids-awdl{,-on}`、`cd88e-airplay-clone-fix`、`cd88d-wifi-bpf-airplay-sw`、`cd88c-wifi-corefp-awdl`、`cd88b-airplay-lockscreen`、`cd88-airplay-lockscreen`、`cd87b-ids-airplay`、`cd87-ids-airplay`、`cd86b-lockscreen`、`cd86-features`、`cd85-sched-perf`、`cd84-2077` |
+| v4 启动镜像（内置 SSD） | `UniXNU/out/flash/` | `cd88k-airplay-ids-awdl-corefp{,-on}`（最新整合未上板，含 AirPlay 4:2:0 TCP 接收修复 + `IFEF_AWDL` + AWDL Bugs A–D 共存修复 + `cd89b` 显示/温控/背光热修 + Mode B 原厂音频 + 本地 6 `.so`）、`cd89b-hw-interaction-hotfix`、`cd89-hw-interaction`、`cd88j-airplay-ids-awdl-corefp{,-on}`、`cd88i-airplay-ids-awdl-corefp{,-on}`、`cd88h-airplay-ids-awdl-corefp{,-on}`、`cd88g-airplay-ids-awdl{,-on}`、`cd88f-dolby-audio`、`cd88e-airplay-ids-awdl{,-on}`、`cd88e-airplay-clone-fix`、`cd88d-wifi-bpf-airplay-sw`、`cd88c-wifi-corefp-awdl`、`cd88b-airplay-lockscreen`、`cd88-airplay-lockscreen`、`cd87b-ids-airplay`、`cd87-ids-airplay`、`cd86b-lockscreen`、`cd86-features`、`cd85-sched-perf`、`cd84-2077` |
 | 实机取证日志（内置 SSD） | `UniXNU/out/boot-logs/` | `cd83b-*`、`cd83c-*`、`cd84-*`（近期 2077 与内存取证） |
 | 溯源与构建日志（内置 SSD） | `UniXNU/out/{provenance,build-logs,nm-perf,ssh}/` | 全量 JSON 溯源、构建日志、性能报告、平板 SSH 密钥（`0700`/`0600`） |
-| 外置载荷（`/Volumes/UniXNUBuild`） | `.../sheng_macos/payload/` | `payload.img`、`payload.json`、`payload.cd89-hw-interaction.{img,json}`、`payload.cd88j-airplay-ids-awdl-corefp{,-on}.img`、`payload.cd88i-airplay-ids-awdl-corefp{,-on}.img`、`payload.cd88h-airplay-ids-awdl-corefp{,-on}.img`、`payload.cd88g-airplay-ids-awdl{,-on}.img`、`payload.cd88f-dolby-audio.img`、`payload.cd88e-airplay-ids-awdl{,-on}.{img,json}`、`payload.cd88e-airplay-clone-fix.{img,json}`、`payload.cd88d-wifi-bpf-airplay-sw.{img,json}`、`payload.cd88c-wifi-corefp-awdl.{img,json}`、`payload.cd88b-airplay-lockscreen.img`、`payload.cd85-sched-perf.{img,json}`、`payload.cd84-2077.img` |
+| 外置载荷（`/Volumes/UniXNUBuild`） | `.../sheng_macos/payload/` | `payload.img`、`payload.json`、`payload.cd88k-airplay-ids-awdl-corefp{,-on}.{img,json}`、`payload.cd89b-hw-interaction-hotfix.{img,json}`、`payload.cd89-hw-interaction.{img,json}`、`payload.cd88j-airplay-ids-awdl-corefp{,-on}.img`、`payload.cd88i-airplay-ids-awdl-corefp{,-on}.img`、`payload.cd88h-airplay-ids-awdl-corefp{,-on}.img`、`payload.cd88g-airplay-ids-awdl{,-on}.img`、`payload.cd88f-dolby-audio.img`、`payload.cd88e-airplay-ids-awdl{,-on}.{img,json}`、`payload.cd88e-airplay-clone-fix.{img,json}`、`payload.cd88d-wifi-bpf-airplay-sw.{img,json}`、`payload.cd88c-wifi-corefp-awdl.{img,json}`、`payload.cd88b-airplay-lockscreen.img`、`payload.cd85-sched-perf.{img,json}`、`payload.cd84-2077.img` |
 | 外置内核（`/Volumes/UniXNUBuild`） | `.../sheng_macos/kernel/` | `kernel.{macho,json,map.json}`、`kernel.macho.cd83-ba8220ff` |
 | 外置 UEFI 固件（`/Volumes/UniXNUBuild`） | `.../sheng_macos/boot/` | `10.32 GiB` 验证版 `SILICIUM_UEFI.m60-12g-v2.fd` + `boot-bigwin-m60-12g-v2.img` + `boot.json`；兜底基线 `SILICIUM_UEFI.f7dff3b5.fd` + `boot-bigwin.img` |
 | 增量构建缓存 | 内置 `UniXNU/{build,.cache}` + 外置 `.../sheng_macos/tree/` | `NativeMetal` 必需的 `mesa-work` / `mesa-tu-macos27` / `mesa-compiler-host` / `native-metal-air-seed-macos27` / `native-metal-v2-work` 与 `tree/build/xnu`（所有 `m2v` 遗留产物已移除） |
@@ -388,8 +427,8 @@
 
 | 目录 | 活跃分支 | 当前提交 | 说明 |
 |---|---|---|---|
-| `UniXNU/` | `main` | `1c501c3` | 含 `1c501c3`（事件驱动 `sheng-power-bridge` LaunchDaemon、`NGPUADD2`/trustcache 集成与 `GopFramebuffer @ 83665e3` Night Shift 门控）、`36228d8`（AirPlay `receiverSupports444=False`）、`22efaab`（`unixnu-corefp-helper` `MAP_JIT` + entitlements）、`05ccfed`（`FTAuthKitManager` 剥离 `akd` BAA 头）、`76e7f3e`、`2e0a551`、`Adreno740` `95f6fa7`、`DarwinBoot` `2f804f7`、`AppleKeyStoreState` `9de5dbd` 等子模块 |
-| `UniXNU-sheng/` | `main` | `fb87d4a` | 含 `fb87d4a`（`BootDiagExport` 与 DVFS/GPU/温控只读表迁入 `__DATA_CONST,__const` 释放 `+6,184 B` `__PRELINK_TEXT`）、`0dedefd`（`sheng_screen_blanked` 静态链接定义）、`ec67817`（音频休眠/HAL 原生静音、键盘背光/Mic LED/`#152`、前置绿灯 `ShengLed`、BT 休眠、Wi-Fi `kPowerSave`、输入防息屏）、`5700221`（均衡 LPM CPU/GPU/`sched_prim.c` 调度偏向、休眠静默、多源温控闭环）、`e81e944`（电池 AC 同步/防抖、健康度与可选 80% 充停）、`d875213`（电源策略、0% 黑屏背光、`WillNotSleep`、休眠钩子、sysctl）、`416baf2`（`Ath12kWifi @ 57f4d56` `P2P_DEVICE` wdev 修复）、`6e853e5`/`a1aadda`（`awdl0` IOUC Event Pipe）、`9e429a6`（`QcomIris` 4 瓦片预算）、`298783a`（Mode B 原厂音频 `__DATA_CONST` 修复）、`QcaBluetooth` `34db3ae`、`ShengHidInput` `06d783c`；**工作区有 9 个未提交的本机根卷策略文件（绝不提交）** |
+| `UniXNU/` | `main` | `ada8cd4` | 含 `ada8cd4`（同步 `GopFramebuffer @ 5fbe9d1` `legacy-hw-color=1` 显示颜色矩阵热修）、`af9ad55`（`com.apple.airplay.plist` 设 `AVConfBasedMirroringReceiverAllowAllDevices=False` 强制经典 TCP 4:2:0 接收）、`1c501c3`（事件驱动 `sheng-power-bridge` LaunchDaemon 与 `NGPUADD2`/trustcache 集成）、`36228d8`（AirPlay `receiverSupports444=False`）、`22efaab`（`unixnu-corefp-helper` `MAP_JIT` + entitlements）、`05ccfed`（`FTAuthKitManager` 剥离 `akd` BAA 头）、`76e7f3e`、`2e0a551`、`Adreno740` `95f6fa7`、`DarwinBoot` `2f804f7`、`AppleKeyStoreState` `9de5dbd` 等子模块 |
+| `UniXNU-sheng/` | `main` | `55912a3` | 含 `55912a3`（升级 `Ath12kWifi @ 17e0ae8` ROC cancel UAF/leak 与 `P2P_DEVICE` STA/关机共存修复）、`584865d`（macOS `AWDL_OPER_MODE` `0=AUTO/1=MANUAL/2=SUSPENDED` 与 12 B `SYNC_ENABLED` 偏移 `+8`）、`14c7a3f`（macOS 17 阶背光曲线）、`eddf1d9`（IOPM 温控仅 `TRAPPING/SLEEPING` + 10 s 保持）、`3406d79`（`awdl0` `IFEF_AWDL` `0x003e0000` 与诊断）、`fb87d4a`（`__DATA_CONST,__const` 余量加固）、`0dedefd`、`ec67817`、`5700221`、`e81e944`、`d875213`、`416baf2`、`6e853e5`/`a1aadda`（`awdl0` IOUC Event Pipe）、`9e429a6`（`QcomIris` 4 瓦片预算）、`298783a`（Mode B 原厂音频 `__DATA_CONST` 修复）、`QcaBluetooth` `34db3ae`、`ShengHidInput` `06d783c`；**工作区有 9 个未提交的本机根卷策略文件（绝不提交）** |
 | `UniXNU-sm8550-common/` | `main` | `2dc650c` | 与上游一致（0/0） |
 | `uefi-sheng/` | `sheng` | `1f116c58` | 含 12 GiB ABL 动态内存图与 9 GiB 窗口上限，53 个子模块对齐 |
 | `NativeMetal/` | `local/integration-20261202-2077` | `79eea6e` | 基于 `upstream/2077` 叠 A740/CP2077 + AirPlay `air.abs_diff`/quadgroup/RO↔RW shadow fallback + 回收 `IOSurfaceID`/自冲突加固；`./unixnu` 默认直接读取 `../NativeMetal` |
@@ -435,14 +474,12 @@
 
 ## 仍未关闭的事项与后续路线图
 
-1. **`cd88h-airplay-ids-awdl-corefp-on`（`awdl=1` + 本地 5 `.so` 自动落盘，重点实测）与 `cd88h-airplay-ids-awdl-corefp`（`awdl=0` 回退基线）实机验收（仅在获用户当次明确同意后执行 `fastboot boot`）**：
-   - **优先上板验收 `awdl=1` 变体（`fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88h-airplay-ids-awdl-corefp-on.img`）**：
-     - **Track 3（AWDL / 隔空投送 — 核心待验）**：确认 `ifconfig en0` / `ifconfig awdl0` 的 `SIOCGIFMEDIA` 报 `IFM_IEEE80211`（`0x80`、`media: autoselect`）、`wifip2pd` 发现 `en0 [Infrastructure]` 与 `awdl0 [AirLink]` 并接受 `airportd`/`sharingd`/`rapportd`/`ControlCenter` XPC、`awdl0` 转为 `status: active` 并同步 `CN` 社交信道（ch 6 + 149 master=149）、`en0` 无断流；实测平板与 MacBook Air 双向 AirDrop 发现与传文件。
-     - **Track 2（CoreFP 零 `sudo` 自动落盘实机验收）**：确认 XNU 已将 5 份 `.so` 解压至持久 Data 卷 `/private/var/ngpu/lib/corefp/`，`unixnu-corefp-helper` 开机即 `lib_loaded=true`（非 `not_configured`）并可由 UID 501 调通 `STATUS`/SAP/FPDI/ADI；`TDIdentityService/register status=6001` 客户端链路已在 `cd88g` 确证封顶。
-     - **Track 1（AirPlay 接收端 + 发送端）**：继续验证 MacBook → 平板投屏渲染与平板 → MacBook 镜像（从屏不冻结 + 30 fps 软编）。
-   - **回退基线（`awdl=0`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88h-airplay-ids-awdl-corefp.img`（及无 `.so` 的纯净 `cd88g-airplay-ids-awdl.img`）。
-   - **Mode B 原厂 Dolby DAP + 6 功放 HALO 实机试听（`fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88f-dolby-audio.img`，或基于 `UniXNU-sheng @ c4d392b+` 重新带 `SHENG_STOCK_AUDIO_MANIFEST` 打进合包）**：
-     - 确认开机音频就绪、内核日志 `DAP` 回读与 6 颗 CS35L43 HALO DSP 零报错、低音与整体听感（Virtual Bass `vbon`）及音量曲线正常。
+1. **`cd88k-airplay-ids-awdl-corefp-on`（`awdl=1` 优先实测）与 `cd88k-airplay-ids-awdl-corefp`（`awdl=0` 回退基线）实机验收（仅在获用户当次明确同意后执行 `fastboot boot`）**：
+   - **优先上板验收 `awdl=1` 变体（`fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88k-airplay-ids-awdl-corefp-on.img`）**：
+     - **Track 1（AirPlay 4:2:0 TCP 接收端 + 发送端）**：确认 MacBook → 平板屏幕镜像回退经典 TCP 4:2:0 由 `QcomIris` 正常硬解出画（零 `-12910`），平板 → MacBook 镜像保持 30 fps 软编且从屏不冻结。
+     - **Track 3（AWDL / 隔空投送与 Wi-Fi 共存稳定性）**：确认 `ifconfig awdl0` 携带 `IFEF_AWDL`（`0x003e0000`）、`mDNSResponder` 绑定 `awdl0`、平板与 MacBook Air 双向 AirDrop 发现与传文件；确认 AirPlay 结束后及 Wi-Fi 开关切换期间 `en0` 不再断流或卡死回连（零 `SUSPEND` 倒置、零 `scan state 3 -EBUSY`）。
+     - **Track 2 & `cd89b` 交互热修复核**：确认 `unixnu-corefp-helper` 在线就绪、`WindowServer` 空闲低载与温度正常、无 `ThermalTrap.app` 抖动弹窗、17 阶背光（`0=全黑`、`1=2 nits 可见`）与 Mode B 原厂 Dolby DAP 音频正常。
+   - **回退基线（`awdl=0`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88k-airplay-ids-awdl-corefp.img`（同含 AirPlay 4:2:0、`cd89b` 全部热修与 Mode B 音频，默认关闭 `awdl0`）。
 2. **AirPlay / VideoToolbox 硬件编码备选路线（项 2B — 备选落盘，当前暂不实施）**：
    - **背景与上游核查**：查过 `UniXNU/*`（`gh search prs --owner UniXNU 'iris'` 仅有解码 PR `#87`/`#90`，无编码 PR）。`cd88d` 项 2A 使用 CPU `AppleH264SW.bundle` 解决黑屏；如后续需要更低 CPU 占用、更高帧率/分辨率（4K/60 FPS）的 AirPlay 屏幕镜像或通用硬编能力，可启用本备选方案。
    - **代码现状**：`UniXNU-sheng/drivers/QcomIris/kernel/VtHost.cpp`（`VTHostBuildVersion = UniXNU iris`）已为 H.264/HEVC 解码提供 `AppleVideoToolboxParavirtualizationDriver`（`IrisMediaDecoder`），且已包含约 600 行 `ParavirtualizedVideoEncoder` 框架脚手架，当前由 `VtHost.cpp:98` 的 `constexpr bool VtEncoder = false;` 禁用（`IrisMedia.h`/`.cpp` 尚未实现 `IrisMediaEncoder`）。
