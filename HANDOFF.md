@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-04 08:33
+更新时间：2026-12-04 09:00
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -10,8 +10,30 @@
 
 ## 当前状态与最近里程碑
 
-### 0. 最新整合构建：`cd88e-airplay-ids-awdl` 与 `cd88e-airplay-ids-awdl-on`（2026-12-04 构建，**Not run on hardware**，离线全量审计通过）
-- **双镜像产物（复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`；新内核 `kernel.macho` `143,884,288` B，SHA-256 `469a0f384c9b858058b21221e45093a29123a57cfd32b51ede97e2081bd3c7f0`；构建日志 `UniXNU/out/build-logs/cd88e-airplay-ids-awdl.log`）**：
+### 0. 最新整合构建：`cd88g-airplay-ids-awdl` 与 `cd88g-airplay-ids-awdl-on`（2026-12-04 09:00 构建，**Not run on hardware**，离线全量审计通过）
+- **基于 `cd88e-airplay-ids-awdl-on` 实机测试定位出的 2 项精准修复（复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`；新内核 `kernel.macho` `143,884,288` B，SHA-256 `ee2a670b3581e87d2f682cc2c49d5fa5e0058c5afc6a92041dff556706042832`；构建日志 `UniXNU/out/build-logs/cd88g-airplay-ids-awdl.log`）**：
+  - **默认基线（`awdl=0`，`boot-args` `884 / 1000 B`）**：
+    - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88g-airplay-ids-awdl.img`（`210,915,328` B，SHA-256 `0b2fbc8f35de6ad42440a7f9559c2a5372c95188010fc4e7122a5de1a343b322`）
+    - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88g-airplay-ids-awdl.img`（`209,715,200` B，SHA-256 `724a641a6b3f4e7a40614d121bd9cad4ae9d072c24678a217a07b326b61a315e`）
+    - 溯源：`UniXNU/out/provenance/cd88g-airplay-ids-awdl.json`
+  - **`awdl=1` 变体（`boot-args` `891 / 1000 B`）**：
+    - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88g-airplay-ids-awdl-on.img`（`210,915,328` B，SHA-256 `19f9aac0fe845dbff0edb52057462557877fb6ab576cdce7afa404cfa823d985`）
+    - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88g-airplay-ids-awdl-on.img`（`209,715,200` B，SHA-256 `59c4aaa15f02dfda99701321d154e02c1ab5272ec2ce2f7483ad0208a9795a06`）
+    - 溯源：`UniXNU/out/provenance/cd88g-airplay-ids-awdl-on.json`
+  - **整合基线提交**：`UniXNU @ 05ccfed`、`UniXNU-sheng @ c4d392b`（含 `298783a` 音频节区修复，本镜像未启用 `SHENG_STOCK_AUDIO_MANIFEST` 保持单变量验证）、`Ath12kWifi @ 525840e`、`GopFramebuffer @ 3214cb4`、`NativeMetal @ 79eea6e`、`uefi-sheng @ 1f116c58`。
+- **相对 `cd88e` 新增的 2 项精准修复**：
+  1. **`wifip2pd` 加入 `vmm-hide=`（`UniXNU-sheng @ c4d392b`，打通 AWDL / AirDrop XPC）**：`cd88e-airplay-ids-awdl-on` 实机排查证实 `/usr/libexec/wifip2pd` 是全系统唯一因 `kern.hv_vmm_present == 1` 拒绝 XPC 的进程（每 5 秒以 `Rejecting XPC connection ... because virtual machine does not support Wi-Fi` 拒绝 `airportd` / `sharingd` / `rapportd` / `ControlCenter`）。在 `package/BootWatchdogPolicy.c` 的 macOS `PE_builtin_boot_args` `vmm-hide=` 追加 `,wifip2pd`（14 进程，`162 / 255 B`，iPadOS 不变），并同步更新 `scripts/check-vmm-hide-policy-host.py`（ASan/UBSan + 内核匹配函数实测 PASS）。
+  2. **`FTAuthKitManager` 回调层剥离 `akd` BAA 错误头（`UniXNU @ 05ccfed`）**：`cd88e` 实机 `identityservicesd` 细粒度日志显示 `IdsCompat` 已消除 `IDSBAASignerErrorDomain Code=4`（`sepk`）并让 Swift 签名层过滤掉 `x-apple-baa-*`，但 `FTMessageDelivery_HTTP` 在签名**前**还会额外调用一次 `FTAuthKitManager -anisetteHeadersForRequest:completionBlock:`，仍从 `akd` 收到 `x-apple-baa-error` / `x-apple-baa-time` / `x-apple-baa-version`。在 `UniXNU/scripts/ids-compat/IdsCompat.mm` 补齐 `FTAuthKitManager -anisetteHeadersForRequest:completionBlock:` 与 `-anisetteHeadersWithSigningData:completion:`（均为单参数 `void (^)(NSDictionary *)`）的回调过滤，在 SEP 不可用时剥离 `x-apple-baa-*` / `x-apple-host-baa-*` 同时保留全部 `X-Apple-I-MD*` / `X-Apple-I-SDID` Anisette 头，并遵守 `UNIXNU_IDS_COMPAT_BAA_COMPAT=0` 逃生开关。
+- **主机验证与离线全量审计（ALL PASS，Not run on hardware）**：
+  - 主机测试：`UniXNU/tests/macos` **74/74 PASS**（含新增 `FTAuthKitManager` BAA 头过滤与 kill-switch ASan/UBSan 测试）、`UniXNU/tests/build` **59/59 PASS**、`check-vmm-hide-policy-host.py`（`162 / 255 B`，14 进程）、`check-boot-watchdog-policy.py`、`check-fairplay-diag-export-host.py`、`check-log-formats.py`（98 条）全绿。
+  - 离线镜像审计（双镜像均通过）：`bootimg-contents.py` 逐字节校验 UEFI (`472370e2…`) 与 payload (`signature=0`)；`kernel.macho` 含 `rapportd,ControlCenter,wifip2pd` 与 AWDL `AirLink` / `IO80211VirtualInterfaceRole` / 国家码同步字符串；`kernel.macho.gpuaddon`（`NGPUADD2`，**407** 项，`17,310,088` B）含 **0** 非固件 ELF、**19/19** Mach-O CDHash 全量命中 `kernel.macho.trustcache`（`missing=0`，与 `owner-trust.bundle` `451,748` B 逐字节一致），含新版 `lib/libunixnu_ids_compat.dylib`（`105,248` B，`arm64e`，0 `__mod_init_func`，CDHash `fca88e5218cb9b26c41728c6cce579132312d1d2`）、`bin/unixnu-corefp-helper`（`129,808` B，纯 `arm64` 0 PAC，CDHash `f357d576…`）及 `com.apple.airplay.plist`/`com.apple.coremedia.plist`（`0644`）；OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载。待用户同意后 `fastboot boot` 上板实测。
+
+### 0.0 上一实机验证构建：`cd88e-airplay-ids-awdl` 与 `cd88e-airplay-ids-awdl-on`（2026-12-04 构建，`-on` 变体已上板实测，由 `cd88g` 取代）
+- **实机验证结论（`boot-v4-payload.bigwin-cd88e-airplay-ids-awdl-on.img`，槽位 `a`）**：
+  - **主线 1（AirPlay 接收端）— 实机 PASS**：`ControlCenter` 监听 `TCP *:7000 (LISTEN)`（IPv4 + IPv6）并输出 `[AirPlayReceiverKit] Receiver server started successfully.`；局域网宿主机 MacBook Air 即时发现 `_airplay._tcp` / `_raop._tcp` 并与 `:7000` 完成 HTTP `200` 通信。同期 `IPConfiguration` 全程零 `RouterARPTimedOut`（确认 `cd88d` BPF ARP 修复实机干净）。
+  - **主线 3（AWDL / AirDrop）— `awdl0` 拉起且 `en0` 零回退，定位唯一阻断（已于 `cd88g` 修复）**：`awdl0` 正常创建且 `UP/RUNNING`，`en0` 流量稳定，`rapportd` BLE 扫描已持续发现周边 Apple AirDrop 设备；唯一阻断是 `/usr/libexec/wifip2pd` 未列入 `vmm-hide=`，持续拒绝 `airportd`/`sharingd`/`rapportd`/`ControlCenter` 的 XPC 连接。
+  - **主线 2（Phase B CoreFP + IDS BAA）— 部分 PASS + 新发现（已于 `cd88g` 加固）**：`unixnu-corefp-helper` 以 `0666` socket + 自动建 `/private/var/db/unixnu-corefp` + `iokit` 设备 ID 正常运行（UID 501 IPC 通；`.so` 投放因平板 `sudo` 需密码且传到第 4 个 `.so` 时平板断网/休眠中断，待唤醒后补传并由用户在平板终端执行一条 `sudo install` 落盘到持久卷）。`identityservicesd` 内 `IDSBAASigner` 已切换至 `Code=8`（不再调 `sepk`），`initializeValidation` 返回 HTTP 200，Swift 签名层已过滤 `x-apple-baa-*`，但 `FTMessageDelivery_HTTP` 预签名 `FTAuthKitManager` 调用仍从 `akd` 收到 `x-apple-baa-error`（已在 `cd88g` 补齐回调剥离）；`TDIdentityService/register` 本次仍返回 `status=6001`（`ServerRegistrationUnsupported`），待 `cd88g` 复测确认是否受服务端 GSX/UCRT 策略边界约束。
+- **双镜像产物（复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`；内核 `kernel.macho` `143,884,288` B，SHA-256 `469a0f384c9b858058b21221e45093a29123a57cfd32b51ede97e2081bd3c7f0`；构建日志 `UniXNU/out/build-logs/cd88e-airplay-ids-awdl.log`）**：
   - **默认基线（`awdl=0`，`boot-args` `884 / 1000 B`）**：
     - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88e-airplay-ids-awdl.img`（`210,915,328` B，SHA-256 `929099718e197bc9b4ea6a0837ecf387134bfe15772dff70213c4be8f9016da4`）
     - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88e-airplay-ids-awdl.img`（`209,715,200` B，SHA-256 `6e83bcacd8787cbc7d5956b2c9c7508f6f1e586dd21aac26d7c918bc25562391`）
@@ -259,15 +281,13 @@
 
 ## 仍未关闭的事项与后续路线图
 
-1. **`cd88e-airplay-ids-awdl`（默认 `awdl=0`）与 `cd88e-airplay-ids-awdl-on`（`awdl=1` 变体）实机验收（仅在获用户当次明确同意后执行 `fastboot boot` 与 `--deploy-ssh --execute`）**：
-   - **默认基线验收（`fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88e-airplay-ids-awdl.img`）**：
-     - **AirPlay 发送端（镜像从屏不冻结 + 30 fps 软编）**：确认 6 项 `com.apple.coremedia.plist` 开机生效；投送至局域网 Mac 时 `WindowServer` 不再出现 `failed to copy main layer`，平板作为从屏画面与光标实时同步（切「优化为：UniXNU Display」保持 HiDPI 主屏）。
-     - **Track 1（AirPlay 接收端）**：确认系统设置 → 通用 → 隔空投送与接力中可开启「隔空播放接收器」（先选「同一网络上的所有人」测试），`ControlCenter` 监听 `*:7000` 并广播 `_airplay._tcp`，局域网 Mac 可发现并投屏到平板（若 UDP 接收黑屏再评估 `AVConfBasedMirroringReceiverAllowAllDevices=false`）。
-     - **Track 2（Phase B CoreFP 投放 + IDS BAA 降级）**：获用户同意后运行 `python3 scripts/stage-corefp.py --deploy-ssh --execute --ssh-target <user@host> --ssh-key <key> --restart-ids` 将 `UniXNU/.cache/corefp/*.so` 原子投放至 `/private/var/db/unixnu-corefp/lib/`；确认 `/private/var/run/unixnu-corefp-helper.sock` 权限 `0666`、UID 501 可连、`lib_loaded=true`（若平板无 CLT `python3` 可直接用 helper 客户端或 `nc` 校验）；观察 `identityservicesd` 是否消除 `IDSBAASignerErrorDomain Code=4` / `x-apple-baa-error`，并记录 `TDIdentityService.woa/wa/register` 服务端返回码（若 `status=0` 验证 `rapportd` `idsIsSignedIn=YES` 与 `_companion-link._tcp`；若仍因服务端 GSX/UCRT 策略拒签则确认边界）。
-     - **基础回归**：验证 Wi-Fi 2.4G→5G 切频瞬时同步、Focus Pen 交互优化（`9810860` + `06d783c`）、`QcomIris` 硬解、锁屏、键盘、蓝牙无回归。
-   - **`awdl=1` 变体实机验收（`fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88e-airplay-ids-awdl-on.img`）**：
-     - 确认 `en0` 关联与吞吐无回归、`awdl0`（`IO80211VirtualInterfaceRole="AirLink"`）上线且 `wifip2pd` 启动零崩溃、国家码同步（`CN` ch 6+149 master=149）、休眠确认 `< 50 ms`；验证平板与局域网 Mac 双向 AirDrop 发现与文件传输。
-   - **Mode B 原厂 Dolby DAP + 6 功放 HALO 实机试听（`fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88f-dolby-audio.img`，或基于 `UniXNU-sheng @ 298783a` 重新带 `SHENG_STOCK_AUDIO_MANIFEST` 打进合包）**：
+1. **`cd88g-airplay-ids-awdl-on`（`awdl=1` 变体，重点实测）与 `cd88g-airplay-ids-awdl`（默认 `awdl=0` 回退基线）实机验收（仅在获用户当次明确同意后执行 `fastboot boot`）**：
+   - **优先上板验收 `awdl=1` 变体（`fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88g-airplay-ids-awdl-on.img`）**：
+     - **Track 3（AWDL / 隔空投送 — 核心待验）**：确认 `/usr/libexec/wifip2pd` 不再报 `because virtual machine does not support Wi-Fi`、`airportd`/`sharingd`/`rapportd`/`ControlCenter` XPC 建链成功、`awdl0`（`IO80211VirtualInterfaceRole="AirLink"`）转为 `status: active` 并同步 `CN` 社交信道（ch 6 + 149 master=149）、`en0` 流量与大文件传输无断流；实测平板与 MacBook Air 双向 AirDrop 发现与传文件。
+     - **Track 1（AirPlay 接收端 + 发送端）**：`cd88e` 已实机验证 MacBook Air 发现平板 `_airplay._tcp`（`:7000`）且 HTTP 200；进一步在 `cd88g` 上验证 MacBook → 平板画面投屏渲染与平板 → MacBook 镜像（从屏不冻结 + 30 fps 软编）。
+     - **Track 2（Phase B CoreFP 投放 + IDS BAA 预签名过滤）**：将 `UniXNU/.cache/corefp/*.so` 传至平板暂存目录并由用户在平板终端执行 `sudo install` 落盘到持久卷 `/private/var/db/unixnu-corefp/lib/` 后重载 `org.unixnu.corefp-helper`，验证 `lib_loaded=true`；检查 `identityservicesd` 中 `FTAuthKitManager` 已彻底零 `x-apple-baa-error` 泄漏，并复测 `TDIdentityService.woa/wa/register` 返回码（若 `status=0` 验收 `rapportd` `idsIsSignedIn=YES` 与 `_companion-link._tcp`；若仍 `status=6001` 则确证 Apple 服务端 GSX/Serial/UCRT 硬件准入边界）。
+   - **回退基线（`awdl=0`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88g-airplay-ids-awdl.img`（若 `awdl=1` 触发 Wi-Fi 稳定性问题可即时回退）。
+   - **Mode B 原厂 Dolby DAP + 6 功放 HALO 实机试听（`fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88f-dolby-audio.img`，或基于 `UniXNU-sheng @ c4d392b+` 重新带 `SHENG_STOCK_AUDIO_MANIFEST` 打进合包）**：
      - 确认开机音频就绪、内核日志 `DAP` 回读与 6 颗 CS35L43 HALO DSP 零报错、低音与整体听感（Virtual Bass `vbon`）及音量曲线正常。
 2. **AirPlay / VideoToolbox 硬件编码备选路线（项 2B — 备选落盘，当前暂不实施）**：
    - **背景与上游核查**：查过 `UniXNU/*`（`gh search prs --owner UniXNU 'iris'` 仅有解码 PR `#87`/`#90`，无编码 PR）。`cd88d` 项 2A 使用 CPU `AppleH264SW.bundle` 解决黑屏；如后续需要更低 CPU 占用、更高帧率/分辨率（4K/60 FPS）的 AirPlay 屏幕镜像或通用硬编能力，可启用本备选方案。
