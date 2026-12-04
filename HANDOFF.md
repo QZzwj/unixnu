@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-05 03:50
+更新时间：2026-12-05 04:2x
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -11,6 +11,58 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0. AirDrop 双向发现不了：根因与 `cd88r-awdl-mon-diag-on`（2026-12-05 04:2x，Claude；镜像 Not run on hardware）
+
+- **在板实测（`cd88q-on`，`bootsessionuuid=714F013A-…`，`awdl=1`）**：
+  - `awdl0` 为 `active`，有 `fe80::` 地址；`link id 15` 丢包为 0。
+  - 30 s 一条的 `awdl: st`：平板持续发 PSF/MIF（固件完成 2346 成功 / 286 失败），但收到的 PSF、MIF、AWDL 数据帧都是 0，对端数 0。
+  - WMI 管理帧收了 4412 个，其中动作帧 2 个、苹果厂商帧 0 个。监控状态环有 PPDU（`mo=6085/…`），交到 `rx_deliver` 的 MPDU 是 0。Wi-Fi 重连后计到 `mo=566/1`，偶尔交出 1 个。
+- **本机 MacBook（Mac17,3，基础网络在 2.4 GHz 4 信道）同时段的日志**：
+  - Mac 的 `awdl0` 活跃，信道序列 `[4 0 149 0 0 149 4 4 6 0 149 0 0 149 4 4]`，能看到另外两台苹果设备并缓存它们的 `_airdrop._tcp` 记录。
+  - 平板 `72:5F:11:E1:57:65` 只出现在内核里：`actionFrameReport SUI … changed from 0 to N`，之后过段时间 `removePeer` / `Posted Peer Absence`。
+  - 没有一次 `Peer Presence`，`wifip2pd` 里也没有平板的任何服务记录。
+- **对 carbon 结论的核实**：
+  - "平板发出的帧 Mac 收得到"成立。
+  - "Mac 的 wifip2pd/sharingd 已解析出平板的 `_airdrop._tcp` PTR"不成立：那些记录来自对端 `3a:0a:b5:…`。
+  - `Waiting set routable for Peer … to see this DUT` 说的是对端 `FA:F6:04:2D:39:67`，不是平板。但它说明了 Mac 的放行条件：对端要表现出看得见本机。
+- **根因（已确认到这一层）**：平板收不到对端的 AWDL 帧。
+  - 平板同步不到 Mac，发出的帧里也就体现不出看见了 Mac，Mac 因此只建对端、从不放行。这是"平板 → Mac"方向发现不了的原因。
+  - 平板自己的对端表一直为空，这是"Mac → 平板"方向发现不了的原因。
+  - 两个方向是同一个原因。
+- **为什么收不到（未定位，`cd88r` 要回答）**：
+  - WCN7850 没有独立的 monitor DMA，"非本机"（MO）帧的载荷只能经监控目的环（`rxdma_err_dst_ring`）拿到。
+  - `cd88o` 和 `cd88q` 的 RX 过滤配置逐字相同，两版只有 `wifi7/dp_mon.c` 的取帧代码不同。o 前 4.4 s 交出过 160 个 MPDU（含 3 帧苹果 PSF，对端数到 2），q 基本为 0。
+  - 当前配置给 RXDMA 缓冲环用的是普通 RX 的 TLV（`MPDU_START|RX_PACKET|MSDU_END`，`offset_valid=true`），也没有 monitor vdev。上游给 WCN7850 的 monitor 模式（`ath12k_dp_tx_htt_rx_monitor_mode_ring_config`）是 `MON_DEST_RING` TLV、`offset_valid=false`、FP+MO 全类型。
+  - 光看代码分不清是"硬件没往目的环写"还是"写了但驱动没取出来"。
+- **`cd88r` 诊断改动**：
+  - `Ath12kWifi @ 6f81305`：新增 `tools/patches/ath12k-awdl-mon-diag.patch`。
+    - 给监控目的环加计数。在 `awdl: st` 之后多打三行 `awdl: md1/md2/md3`：
+      - 窥到的条目数 `pk`、取空 `z`；
+      - 取空的原因：重复链路描述符 `du`、无 MSDU `nm`、无 skb `ns`、MPDU 无效 `bm`、PPDU 号等待 `ho`、推送原因丢弃 `dr`、地址不符 `pa`；
+      - 卡住跳过 `sk`、PPDU 号不符退出 `br`；
+      - 交付 `dv`，其中 AWDL 动作 `a`、AWDL 数据 `d`、其他 `o`、被拒 `rj`；
+      - 状态缓冲 `ss`、目的环头尾 `hp/tp`，以及最近的 PPDU 号、错误码、解封装类型。
+    - 新增运行时可选的 RX 配置变体：
+      - 1：缓冲环用 `MON_DEST_RING` TLV，保留 REO 偏移；
+      - 2：上游 monitor 模式的原样配置；
+      - 3：只把状态环换成上游全类型过滤。
+    - 非 0 变体 60 s 后自动回到 0。默认行为不变。
+  - `UniXNU-sheng @ 79707fc`：`kern.unixnu_awdl_rxcfg`（仅 `awdl=1`，普通用户可写），用来选变体。
+  - 主机测试（当回合）：`test-awdl-proto`、`test-p2p-awdl`（742 项）、`test-mainline-runtime`、`test-buffers`、`test-cfg80211-control`、`check-ath12k-exports`（35/35）、`check-log-formats`（119）、`check-wifi-awdl-host` 全部 PASS。
+- **镜像 `cd88r-awdl-mon-diag-on`（Not run on hardware）**：
+  - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88r-awdl-mon-diag-on.img`，SHA-256 `cd7fb61e3aaf6964e3b8604a8e70fc68d11f6ca245a2636a3ed3fe0b00bf390c`。
+  - 载荷 `payload.cd88r-awdl-mon-diag-on.img`，SHA-256 `0499d6ce51401f5e62c5ed9d8b983d2ebdfd433600b9878f40dfb539c3681b02`。
+  - 启动参数与 `cd88q-on` 集合相同（只是 `awdl=1` 的位置不同）；UEFI 内核 `472370e2…` 不变；NativeMetal CDHash 在 trustcache 内。
+  - 构建日志 0 警告 0 错误；`com.apple.kernel` 非代码 `__TEXT` 为 1,934,391 B，余量 11,209 B（同法量 cd88q 得 1,934,721 B，与原记录一致）。
+  - 溯源 `UniXNU/out/provenance/cd88r-awdl-mon-diag-on.json`。
+- **上机步骤**（须用户当次同意 `fastboot boot`）：
+  1. 本机打开"隔空投送"窗口，让 Mac 的 AWDL 处于活跃发现状态。
+  2. 把 `scripts/tablet-awdl-rxcfg-ab.sh` 传上平板，脱离 SSH 运行，依次试变体 `0 1 3 2`，每个 60 s，记录 `awdl:` 行和 en0 网关连通性，最后取回结果文件。
+  3. 按计数定位：
+     - `pk=0` 说明硬件没写目的环，看哪个变体能让 `pk`/`a` 增长；
+     - `pk>0` 但 `z` 大，按取空原因修取帧逻辑。
+     - 再把能用的配置固化为默认，确保不影响 en0。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
