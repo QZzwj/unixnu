@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-04 09:00
+更新时间：2026-12-04 09:40
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -10,8 +10,30 @@
 
 ## 当前状态与最近里程碑
 
-### 0. 最新整合构建：`cd88g-airplay-ids-awdl` 与 `cd88g-airplay-ids-awdl-on`（2026-12-04 09:00 构建，**Not run on hardware**，离线全量审计通过）
-- **基于 `cd88e-airplay-ids-awdl-on` 实机测试定位出的 2 项精准修复（复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`；新内核 `kernel.macho` `143,884,288` B，SHA-256 `ee2a670b3581e87d2f682cc2c49d5fa5e0058c5afc6a92041dff556706042832`；构建日志 `UniXNU/out/build-logs/cd88g-airplay-ids-awdl.log`）**：
+### 0. 最新本地整合构建：`cd88h-airplay-ids-awdl-corefp` 与 `cd88h-airplay-ids-awdl-corefp-on`（2026-12-04 09:40 构建，**Not run on hardware**，离线全量审计通过）
+- **基于 `cd88g-airplay-ids-awdl-on` 实机排查定位的 `wifip2pd` 接口发现修复 + 按用户要求经 `UNIXNU_COREFP_LOCAL_DIR` 打包本地 5 份 CoreFP `.so`（仅本机测试镜像、绝不入 git/PR；复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`；新内核 `kernel.macho` `143,884,288` B，SHA-256 `d4821ed0c6eb2a152652b74630bfd0d72199daf8a383b0d8f4ebe17eb0dfad9b`；构建日志 `UniXNU/out/build-logs/cd88h-airplay-ids-awdl.log`）**：
+  - **`awdl=1` 变体（优先实测，`boot-args` `891 / 1000 B`）**：
+    - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88h-airplay-ids-awdl-corefp-on.img`（`210,915,328` B，SHA-256 `0676c04ec8d41d1339de8833b5dd638c469239486fb98b0720cb5de1767df995`）
+    - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88h-airplay-ids-awdl-corefp-on.img`（`209,715,200` B，SHA-256 `fb4edfe2f55fae312ae648c6f651ac2b806d41f8d6af25aec1c698acd71af9b8`）
+    - 溯源：`UniXNU/out/provenance/cd88h-airplay-ids-awdl-corefp-on.json`
+  - **默认基线（`awdl=0`，`boot-args` `884 / 1000 B`）**：
+    - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88h-airplay-ids-awdl-corefp.img`（`210,915,328` B，SHA-256 `ef5fbe4e4794aa6f4c984b7dcf0bdc9b6669cd5a9dbe807de08171f03e043594`）
+    - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88h-airplay-ids-awdl-corefp.img`（`209,715,200` B，SHA-256 `f1c1b57077058b405d6d0e6c623d48d280b63ca2a8c312927b1a885bf94d24bd`）
+    - 溯源：`UniXNU/out/provenance/cd88h-airplay-ids-awdl-corefp.json`
+  - **整合基线提交**：`UniXNU @ 05ccfed`、`UniXNU-sheng @ a361ca5`、`Ath12kWifi @ 525840e`、`GopFramebuffer @ 3214cb4`、`NativeMetal @ 79eea6e`、`uefi-sheng @ 1f116c58`。
+- **相对 `cd88g` 新增内容**：
+  1. **`ShengEthernet::start()` 补齐 `setSelectedMedium(medium)`（`UniXNU-sheng @ a361ca5`）**：`cd88g` 实机证实 `vmm-hide=...,wifip2pd` 已彻底消除 `because virtual machine does not support Wi-Fi`，但 `wifip2pd` 随即报 `because there is no Wi-Fi`。反汇编 macOS 27 `/usr/libexec/wifip2pd` 实锤：`IOServiceMatched` 回调对每个带 `IOInterfaceName` 的接口调 `SIOCGIFMEDIA`（`0xc02c6938`）并校验 `(ifm_current & 0xe0) == 0x80`（`IFM_IEEE80211`），而 `ShengEthernet::start()` 虽发布了 `kIOMediumIEEE80211Auto`（`0x80`）并传给 `setLinkStatus()`，却漏调 `setSelectedMedium(medium)`，导致 `IOSelectedMedium=""`、`ifm_current=0`（`ifconfig` 显示 `media: <unknown type>`），`en0` 与 `awdl0` 均被 `wifip2pd` 忽略。补齐 `setSelectedMedium(medium)`（零新增虚函数/零 vtable 变更）并在 `scripts/check-wifi-awdl-host.py` 加入静态回归守护。
+  2. **构建期本地打入 5 份 CoreFP `.so`（免平板 `sudo`）**：按用户要求启用 `build-boot-runtime.py` 原生环境变量 `UNIXNU_COREFP_LOCAL_DIR` 打包本地 `UniXNU/.cache/corefp/` 的 5 份已校验 ELF64 AArch64 库（`libCoreFP.so`、`libCoreADI.so`、`libFPDIFor3P.so`、`libCoreLSKD.so`、`libstoreapi.so`）至 `NGPUADD2` `lib/corefp/`；开机由 XNU `native_gpu_addon_install` 自动解压至持久 Data 卷 `/private/var/ngpu/lib/corefp/`，`unixnu-corefp-helper` 开机自动回退加载达成 `lib_loaded=true`（一次启动落盘后后续无 `.so` 镜像也可持续复用）。
+- **主机验证与离线全量审计（ALL PASS，Not run on hardware）**：
+  - 主机测试：`check-wifi-awdl-host.py`（69 项 + 静态不变量）、`check-vmm-hide-policy-host.py`（`162/255 B`）、`check-log-formats.py`（98 条）、`check-wifi-rx.py`、`check-wifi-association.py` 全绿。
+  - 离线镜像审计（双镜像均通过）：`bootimg-contents.py` 逐字节校验 UEFI (`472370e2…`) 与 payload (`signature=0`)；`kernel.macho.gpuaddon`（`NGPUADD2`，**412** 项，`37,253,088` B）含 **5/5** SHA-256 逐字节吻合 `manifest.json` 的 `lib/corefp/*.so`、**0** 意外非固件 ELF、**19/19** Mach-O CDHash 全量命中 `kernel.macho.trustcache`（`missing=0`）、`com.apple.airplay.plist`/`com.apple.coremedia.plist`（`0644`）完整；OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载。待用户同意后 `fastboot boot` 上板实测。
+
+### 0.0 上一实机验证构建：`cd88g-airplay-ids-awdl` 与 `cd88g-airplay-ids-awdl-on`（2026-12-04 09:00 构建，`-on` 变体已上板实测，由 `cd88h` 取代）
+- **实机验证结论（`boot-v4-payload.bigwin-cd88g-airplay-ids-awdl-on.img`，槽位 `a`）**：
+  - **主线 1（AirPlay 接收端）— 实机 PASS**：`ControlCenter` 监听 IPv4+IPv6 `TCP *:7000`，宿主机 MacBook Air 即时发现 `MacBook Pro` `_airplay._tcp` / `_raop._tcp`。
+  - **主线 2（`FTAuthKitManager` BAA 过滤 + `TDIdentityService/register`）— 客户端实机 PASS、服务端边界确证**：`libunixnu_ids_compat.dylib`（`fca88e52…`）实机成功剥离 `akd` 返回的 3 个 `x-apple-baa-*` 头（`Final anisette headers` 从 11 降至 8，请求线上彻底零 `x-apple-baa-error`），`initializeValidation` 返回 `status=0`；在此状态下 `TDIdentityService/register` 仍返回 `status=6001`（`ServerRegistrationUnsupported`），正式确证客户端全部可修链路已打通、剩余 `6001` 属 Apple 服务端对 `Mac17,11` 的 GSX/Serial/UCRT 硬件准入边界。
+  - **主线 3（`wifip2pd` / AWDL）— 通过 VM 门禁、定位 `SIOCGIFMEDIA` 缺 `setSelectedMedium`（已于 `cd88h` 修复）**：`vmm-hide=...,wifip2pd` 生效后零 `because virtual machine does not support Wi-Fi`，进入下一门禁 `because there is no Wi-Fi` 并经反汇编实锤为 `ShengEthernet::start()` 漏调 `setSelectedMedium(medium)`。
+- **基于 `cd88e-airplay-ids-awdl-on` 实机测试定位出的 2 项精准修复（复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`；内核 `kernel.macho` `143,884,288` B，SHA-256 `ee2a670b3581e87d2f682cc2c49d5fa5e0058c5afc6a92041dff556706042832`；构建日志 `UniXNU/out/build-logs/cd88g-airplay-ids-awdl.log`）**：
   - **默认基线（`awdl=0`，`boot-args` `884 / 1000 B`）**：
     - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88g-airplay-ids-awdl.img`（`210,915,328` B，SHA-256 `0b2fbc8f35de6ad42440a7f9559c2a5372c95188010fc4e7122a5de1a343b322`）
     - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88g-airplay-ids-awdl.img`（`209,715,200` B，SHA-256 `724a641a6b3f4e7a40614d121bd9cad4ae9d072c24678a217a07b326b61a315e`）
@@ -281,12 +303,12 @@
 
 ## 仍未关闭的事项与后续路线图
 
-1. **`cd88g-airplay-ids-awdl-on`（`awdl=1` 变体，重点实测）与 `cd88g-airplay-ids-awdl`（默认 `awdl=0` 回退基线）实机验收（仅在获用户当次明确同意后执行 `fastboot boot`）**：
-   - **优先上板验收 `awdl=1` 变体（`fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88g-airplay-ids-awdl-on.img`）**：
-     - **Track 3（AWDL / 隔空投送 — 核心待验）**：确认 `/usr/libexec/wifip2pd` 不再报 `because virtual machine does not support Wi-Fi`、`airportd`/`sharingd`/`rapportd`/`ControlCenter` XPC 建链成功、`awdl0`（`IO80211VirtualInterfaceRole="AirLink"`）转为 `status: active` 并同步 `CN` 社交信道（ch 6 + 149 master=149）、`en0` 流量与大文件传输无断流；实测平板与 MacBook Air 双向 AirDrop 发现与传文件。
-     - **Track 1（AirPlay 接收端 + 发送端）**：`cd88e` 已实机验证 MacBook Air 发现平板 `_airplay._tcp`（`:7000`）且 HTTP 200；进一步在 `cd88g` 上验证 MacBook → 平板画面投屏渲染与平板 → MacBook 镜像（从屏不冻结 + 30 fps 软编）。
-     - **Track 2（Phase B CoreFP 投放 + IDS BAA 预签名过滤）**：将 `UniXNU/.cache/corefp/*.so` 传至平板暂存目录并由用户在平板终端执行 `sudo install` 落盘到持久卷 `/private/var/db/unixnu-corefp/lib/` 后重载 `org.unixnu.corefp-helper`，验证 `lib_loaded=true`；检查 `identityservicesd` 中 `FTAuthKitManager` 已彻底零 `x-apple-baa-error` 泄漏，并复测 `TDIdentityService.woa/wa/register` 返回码（若 `status=0` 验收 `rapportd` `idsIsSignedIn=YES` 与 `_companion-link._tcp`；若仍 `status=6001` 则确证 Apple 服务端 GSX/Serial/UCRT 硬件准入边界）。
-   - **回退基线（`awdl=0`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88g-airplay-ids-awdl.img`（若 `awdl=1` 触发 Wi-Fi 稳定性问题可即时回退）。
+1. **`cd88h-airplay-ids-awdl-corefp-on`（`awdl=1` + 本地 5 `.so` 自动落盘，重点实测）与 `cd88h-airplay-ids-awdl-corefp`（`awdl=0` 回退基线）实机验收（仅在获用户当次明确同意后执行 `fastboot boot`）**：
+   - **优先上板验收 `awdl=1` 变体（`fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88h-airplay-ids-awdl-corefp-on.img`）**：
+     - **Track 3（AWDL / 隔空投送 — 核心待验）**：确认 `ifconfig en0` / `ifconfig awdl0` 的 `SIOCGIFMEDIA` 报 `IFM_IEEE80211`（`0x80`、`media: autoselect`）、`wifip2pd` 发现 `en0 [Infrastructure]` 与 `awdl0 [AirLink]` 并接受 `airportd`/`sharingd`/`rapportd`/`ControlCenter` XPC、`awdl0` 转为 `status: active` 并同步 `CN` 社交信道（ch 6 + 149 master=149）、`en0` 无断流；实测平板与 MacBook Air 双向 AirDrop 发现与传文件。
+     - **Track 2（CoreFP 零 `sudo` 自动落盘实机验收）**：确认 XNU 已将 5 份 `.so` 解压至持久 Data 卷 `/private/var/ngpu/lib/corefp/`，`unixnu-corefp-helper` 开机即 `lib_loaded=true`（非 `not_configured`）并可由 UID 501 调通 `STATUS`/SAP/FPDI/ADI；`TDIdentityService/register status=6001` 客户端链路已在 `cd88g` 确证封顶。
+     - **Track 1（AirPlay 接收端 + 发送端）**：继续验证 MacBook → 平板投屏渲染与平板 → MacBook 镜像（从屏不冻结 + 30 fps 软编）。
+   - **回退基线（`awdl=0`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88h-airplay-ids-awdl-corefp.img`（及无 `.so` 的纯净 `cd88g-airplay-ids-awdl.img`）。
    - **Mode B 原厂 Dolby DAP + 6 功放 HALO 实机试听（`fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88f-dolby-audio.img`，或基于 `UniXNU-sheng @ c4d392b+` 重新带 `SHENG_STOCK_AUDIO_MANIFEST` 打进合包）**：
      - 确认开机音频就绪、内核日志 `DAP` 回读与 6 颗 CS35L43 HALO DSP 零报错、低音与整体听感（Virtual Bass `vbon`）及音量曲线正常。
 2. **AirPlay / VideoToolbox 硬件编码备选路线（项 2B — 备选落盘，当前暂不实施）**：
