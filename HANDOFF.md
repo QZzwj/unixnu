@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-04 14:42
+更新时间：2026-12-04 15:22
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -10,7 +10,12 @@
 
 ## 当前状态与最近里程碑
 
-### 0. 最新本地整合构建：`cd89c-power-charge-fix`（2026-12-04 14:36 构建，**Not run on hardware**，离线全量审计通过）
+### 0. 最新实机验证通过构建：`cd89c-power-charge-fix`（2026-12-04 14:36 构建，**已上板实测通过**）
+- **实机验证结论（`fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd89c-power-charge-fix.img`，`current-slot=a` / `slot-retry-count:a=5`，实机 `bootsessionuuid=14302751-6294-4D74-BAD6-948923F7A65E`、`hw.memsize=11075764224`）**：
+  - **电源键短按休眠恢复 — 实机 PASS**：`kern.unixnu_pm_settings` 确认 `mask=0x1000b`（bit 0 = 1，`cb=8`）；用户实机轻按电源键即刻进入深度睡眠（SSH 随之超时断开）并正常唤醒恢复。
+  - **小米 90 W MiPPS 快充头 + `XM_PROP_SMART_CHG (0x70)` 80% 真硬件旁路 — 实机 PASS**：执行 `sudo sysctl -w kern.unixnu_charge_limit=80` 后，内核仅 1 条干净日志 `sheng battery: smart_chg nav 80% rb=0x2`（零重试、零故障、零 4 Hz 震荡）；插入 90 W 小米 MiPPS 快充头（`w=90`, `svid=2717`, `apdo=90`, `attach=1`, `state=16`, `errors=0`）后，`charger: on=1` 保持在线（`ExternalConnected=Yes`、自动切 `AC Power` 并退出低电量模式 `mode=0`），适配器直供整机 `4.49 V / 2.79 A`（~12.5 W），充电芯片 **`fcc = 0 mA`**、双电荷泵 **`bus_current = 0 / 0 mA`**、电池净电流仅 **`-73 mA`**，`auth = 25501f14`（`BmSmartChg` 硬件回读 `0x2`、`nav` 模式、`fault=0`、`BmInputSuspend=0`）。
+  - **macOS `ChargerData` / `powerd` 零报错 — 实机 PASS**：`pmset -g batt` 为 `97%; AC attached; not charging`，`ioreg ShengBattery` 显示 `IsCharging = No`、`ExternalChargeCapable = No`、`ExternalConnected = Yes`、`ChargerData = {"NotChargingReason"=4194304,"SlowChargingReason"=0,"IsCharging"=0}`；`powerd` 的 `Invalid notChargingReason` 刷屏报错完全清零（`0` 条）。
+  - **待择机补测（非阻塞）**：`sudo sysctl -w kern.unixnu_charge_limit=0` 两段关闭恢复快充实机复核、Mode B 原厂 Dolby DAP 扬声器听感实测，以及 `cd88k`（`awdl=1`）的 AirPlay 4:2:0 / AirDrop 验收。
 - **定位**：针对 `cd89b-hw-interaction-hotfix` 上板实测暴露的 2 项问题——① 电源键短按（`<350 ms`）未触发休眠（`ShengPowerPolicy` 注册 `Sleep On Power Button` 被便携 Mac `powerd` 清零导致 `ButtonProbe` 停用 420 ms 拉伸）与 ② 可选充停写 `BmInputSuspend (0x2a)` 触发 4 Hz 断电震荡 + `powerd` 缺 `ChargerData` / `ExternalChargeCapable`——做彻底修复，并完整继承 `cd89b`（`legacy-hw-color=1`、温控仅 `TRAPPING/SLEEPING` + 10 s 保持、17 阶 MacBook 背光、`sheng-power-bridge`、Mode B 原厂 Dolby DAP + 6 功放 HALO DSP 音频）与 `cd88k` 内核/Wi-Fi/AWDL 修复（`UniXNU-sheng @ 55912a3`、`Ath12kWifi @ 17e0ae8`，默认 `awdl=0`，零第三方 CoreFP ELF；复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`）：
   - **启动镜像（默认 `awdl=0`，`boot-args` `884 / 1000 B`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd89c-power-charge-fix.img`（`210,915,328` B，SHA-256 `b28e948e2c43b653bfc4a9c5372665a0bbe4ab902085f98d71499aee6b45d2d8`）
   - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd89c-power-charge-fix.img`（`209,715,200` B，SHA-256 `78b2916fbc8387e18b270c0e47a2ba028eb9209424f68c288cbcdea3327b62ad`）
@@ -26,7 +31,7 @@
   2. **SM8550 硬件旁路充停 `XM_PROP_SMART_CHG (0x70)` + macOS `ChargerData`（`UniXNU-sheng @ 2ac1a6b`）**：
      - `package/ShengBattmgr.{h,c}` 保持 `BmInputSuspend (0x2a)` 严格只读（绝不写入，彻底杜绝 VBUS 断电与 4 Hz 插拔震荡），改用小米 SM8550 ADSP 硬件旁路属性 `SHENG_BATTMGR_SMART_CHG (0x70)`：新增快速轮询字段 `BmSmartChg`（`BmFields == 35 <= 64`）；默认 `0` 零写入；`60..95%` 先写 NAV `(limit << 16) | 0x03`，按归一化非零回读校验（`rb != 0`，如 `2`），若 NAV 回读 `0` 自动回退一次至 GLOBAL `(limit << 16) | 0x11`；关闭采用两阶段清理（先写 `0x02`/`0x10`，若回读仍非零自动补写 `0x00` 校验归零）；拔插线**不清 `0x70`** 避免震荡（仅当带电期间 ADSP 复位 `BmSmartChg == 0` 时有界重放一次）；支持在途阈值更新（`suspend_in_flight_val`）、有界重试与失败安全清理；`sheng_battmgr_snapshot()` 计算 `bypass_holding`（`s->charge_inhibited`，若实测充电电流 `> 150 mA` 则诚实报告 `charging = 1`）。
      - `package/ShengBattery.cpp` 保持 `native_charger_stats[16]` ABI 尺寸不变，将 `BmSmartChg` 状态/有效位、`charge_limit_pct`、激活/故障位、`smart_chg_mode` 及回读低 4 位无符号打包进 `native_charger_stats[13]`；在 `publish()` 中门控 `setExternalChargeCapable(s.external && !s.charge_inhibited)` 并发布 `"ChargerData"`（`IsCharging`、`NotChargingReason`：`0x400000u` 充停旁路 / `0x1u` 其余未充 / `0u` 充电或拔线、`SlowChargingReason = 0u`）；`syncChargeLimit()` 精简字面量 `IOLog`（`nav`/`global`/`off`、`%u%%`、`rb=0x%x`），静态串入 `__DATA_CONST,__const`。
-- **主机验证与离线全量审计（ALL PASS，**Not run on hardware**）**：
+- **主机验证与离线全量审计（ALL PASS）**：
   - 主机套件：`check-power-policy-host.py`（`8,440` pure-C + `44` C++）、`check-battery-host.py`（`16,073` 项 + `25` 条 `ShengBattery.cpp` 契约检查 + 禁止写 `0x2a` 检查）、`check-sheng-sleep-host.py`（`467 + 6` 项）、`check-log-formats.py`（`119` 条 `IOLog` 全字面量）、`check-stock-build-host.py`、`check-led-host.py`（`86` 项）、`check-lid-clamshell-host.py`（`71` 项）、`check-backlight-curve-host.py`（macOS `393,628` 项 + iPadOS/unset 各 `129,809` 项）、`check-thermal-level-host.py`（C11 + 生产 C++ 10 s hold）、`check-charger-auth-host.py`、`check-audio-stock-host.py`（`321 + 59,547` 项）、`check-pen-port-host.py` 全绿。
   - 硬核离线镜像审计（基于实打包 `payload.cd89c-power-charge-fix.img` 与 `boot-v4-payload.bigwin-cd89c-power-charge-fix.img`）：
     - `bootimg-contents.py` 逐字节校验 UEFI（`472370e2…`）与 payload（`78b2916f…`，`signature=0`）；`EFI/UniXNU/unixnu.toml` `boot-args` **`884 / 1000 B`**（`awdl=0`）。
@@ -34,9 +39,6 @@
     - 新编对象与双 `kernel.macho` 二进制实证：`ShengPowerPolicy.o`（`14:35:24`）确认无 `"Sleep On Power Button"` 且 5 项 PMSetting 键位于 `__DATA_CONST`（`140 B`）；`ButtonProbe.o`（`14:35:17`）零引用 `sheng_power_should_hold_power_btn` / `sheng_pm_settings_mask`；`ShengBattmgr.o`（`14:35:29`）反汇编含 `#0x70`；`ShengBattery.late.o`（`14:35:28`）与未封签/封签 `kernel.macho` 均含 `sheng battery: smart_chg %s %u%% rb=0x%x`、`sheng battery: smart_chg %u%% fault res=%d rb=0x%x`、`ChargerData`、`NotChargingReason`、`SlowChargingReason`，旧串 `charge limit %u%% %s charging` 已移除；18 项关键内核符号全量核验。
     - Mode B `_native_stock_audio`（VA `0xfffffff007ed94d0`，偏移 `0xed54d0`）+ `LC_DYLD_CHAINED_FIXUPS`（`ptr_fmt=8`，`479,538` 项）：`available=1`、`dap_iid=0x4615`、4 子图 `[0xb0000002, 0xb0000008, 0xb000001c, 0xb0000001]`、`graph=2744 B`、`calibration=7224 B`、`enable=24 B`、55 固件段、182 控件（`ctrl[0]='HALO_STATE'`）、6 功放系数 `[326, 313, 327, 313, 326, 326]`、`manifest_sha256=21bd3e10…`；`ShengStockAudioData.o` 占 `__TEXT=0 B` / 可写 `__DATA=0 B` / `__DATA_CONST,__const=115,392 B`。
     - `NGPUADD2`（**409** 项，`17,321,272` B）与 `kernel.macho.trustcache`（`451,772` B，4 表 `18,819` 项 / `18,816` 唯一 CDHash，与 `owner-trust.bundle` 逐字节一致且通过 `ValidTrustCaches` 校验）：**20/20** addon Mach-O CDHash 全中（**`missing=0`**），**0** 非固件 ELF（仅 7 份固件 ELF）；`bin/sheng-power-bridge`（`arm64e`，`mod_init=False`，`ea232f28…`）、`ShengAudio.driver`（`arm64e`，`mod_init=False`，`61f3bb69…`）、`NativeAdrenoMetal`（`ab639912…`）、`bin/unixnu-corefp-helper`（纯 `arm64` + 双 JIT entitlements，`06698165…`）、`lib/libunixnu_ids_compat.dylib`（`fca88e52…`）及 `com.apple.airplay.plist` / `com.apple.coremedia.plist` / `org.unixnu.sheng-power-bridge.plist`（全 `0o644`）均完整；OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载（`hdiutil info` 确认零残留）；`UniXNU-sheng` 工作区仅余 9 份本地根策略文件与 `? drivers/Ath12kWifi`。
-- **下一步上板实机验收（须先获用户当次明确同意后 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd89c-power-charge-fix.img`）**：
-  1. **电源键短按休眠**：轻按（`<350 ms`）物理电源键即刻息屏进软休眠，无 `loginwindow` `<0.350000 IGNORING` 丢弃；再次短按正常唤醒；`sysctl kern.unixnu_pm_settings` 保留 bit 0 为 `1`。
-  2. **SM8550 硬件旁路 80% 充停**：插小米 33W MiPPS 快充，默认 `kern.unixnu_charge_limit=0` 正常快充；执行 `sudo sysctl -w kern.unixnu_charge_limit=80` 后，日志出现 `sheng battery: smart_chg nav 80% rb=0x...`（或自动回退 `global`），达到 `>=80%` 后电流降至 ~0 mA 旁路保电、`ExternalConnected=Yes` 且零 4 Hz 拔插震荡、控制中心与 `ioreg` 显示 `ChargerData`（`NotChargingReason=0x400000`）且 `ExternalChargeCapable=No`；拔线再插零震荡；设回 `0` 后干净恢复充电并校验 `rb=0x0`。
 
 ### 0.0 上一未上板双变体构建：`cd88k-airplay-ids-awdl-corefp` 与 `cd88k-airplay-ids-awdl-corefp-on`（2026-12-04 13:57 构建，**Not run on hardware**，离线全量审计通过）
 - **定位**：在完整继承 `cd89b-hw-interaction-hotfix`（`GopFramebuffer @ 5fbe9d1` `legacy-hw-color=1` 显示热修、`sheng-power-bridge`、温控仅 `TRAPPING/SLEEPING` + 10 s 保持、macOS 17 阶背光曲线与 Mode B 原厂 Dolby DAP 音频）基础上，一次性闭环修复 `cd88j`（`awdl=1`）上板实测暴露的全部 3 项关键问题——AirPlay 接收端 4:4:4 `-12910`、AirDrop 缺失 `IFEF_AWDL` 与 `awdl=1` 下 Wi-Fi 断流/无法回连（Bugs A/B/C/D），并打包本地 6 份 CoreFP `.so`（复用 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `ede749b45b7556d0…` / 嵌入式 v4 kernel `472370e2…`；共享内核 `kernel.macho` `143,949,824` B，SHA-256 `14c3ca3eb864802a23f68325a5d4ca873cc19ec45f8bd3159334ddcc6482e776`）：
@@ -102,7 +104,7 @@
      - `AppleARMBacklight.cpp` 将 macOS `kMinNits = 2`、`kMinLevel = 228`（`1.003040572^228 = 2.00 nits`），新增源自实测 Apple Silicon MacBook Pro `ioreg` 的 17 项 `kMacMarketingTable[17]`（位于 `__DATA_CONST,__const`，`0 格 = 0.00 nits -> 0` 全黑熄灭、`1 格 = 2.00 nits -> 228` 隐约可见、`12 格 = 140.00 nits -> 1627`、`16 格 = 500.00 nits -> 2047`），发布非零 `LminProduct = 2` / `LmidProduct = 140` / `LmaxProduct = 500` 及 `BrightnessMilliNits.min = 2000`，同时将 `kExpBitQ24` 迁入 `__DATA_CONST,__const`。经核对 KTZ8866 数据手册与 `UniXNU-sheng` 历史（`bbd54f7`/`PR #153`），写 11 位码 `0`（`0x04=0x00, 0x05=0x00`）已内部关断升压与全部 6 路 LED 电流源，保持 `0x08`（`BL_EN`）不动以避免未经采样的双芯片 I2C 风险。
      - `ShengPowerPolicy.h` 将 `SHENG_BL_MACOS_MIN_LEVEL` 更新为 `228u`，使 `sheng_backlight_lpm_scale()` 在 `0..2047` 全区间连续单调（`227->173`、`228->174`、`892->838`、`2047->1993`）。
   4. **同步合入 `main` 上两项前序提交**：`UniXNU @ af9ad55`（`com.apple.airplay.plist` 增写 `AVConfBasedMirroringReceiverAllowAllDevices=false` 强制经典 TCP 4:2:0 路径）与 `UniXNU-sheng @ 3406d79`（`awdl0` 设置 `IFEF_AWDL` 扩展标志与限频控制诊断）。
-- **主机验证与离线全量审计（ALL PASS，**Not run on hardware**）**：
+- **主机验证与离线全量审计（ALL PASS）**：
   - 主机套件：`check-color-matrix.py`、`check-console-handoff.py`、`check-thermal-level-host.py`（C11 + 生产 C++ 10 s hold 全路径）、`check-backlight-curve-host.py`（macOS `393,628` 项 + iPadOS/unset 各 `129,809` 项）、`check-power-policy-host.py`（`8,440` pure-C + `43` C++）、`check-lid-clamshell-host.py`（`71` 项）、`check-log-formats.py`（`119` 条 `IOLog` 全字面量）、`check-wifi-awdl-host.py`（`1,400` 项 + 静态不变量）、`test_airplay_sw_encoder_prefs.py`（2/2）全部 PASS。
   - 硬核离线镜像审计（基于实打包 `payload.cd89b-hw-interaction-hotfix.img` 与 `boot-v4-payload.bigwin-cd89b-hw-interaction-hotfix.img`）：
     - `bootimg-contents.py` 逐字节校验 UEFI（`472370e2…`）与 payload（`49fbc350…`，`signature=0`）；`EFI/UniXNU/unixnu.toml` `boot-args` **`884 / 1000 B`**（`awdl=0`）。
@@ -149,7 +151,7 @@
      - 音频：`ShengAudioPlugIn.c` 新增原生 `kAudioMuteControlClassID`（`kMute=7`，480 帧无爆音淡入淡出，共享位 `1u<<4`），`AudioProbe.cpp` 新增 `sheng_audio_sleep_quiesce()` 与 6 功放硬件静音/暂停，且经外部 `SHENG_STOCK_AUDIO_MANIFEST` 完整合入 Mode B Dolby DAP（`iid=0x4615`）+ 6 颗 CS35L43 HALO 固件与系数。
      - 键盘与指示灯：`KeyboardProbe.cpp`/`KeyboardCover.cpp`/`Wn8030.h` 支持运行期键盘背光（`kern.unixnu_kb_backlight`）、30 s 无操作自动灭灯、麦克风联动键盘 Mic LED、250 ms 打字防误触与 PR `#152` 增强；新增 fail-closed 的 PM8550 SPMI v7 LPG+TRILED 前置绿色隐私指示灯驱动 `ShengLed.{h,cpp}`（`kern.unixnu_led_mode` `0=auto/1=off/2=on`）。
      - 蓝牙 / Wi-Fi / 输入：`BluetoothProbe.cpp` 新增 `sheng_bt_sleep_quiesce()` 与休眠恢复；`WifiNet.cpp` 实现 `kPowerSave`（`0..2`、空闲 DMA 池裁剪、60 s 后台扫描节流，不断电 PCIe0/WCN）；键盘/触屏/HID 统一接入 3 s 限频 macOS `requestUserActive` 防息屏。
-- **主机验证与离线全量审计（ALL PASS，**Not run on hardware**）**：
+- **主机验证与离线全量审计（ALL PASS）**：
   - 主机全套单测与 XNU 12377 `arm64e` 交叉编译：`UniXNU/tests/macos` **80/80**、`UniXNU/tests/build` **59/59**、`GopFramebuffer/Test`（`check-color-matrix.py` + `check-console-handoff.py` + 6 项 C/C++ ASan/UBSan）、`UniXNU-sheng` 全部电源/背光/睡眠/电池/充电/CPUFreq/GPU/温控/LED/音频/键盘/触控/蓝牙/Wi-Fi 主机套件及 `check-log-formats.py`（117 条）全绿。
   - 硬核离线镜像审计（基于实打包 `payload.cd89-hw-interaction.img` 与 `boot-v4-payload.bigwin-cd89-hw-interaction.img`）：
     - `bootimg-contents.py` 逐字节校验 UEFI（`472370e2…`）与 payload（`e07c1ac5…`，`signature=0`）；`EFI/UniXNU/unixnu.toml` `boot-args` **`884 / 1000 B`**（`awdl=0`）。
