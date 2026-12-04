@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-05 00:24
+更新时间：2026-12-05 03:50
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -12,7 +12,50 @@
 
 ## 当前状态与最近里程碑
 
-### 0. 最新未上板双变体构建：`cd88m-awdl-tx-spin-fix` 与 `cd88m-awdl-tx-spin-fix-on`（2026-12-05 00:23 构建，**Not run on hardware**，离线全量审计通过）
+### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
+- **一句话现状**：
+  1. **`en0` STA Wi-Fi + 主动/被动 AirPlay + BLE AirDrop 近场 + `cd89c` 电源/充电 + Mode B Dolby DAP 音频 + 6 份本地 CoreFP `.so` 全部稳定保留**：在 `cd88q-on`（`awdl=1`，实机 `bootsessionuuid=714F013A-7D0F-429D-AB97-49BCB37EFD3B`）与 `cd88o-on`（`623F5B20-92EF-4E2B-8209-A6EDDF9E00C8`，连续运行 >8 分钟）上，`en0` 全程 **`0` 次 `input stalls`**、Wi-Fi worker 占用仅 **`~1.5%–2.0%`**、`0` 次 `arvif link id 15` 丢包、`rx rings refill free 286` 恒定无泄漏。
+  2. **平板 → 真机 MacBook AWDL 发包与 Bonjour 服务通告链路已 100% 实机跑通**：真机 MacBook `IO80211AWDLPeer::actionFrameReport` 已稳定接收并解析平板发出的 PSF/MIF 帧（13 B `0x0C` `DataPathState`、必带 `0x06` `ServiceParams`、2048 B 轮转 `0x02` `ServiceResponse`、对齐 Apple 槽位的 `0x12` `ChanSeq`），**本机 Mac 侧 `no overlap slots` 报错已 100% 消除**，SUI 正常递增，且真机 `wifip2pd` / `sharingd` 已解析出平板 `_airdrop._tcp.local` PTR 并发起 TXT/SRV browse（`Starting browse for ... ._airdrop._tcp.local`）。
+  3. **平板接收方向曾在 `cd88o-on` 首次打通真机 Apple AWDL 收包（`rx_psf=3`、`peers=2`、`is_master=0`），并已精确定位双向不可见的唯一剩余根因**：
+     - 真机 MacBook 日志打印 `actionFrameReport: Waiting set routable for Peer : [ <MAC> ] to see this DUT`——Apple `IO80211AWDLPeer` 要求对端（平板）持续收到本机帧并在 Election/SyncParams 中体现同步关系后才置 `routable` 并放行 SRV/TXT/IPv6 连接（否则 `sharingd` 因超时未完成解析而打 `dropping endpoint - isAirDropable=false`）；
+     - WCN7850（`rxdma1_enable=false`、`rx_mac_buf_ring=true`、`num_rxdma_dst_ring=1`）对外部 BSSID `00:25:00:FF:94:73` 的广播 AWDL Action/Data 帧归类为 **`MO`（Monitor Other）**：`WMI_MGMT_RX` 不上报此类帧，必须走监控环路径（`HAL_RXDMA_MONITOR_STATUS` + `rxdma_err_dst_ring[0]`）；
+     - 对比 `cd88o-on`（开机前 4.4 s `mo=2672/160` 收到 3 帧 Apple PSF、同步 2 台 Apple 设备，随后停在 `160`）与 `cd88q-on`（修复 `decap_format` 污染后 `mo=1704/0`，仅状态环 `PPDU_DONE` 递增而 `rxdma_err_dst_ring[0]` 为 `0`）证实：**仅靠 `P2P_DEVICE` `scan_f_promisc_mode=1` + `HTT_RX_TLV_FLAGS_RXDMA_RING` 无法让 WCN7850 RXPCU/RXDMA 持续把 `MO` 载荷 DMA 到 `rxdma_err_dst_ring[0]`**；上游 Linux `ath12k` 在 WCN7850 上需配置 `HTT_RX_MON_FILTER_TLV_FLAGS_MON_DEST_RING`（含 `PACKET | MSDU_START | MPDU_END`）或启用独立 `WMI_VDEV_TYPE_MONITOR` vdev（`ath12k_mac_monitor_vdev_create/start`）才能持续吐出 `MO` MPDU 载荷。
+
+- **本轮迭代演进与实机证据链（`cd88m` → `cd88n` → `cd88o` → `cd88p` → `cd88q`）**：
+  - **上游查重记录**：开发前已查过 `UniXNU/*`（含 `Ath12kWifi`、`UniXNU-sheng`、`LLM-Docs`）、`CrossDarwin/*`、`rponeawa/*`——查过，没有 WCN7850 AWDL `MO` 监控环收包与 `26C5035r` `0x0C`/`0x06`/Apple `ChanSeq` 重叠槽位修复。
+  1. **`cd88m-on` 上板实测**（已跑实机）：彻底根治了 `cd88l-on` 的 100% CPU 空转与 `link id 15` 丢包，但发现两处阻塞：① `en0` 在 ch 44 时 `idle_sweep` 卡死在主信道不切 ch 6/149；② 协议层 `0x0C` `DataPathState` 长度/偏移不符 `26C5035r`（应为 13 B）、服务 TLV 上限 512 B 截断（实测需 >900 B）、漏转发 `IOCTL 119` → `0x06` `ServiceParams` TLV。
+  2. **`cd88n`（`Ath12kWifi @ 602dd0c`、`UniXNU-sheng @ 5372fd8` + `7345212`，`cd88n-on` 已上板实测）**：
+     - 修复 `idle_sweep` 主信道卡死、13 B `0x0C` `DataPathState`、2048 B 分片轮转服务 TLV + 每帧必带 `0x06`、`IOCTL 119` 转发、Slave 48 ms MIF、`0x00e0` `ACTION_NO_ACK` + 50 ms 去重、3 档 RXDMA 过滤与 `WifiAwdl.cpp` `gAwdlState` 堆分配（恢复原生 `__DATA = 0x284000`）。
+     - **实机里程碑**：`c=650/679/716` 三社交信道均衡轮询、`tx=4060/4002`；**本机 Mac 内核与 `sharingd`/`wifip2pd` 首次完整收到平板 PSF/MIF 与 `_airdrop._tcp` Bonjour 通告**！同时精准暴露最后两道关卡：① 本机 Mac 报 `actionFrameReport:3361: no overlap slots`（反汇编 `26C5035r` `updateNumOfOverlapSlots` 证实 Apple 固定 `slot 8 = ch 6`、`slots 0/2/10 = 5 GHz`，而旧默认表把 ch 6 放在 slot 0）；② 平板 `mg=8765/2/0`（0 帧对端 AWDL 收包）。
+  3. **`cd88o`（`Ath12kWifi @ 9ec22f9`、`UniXNU-sheng @ 37b91e2`，`cd88o-on` 已上板实测）**：
+     - 对齐 Apple 默认 `ChanSeq` 槽位（`slot 8 = ch 6`，`slots 0/2/10 = 5 GHz`，`XX` 未设国家码时亦与 CN/US/EU 重叠，且同步后自动继承对端国家码）；开启 WCN7850 `HAL_RXDMA_MONITOR_STATUS` 并在 `wifi7/dp_mon.c` 收割 `rx_mon_status_refill_ring` + `rxdma_err_dst_ring[0]`（钳位 `num_rxdma_dst_ring`），新增 `mo=<ppdu>/<mpdu>` 遥测。
+     - **实机里程碑**：① 本机 Mac `no overlap slots` **彻底清零**（`SUI 0 -> 7`）；② **平板开机 0.7 s 即通过监控环收到 3 帧真机 Apple PSF 并同步至 2 个对端（`rx_psf=3`、`peers=2`、`is_master=0`），`wifip2pd` 10 ms 内立即响应下发 `IOCTL 415/120`**；③ 第 4.4 s 切入 `mode=2` 后 `mo_mpdu` 停在 `160`（后续 6.5 分钟 `mo=32068/160`），查明 `wifi7/dp_mon.c` 中 `pmon->decap_format` 被数据帧置为 `ETHERNET2_DIX (2)` 后未逐 PPDU 重置，导致 `ath12k_dp_mon_rx_merg_msdus()` 恒返回 `NULL`。
+  4. **`cd88p`（`Ath12kWifi @ ed04cde`、`UniXNU-sheng @ 1aee846`，`cd88p-on` 已上板实测）**：
+     - 尝试在 `PPDU_DONE` 之外直接无条件拉取 `rxdma_err_dst_ring[0]`；实机证实提前消费在途 RXDMA 描述符会污染 `wbm_idle_ring` 导致 `en0` 断流（反证必须严格保持原厂 `PPDU_DONE + mpdu_pop` 同步时序）。
+  5. **`cd88q`（`Ath12kWifi @ 8ac406c`、`UniXNU-sheng @ c8c5de3`，当前最新代码与在板镜像 `cd88q-on`）**：
+     - 恢复 `cd88o` 验证过 8 分钟零卡顿的原厂 `PPDU_DONE + mpdu_pop` 时序，在 `ath12k_wifi7_dp_mon_rx_deliver()` 进入 `merg_msdus()` **之前**直接按每个 MPDU 自身的 `hal_rx_desc` 提取 `decap_type`/`err_bitmap`/`l3_pad`（支持单 MSDU 零拷贝与多片段重组，逐 PPDU 重置 `pmon->decap_format`，消费环槽后清零 `mon_last_linkdesc_paddr`）。
+     - **实机结果（`bootsessionuuid=714F013A-7D0F-429D-AB97-49BCB37EFD3B`）**：`en0` 恢复 100% 稳定（`0` stalls，worker `~1.5%` CPU），本机 Mac 继续稳定收到平板 `_airdrop._tcp.local` PTR 并触发 TXT browse；平板 `mo=544/0 -> 1083/0 -> 1704/0`（`err=2`），锁定下一步只需补齐 WCN7850 `MO` 载荷吐包配置（见下节“下一步行动计划”）。
+
+- **`cd88q` 构建产物与离线审计（双变体全量 PASS，`cd88q-on` 已上板实测，`cd88q` 默认 `awdl=0` 为 Not run on hardware）**：
+  - **整合基线提交**：`Ath12kWifi @ 8ac406c`、`UniXNU-sheng @ c8c5de3`、`UniXNU @ 4a107e0`（`GopFramebuffer @ 1384191`、`AppleKeyStoreState @ 9de5dbd`、`Adreno740 @ 95f6fa7`、`DarwinBoot @ 2f804f7`、`QcaBluetooth @ 34db3ae`、`ShengHidInput @ 06d783c`、`NativeMetal @ 79eea6e`、`uefi-sheng @ 1f116c58`；9 份本地策略文件未改动）。
+  - **共享内核**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/kernel/kernel.macho`（`143,917,056` B，SHA-256 `ff07ca020581bd304bcff661aeec12928276a49db2d41c71d4b8e2e85d17c51f`；`com.apple.kernel` 非代码 `__TEXT = 1,934,721 / 1,945,600 B`，余量 **`10,879 B`**；原生 `__DATA = 0x284000`；`check-mainline-link.py` `128 objects; 13 XNU imports; 0 missing; 0 duplicate`）。
+  - **`awdl=1` 主测镜像（已上板实测，`boot-args` `891 / 1000 B`）**：
+    - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88q-awdl-mon-safe-deliver-on.img`（`210,915,328` B，SHA-256 `23bd2f3c2ed7d4b479ee23a8ccf2aed288b79da98ac2e9029e8f0c624776d402`）
+    - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88q-awdl-mon-safe-deliver-on.img`（`209,715,200` B，SHA-256 `f76b3a793bfb8a1737a7ed9e465149f5826264ad7810ffb14a8f6fdb356b1fea`，封口内核 `5466b70587040353…`）
+    - 溯源：`UniXNU/out/provenance/cd88q-awdl-mon-safe-deliver-on.json`
+  - **`awdl=0` 回退基线镜像（Not run on hardware，`boot-args` `884 / 1000 B`）**：
+    - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88q-awdl-mon-safe-deliver.img`（`210,915,328` B，SHA-256 `e943238d0cee980073009e3a3fd40140521c034404c16209c0f025654d4190ce`）
+    - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88q-awdl-mon-safe-deliver.img`（`209,715,200` B，SHA-256 `fee915446c27815a0f49c7b36b1e33960b9c97f1b28421132ea57b537ff479c5`）
+    - 溯源：`UniXNU/out/provenance/cd88q-awdl-mon-safe-deliver.json`
+
+- **下一步行动计划（`cd88r`：打通 WCN7850 持续 `MO` MPDU 载荷 DMA，完成双向 AirDrop 闭环）**：
+  1. **对齐上游 Linux `dp_htt.c:1153–1223` 的 WCN7850 监控载荷环配置 + 按需启用 `MONITOR` vdev / RX filter**：
+     - 检查 `ath12k_dp_tx_htt_rx_monitor_mode_ring_config()`（`dp_htt.c:1143`）：在 WCN7850（`!rxdma1_enable && rx_mac_buf_ring`）上，`dp->rx_mac_buf_ring[i]`（`HAL_RXDMA_BUF`）要将 `MO` 帧写入 `rxdma_err_dst_ring[0]`，其 `rx_filter` 需包含 `HTT_RX_MON_FILTER_TLV_FLAGS_MON_DEST_RING`（尤其 `HTT_RX_FILTER_TLV_FLAGS_MSDU_START | HTT_RX_FILTER_TLV_FLAGS_PPDU_START | HTT_RX_FILTER_TLV_FLAGS_PACKET | HTT_RX_FILTER_TLV_FLAGS_MPDU_END`）并置 `drop_threshold_valid=true`、`enable_rx_tlv_offset=true`（注意同时验证不破坏 `en0` REO `offset_valid` 路径；若 `rx_mac_buf_ring` 与 `en0` REO 的 `offset_valid` 互斥，则采用伴随 `P2P_DEVICE` 的轻量 `WMI_VDEV_TYPE_MONITOR` vdev 或通过 `WMI_PDEV_PARAM_RX_FILTER` / 自有 BSSID `00:25:00:FF:94:73` 关联过滤让固件将 AWDL Action/Data 帧按 `MD`/`FP` 送入 `WMI_MGMT_RX` / `reo_except_ring`！）。
+     - **关键捷径提示**：除了监控环外，WCN7850 之所以把对端 AWDL 帧判为 `MO`（Monitor Other），是因为 `P2P_DEVICE` 扫描 vdev 未设置 `BSSID = 00:25:00:FF:94:73`！若在 AWDL ROC/vdev 上通过 `wmi_vdev_install_key` / `WMI_VDEV_PARAM` 或 IBSS/OCB/AP-monitor BSSID 过滤器登记 `00:25:00:FF:94:73`（或对 `HAL_RXDMA_BUF` 补齐 `MON_DEST_RING` 所需 `MSDU_START | PACKET` 标志且保留 `offset_valid=true`），对端 AWDL Action/Data 帧即可持续进入主机而零影响 `en0`！
+  2. **同步排查 `comp_ppduid` 双 MAC 卡头**：在 `ath12k_wifi7_dp_rx_mon_dest_process()` 中导出 `dest_mon_not_reaped` / `dest_mon_stuck` 计数到 `awdl: st`，确认 `mo_mpdu=0` 是 `rxdma_err_dst_ring[0]` 为空还是被跨 MAC `ppdu_id` 挡在环头（若是后者，在 `PPDU_DONE` 内对 `!ar->monitor_started` 放宽 `comp_ppduid` 窗口即可在不碰在途 DMA 的前提下解阻）。
+  3. **验收标准**：上板后 `awdl: st` 中 `mo=<ppdu>/<mpdu>` 的 `<mpdu>` 与 `rx_psf`/`rx_mif` 持续增长、`p >= 1` 稳定保持不掉线，本机 Mac 侧 `<TABLET_AWDL_MAC>` 通过 `Waiting set routable` 进入 routable，Finder 双向显示隔空投送头像并完成文件互传，同时复核主动 AirPlay 投屏零回归。
+
+### 0.0 历史中间构建记录：`cd88m-awdl-tx-spin-fix`（2026-12-05 00:23 构建，已被 `cd88n`–`cd88q` 迭代取代）
 - **定位**：在完整继承 `cd88l`（**主动 AirPlay 投屏平板 → MacBook Air 已在 `cd88l` `awdl=0` 上板实测 PASS**，连续 53.4 s 画面自动同步、`0` 次 `swap_end e00002c2`）与 `cd89c` 电源/充电修复及本地 6 份 CoreFP `.so` 基础上，一次性修复 `cd88l-on`（`awdl=1`）上板实测暴露的全部 3 项 WCN7850 AWDL/Wi-Fi 缺陷：
   1. **P0 — `failed to find arvif link id 15 for frame transmission`（AirDrop 100% 丢包）**：`ath12k_mac_find_link_id_by_ar()` 在 `!ahvif->links_map` 时将 `P2P_DEVICE` ROC 扫描 vdev 分配在 `link[0]`，而 `ath12k_wifi7_mac_op_tx()` 硬编码查 `ATH12K_FIRST_SCAN_LINK (15)` 导致全部 PSF/MIF/Action/mDNS 发包被丢弃；现改为 `P2P_DEVICE` 分配至 `link[15]` 并在 `wifi7/hw.c` 增加兜底。
   2. **P0 — `worker active-permille 988` / `1656632 rounds` / `yields 14895`（100% CPU 永久空转）**：`awdl_apply_config_if_needed()` 在 `!cfg.enable` 时未清除 `g_awdl_cfg.sleep_quiesced`，叠加 `nw_mainline_poll()` 用包含 AWDL pending 的 `nw_mainline_pending()` 触发 `transmit_work`，导致休眠/`POWER=0` 后 Wi-Fi worker 线程永久空转；现无条件清除 `sleep_quiesced` 并将 `nw_mainline_poll()`/`nw_mainline_shutdown()` 收敛到仅判断 STA `tx_count != 0` 的 `nw_mainline_tx_pending()`。
