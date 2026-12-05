@@ -139,6 +139,27 @@
     - 每 10 s ping 网关，每 30 s 把 `awdl:`/`wifi: rx` 行写进 `/private/var/tmp/awdl-wd.log`；
     - 连续两次失败时保存整份 wifi 日志到 `awdl-wd-fail-<n>.txt`，并把 monitor vdev 关掉（`rxcfg=12`），记录 en0 能否恢复；
     - 文件在持久 Data 卷上。
+- **`cd88v-awdl-roc-data-on` 上机（2026-12-05 11:24，用户当次同意；槽位 a、`slot-retry-count:a = 5`、4079 mV）**：
+  - 镜像 SHA-256 `35be34753088b958c6874250308871d5643631748cfa0a835b9297ca0a8010d9`。
+  - 用户报告：Wi-Fi 没连上，之后连扫描都扫不到网络。
+  - 随后经用户同意启动 `cd88s` 恢复，读出看门狗留在 Data 卷上的记录：
+    - 开机 86 s 时 en0 正常：已关联 5180 MHz，RSSI −18，收发计数在涨，有 IP。看门狗从 60 s 起报网关 ping 失败，所以单靠 ping 不能判断 en0 断了，看门狗已改为只记录。
+    - AWDL 约 99 s 激活。129 s 时 `monvdev 1 rc -67`（没有信道上下文），说明 STA 已掉线，vdev 根本没起来。monitor vdev 不是这次的元凶，cd88v 对模式 2 的推断也不成立。
+    - STA 掉线后 AWDL 照常运行，30 s 内收到 38 个 PSF、31 个 MIF，同步到 2 个对端（`p=2`）。
+    - **槽长被实机证实**：收到的真实同步参数是 `aw=52426 td=23 nc=149 c4=149 c1=0`。对端宣告的下个 AW 信道等于按每槽 4 AW 推出的 149，按每槽 1 AW 推出的是 0。
+- **en0 掉线后重连不上的根因（由代码 + 现象推断，cd88w 修）**：
+  - 保护逻辑只在"STA 扫描进行中"时让路。
+  - AWDL 的 ROC 本身占着固件扫描引擎，airportd 的重连扫描一来就被 EBUSY 拒掉，保护逻辑看不到"正在扫描"。时序修好后 ROC 又准又密，STA 掉线后就再也扫不上，与用户看到的"扫不到网络"一致。
+  - 最初那一下为什么掉线还没有直接证据；可能是 ROC 占空比过高。
+- **`cd88w` 修复（构建中）**：
+  - `Ath12kWifi @ 5bd8943`：
+    - en0 未关联时 AWDL 不起任何 ROC，日志记 `awdl: roc held` / `roc resumed`。代价：平板没连 Wi-Fi 网络时暂不做 AWDL 跳频。
+    - 已关联时两次 ROC 之间的家信道间隔：有对端或有待发数据时 128 ms，空闲发现时 192 ms（原为 64/128 ms）。
+    - monitor vdev 改回默认关闭，用 `kern.unixnu_awdl_rxcfg` 位 2 打开，并且只在 en0 已关联时才起。
+  - `UniXNU-sheng @ 1e7f911` + `5eaeba0`。
+  - 主机测试（当回合）：五套 PASS。
+  - 运行时测试跟着更新：断电重开后 AWDL 等 STA；间隔检查用新值。
+- 平板当前：`cd88s-awdl-monvdev-on`（Wi-Fi 正常）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
