@@ -29,7 +29,7 @@ while [ "$(date +%s)" -lt "$end" ]; do
   awdl=$(ifconfig awdl0 2>/dev/null | awk '/status:/ {print $2}')
   echo "== $(stamp) en0 ${en0:-?} ${ip:-noip} awdl0 ${awdl:-?} rxcfg $(sysctl -n kern.unixnu_awdl_rxcfg 2>&1)" >> "$LOG"
   sysctl -n kern.unixnu_wifi_log 2>/dev/null |
-    grep -E "awdl: (st |sp |ua |al |md2|md4|monvdev|rxcfg|roc|runtime|awdl-only)|wifi-awdl: (state|node)|wlan0: |wifi: radio|fatal|crash" |
+    grep -E "awdl: (st |sp |ua |ub |al |md2|md4|monvdev|rxcfg|roc|runtime|awdl-only)|wifi-awdl: (state|node)|wlan0: |wifi: radio|fatal|crash" |
     tail -8 >> "$LOG"
   if [ $((tick % 6)) -eq 0 ]; then
     sysctl -n kern.unixnu_wifi_log > "$DIR/snap-$(printf %02d $(( (tick / 6) % 40 ))).txt" 2>&1
