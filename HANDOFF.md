@@ -113,6 +113,15 @@
   - 主机测试（当回合）：`awdl_proto_test` 438 项（含新用例 `test_aw_clock_follows_parent`）、`test-p2p-awdl` 742 项、`test-mainline-runtime`、`test-buffers`、`test-cfg80211-control` 全部 PASS。
   - 已知瑕疵：`05133c0` 单独拿出来时，运行时测试的等待时间还是 3.5 s，要到 `e73d307` 才改成 5.5 s。
   - 上机时请保持平板亮屏，休眠会拆掉 AWDL。
+- **`cd88t-awdl-aw-clock-on` 上机（2026-12-05 10:38，用户当次同意；槽位 a、`slot-retry-count:a = 5`、4204 mV）**：
+  - 镜像 SHA-256 `8cdcbfd7ac6bdd6411c5cbd6a1415193c41e197d0e6267919527c5f2f8b07299`。
+  - 10:42 AWDL 激活，monitor vdev 自动起来（`monvdev 1 rc 0`）。之后几分钟内 en0 断了：平板亮屏，Wi-Fi 不通（用户确认），没拿到同步日志。
+  - **推断原因（未证实）**：驻留可达 256 ms；同步后照搬 Mac 的序列，包括 Mac 的 2.4 GHz 基础网络信道 4，加速序列里还有连续 3 槽在 4 信道。mDNS 一触发加速就长时间离开 36 信道，STA 被饿死。
+  - 下次开机读 `kern.unixnu_prev_log` 核实。
+- **`cd88u` 修复（构建中）**：
+  - `Ath12kWifi @ 3b9066b`：ROC 只到当前槽结束（≤ 66 ms），后面同信道的槽在 STA 间隔后另起 ROC；照搬序列时只保留社交信道 6/44/149。
+  - `UniXNU-sheng @ 64a0ead`：子模块指针。
+  - 主机测试（当回合）：五套 PASS（`awdl_proto_test` 438 项）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
