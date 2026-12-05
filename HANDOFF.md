@@ -218,7 +218,22 @@
     1. 默认设置下看 Mac 的解析错误是否消失（v2 带新布局）。
     2. `rxcfg=8200`（占空比 + 常驻）看 en0 是否稳定、AWDL 能否持续收帧和同步。
     3. 看 Mac 是否发布平板在场、隔空投送列表里是否出现。
-- 平板当前：`cd88z-awdl-tlv-diag-on`。
+- **`cd88aa-awdl-el2-duty-on` 上机（2026-12-05 17:47，用户当次同意；槽位 a、`slot-retry-count:a = 7`、4394 mV）**：
+  - **选举 v2 修好了**：Mac 17:49:07 为平板新建对端，之后 2.5 min 零解析错误（旧布局几秒内就报错）。Mac 现在能完整解析平板的 PSF/MIF。
+  - 平板的帧变大到 1116–1134 B：wifip2pd 塞了很多 0x02 服务应答 TLV。
+  - 占空比 monitor vdev（`rxcfg=8200`）：
+    - vdev 启动 643 次、失败 0、停止 643 次。
+    - 30 s 只交出 3 帧 AWDL 动作帧，"其他"帧 1698 个。
+    - en0 收包同样冻住（`packets in` 停在 1535，worker `frames 0`），丢包 66%、延迟约 100 ms。
+    - 直到系统停掉 AWDL（`awdl: runtime stopped`），STA 重新关联后才恢复。
+  - **结论（推断，证据较强）**：WCN7850 上只要有 monitor vdev，哪怕只在 ROC 期间启动，硬件就把发给本机的普通数据帧也送进监控目的环。驱动只截 AWDL 帧、其余丢掉，于是 en0 收不到包。
+    - 上游 `ath12k_wifi7_dp_mon_rx_deliver` 把监控环里的帧一律标 `RX_FLAG_ONLY_MONITOR`，默认 STA 帧仍走 REO，在 WCN7850 上不成立。
+  - 现在的局面：发送方向已对（Mac 能解析）；接收方向要么没有 monitor vdev（收不到苹果帧、同步不上，Mac 不放行），要么有 vdev（STA 收不到包）。
+- **剩下的路（待用户定）**：
+  - A. 把监控环里发给本机的普通帧转交到正常接收路径（要处理解密状态、A-MSDU、重排序），工作量大，测试期间 Wi-Fi 会反复不稳。
+  - B. 先在 en0 不连网络时验证完整 AirDrop 链路（不受 STA 限制，可以常开 monitor vdev），确认同步、放行、mDNS、隔空投送是否通。代价是测试时平板不能用 Wi-Fi 网络，需要另找观测手段。
+  - C. 暂停，回到日常镜像。
+- 平板当前：`cd88aa-awdl-el2-duty-on`（AWDL 已被系统停用，Wi-Fi 正常）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
