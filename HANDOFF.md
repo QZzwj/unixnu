@@ -284,7 +284,20 @@
   - 我们发 23 字节，偏移 11 放的是 master counter，于是对方把 counter 读成 master metric。自己当 master 时那里是很小的数；跟随苹果 master 后变成对方的计数（数万），与"只在跟随时报错"吻合（推断，待上机核对）。
   - 已改成 21 字节，解析同步修改；proto 测试新增 v1/v2 逐字段断言（460 项 PASS）。
   - `598ebed`：没有 runtime 时 rxcfg 也能写。`5151544`：接收日志也打出 0x05 原始字节，上机核对用。`UniXNU-sheng @ bf12f6c`。主机测试（当回合）：五套 PASS，三项检查 PASS。
-- **`cd88ad` 构建中**。上机计划同 cd88ac，断网时间拉长到 4–5 min（iPhone 隔空投送设"所有人 10 分钟"）。看三件事：Mac 是否不再报解析错误、是否 `Posted Peer Presence`，双方隔空投送里能否看到对方。
+- **cd88ac 断网那一分钟的系统日志**（平板 03:24:45–03:25:47，Mac 19:24–19:27；读平板和 Mac 的统一日志）：
+  - **平板发现了对方的隔空投送服务**：平板 wifip2pd 记录 `Received a new discovery result`：iPhone `3a:0a:…` 的 `_airdrop._tcp`（-24 dBm），Mac `46:34:…` 的 `_airdrop._tcp` 和 `_applicationservicepairing` / `_appsvcprepair`。也就是说，平板已经能经 AWDL 收到并解析苹果设备的服务应答。
+  - **平板自己也在广播**：sharingd 通过蓝牙收到 iPhone 的 Type 5（`Device in everyone mode`），随即在 awdl0:8770 起了 AirDrop Bonjour 服务；wifip2pd 广播 `a88758be84ac._airdrop._tcp`（SRV 8770）和 AAAA/ARPA。平板的蓝牙收发都正常。
+  - **Mac 始终没发现平板**：Mac 的 wifip2pd 只记录了 iPhone 的发现结果，没有一条来自 `72:5f:11`；内核没有 `Posted Peer Presence`，也没有 `isPeerRoutable`。
+  - **经 awdl0 的 TCP 不通**：平板 rapportd 03:25:06 经 awdl0 连 Mac 的 IPv6 地址（`_appsvcprepair` 端口），wifip2pd 显示 `datapath established`，但 26 s 后 `Operation timed out`（60）。平板 sharingd 发现了两个 `_airdrop` 端点，只查了 TXT 记录，之后没有发起连接，37 s 后用户关掉了隔空投送窗口。
+  - **推断的因果链**：Mac 不把平板当成 AWDL 对端（解析错误是首要嫌疑，v1 布局错误见上一条），于是既收不到平板的服务广播（Mac 看不到平板），也不接平板的数据帧（TCP 超时，平板连不上 Mac）。待 cd88ad 上机核对。
+  - 平板 sharingd 还报 `Failed to provision pseudonym … IDSPseudonymErrorDomain Code=400` 和 `Pseudonym is not set`；Mac 同样报 `Pseudonym service does not have an active IDS account`，而 Mac 照样能和 iPhone 走 AWDL 建连。所以 pseudonym 暂不当作阻塞项。
+- **`cd88ad-awdl-el1-on` 已打包**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ad-awdl-el1-on.img`，sha256 `2e96471e0ed14b7c643ec54d00b62bb9e168a6e16cdd00200789d20db5032387`。
+  - 构建 0 warning/error；__TEXT 非代码余量 10,762 B；启动参数与 cd88r 的 `-on` 完全一致；NativeMetal CDHash 在 trustcache 里；`bootimg-contents.py` 逐字节核对通过；provenance 记在 `out/provenance/cd88ad-awdl-el1-on.json`。Not run on hardware。
+  - 上机计划：
+    1. 开机后立即 `sysctl -w kern.unixnu_awdl_rxcfg=32776`。awdl0 没激活时也能写了。
+    2. 用户断开网络（不关 Wi-Fi），平板、Mac、iPhone 都打开隔空投送（iPhone 设"所有人 10 分钟"），保持 4–5 min。
+    3. 事后读平板 `awdl: rx 05` 的字节，核对苹果 v1 布局：偏移 11 应等于 0x18 里偏移 20 的 master metric。
+    4. 同时看 Mac 是否不再报解析错误、是否 `Posted Peer Presence`、是否发现 `72:5f:11` 的 `_airdrop`，以及平板经 awdl0 的 TCP 是否建立。
 - 平板当前：`cd88ac-awdl-only-on`（rxcfg=32776 仍保留，Wi-Fi 已重连；关一次 Wi-Fi 会清掉）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
