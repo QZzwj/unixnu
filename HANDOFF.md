@@ -403,6 +403,22 @@
   - Mac 处于 AWDL Low Power（`DutyCycle 10`，`AWDL Active Time 9%`），en0 在 2.4 GHz，master 是 iPhone。单播要正好落进双方共同的 64 TU slot。
   - 待查：平板的 slot 时钟与实际 ROC 在信道上的时间对得多准（时钟由监控环处理时刻的主机时间推出，`rs=123/109`）；平板的数据帧只按自己的序列放行、不看目的对端的序列；IOCTL 120 单播服务请求是裸帧；数据帧不等 ACK。下一版先加计数，再定改法。
   - 下次测试 AWDL-only 至少保持 4–5 min，期间不要重连 Wi-Fi。
+- **cd88ai：单播路径计数（Not run on hardware）**。只加计数，不改行为，一次 AWDL-only 测试就能分清卡在哪一层：
+  - `Ath12kWifi @ e87d628`：每个收到的 PSF/MIF，按我们的 slot 时钟（resync 之前）看对端**自己的**序列在我们当前 slot ±2 里哪一格是这个信道（`al k=`，k=0 表示对齐），以及落在 slot 的第几个 AW（`q=`）。同一父节点的每个新帧，记我们和它的 AW 位置差（带符号，正数表示我们的时钟偏快或接收时间戳偏晚）、最大值和超过 8 ms 的次数（`dr=last/max/>8ms`）。
+  - `Ath12kWifi @ 7b2cc98`：
+    - 收到的 AWDL 数据帧按目的地址分：发给我们 / 组播 / 别人（`ua rxd=`）。
+    - 发出的数据帧分单播 / 组播，单播里有多少帧发出时目的端按它自己的序列正在这个信道上（`txd=uc/grp/on`）。
+    - WMI 发送完成按类别（单播数据 `ud`、单播管理帧 `um`、组播 `g`）和固件状态（0 / 1 / 3 / 其它）计数。ath12k 的 `wmi_process_mgmt_tx_comp` 只在状态 0 时给单播置 ACK，所以 `ud` 的 0 和 3 就是对端 ACK 与没 ACK。为此 `ath12k-awdl-live-bridge.patch` 把发出的帧也传给 hook。
+    - ROC 从请求到固件就绪的延迟（`roc=max/avg` ms），以及帧从提交到发送完成的延迟（`tl=max/avg` µs）。
+  - cd88ah 的抓取里 `st tx=` 的失败数约占 5%（2773/156），以前分不清是哪类帧、什么状态，这一版能分清。
+  - 抓取脚本 `scripts/tablet-awdl-only-capture.sh` 已加上 `ua`、`al` 两行（`90e9191`）。每 30 s 还会在后台 ping `ff02::1%awdl0` 和每个 awdl0 邻居各两次，结果写进 `ping.log`（`c434581`），不靠 AirDrop 自己发起连接也有单播可看。测试时 Mac 这边也可以持续 `ping6 fe80::<平板 EUI-64>%awdl0`（要关沙箱跑）。
+  - 主机测试：`test-awdl-proto` 569 项 PASS（新增 `test_slot_alignment_diagnostics`），`test-p2p-awdl` 742 项 PASS，`test-mainline-runtime` PASS（新增按类别和状态计数、按目的地址计数、ROC 和发送延迟的断言），`check-wifi-awdl-host` 1617 项 PASS。
+  - 子模块：`UniXNU-sheng @ 2062854`。
+  - 查重（2026-12-06）：`Ath12kWifi` `git fetch --all` 后 `git log --all -S` 搜 `tx_compl_hook(status, `、`rx_align`、`peer_chan_at`、`txd_uc`；`gh search prs` 在 UniXNU、CrossDarwin、rponeawa 下搜 `awdl unicast`、`awdl tx completion`、`awdl slot alignment`、`awdl`。查过，没有。
+  - 读结果的办法：
+    - `rxd` 发给我们的数在 Mac 缓存平板的窗口里不涨，说明 Mac 的单播没到平板的射频。
+    - `ud` 的状态 3 多，说明平板发单播的时候 Mac 不在信道上。`txd` 的 `on` 远小于 `uc`，说明平板按自己的序列发、没对上 Mac 的序列。
+    - `al` 的 k=0 不占多数，或者 `dr` 经常超过几 ms，说明平板的 slot 时钟本身就不准。这时改用最小延迟滤波（接收时间戳只会偏晚，取一段时间里最早的估计），或者改用硬件时间戳。
 - 平板当前：`cd88ah-awdl-ht-on`（rxcfg=32776 仍保留，Wi-Fi 已重连；关一次 Wi-Fi 会清掉）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
