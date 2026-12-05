@@ -438,14 +438,24 @@
   - Mac → 平板：Mac 每 16 s 把平板加进固件缓存（与 iPhone 同为 `role 6`），帧几乎立刻全部 `txFailOther`（`txNoAck` 0），7 s 后 `Due to Inactivity` 删掉。平板这次收到 76 个发给自己的数据帧，还不知道发送方和有没有回 ACK。
   - 平板 → Mac：单播数据 90 帧，`ud` 和 `oc` 都是 0；固件既不走 mgmt 完成事件，也不走 offchan 完成事件，收下后不再回应。
   - 平板 09:57:32 自动睡眠，有效窗口约 7 min；下次让屏幕常亮。
-- **cd88ak：单播数据改走 offchan 数据命令 + 自收帧重传统计（Not run on hardware）**：
+- **cd88ak：单播数据改走 offchan 数据命令 + 自收帧重传统计（2026-12-06 02:22 已上机，结果见下一条）**：
   - `Ath12kWifi @ fb27d83`：P2P 设备上的单播数据帧改用 `WMI_OFFCHAN_DATA_TX_SEND_CMDID`，只在固件声明 offchan 服务位（123 或 144）时这样发；服务位记日志并写进 `ub` 行。
   - `Ath12kWifi @ d847e55`：发给自己的数据帧统计 Retry 位、SA+序号重复和发送方前缀（`ub sf=`），用来判断平板有没有回 ACK。
   - 主机测试：`test-awdl-proto` 773、`test-p2p-awdl` 742、`test-mainline-runtime`、`check-wifi-awdl-host` 1617，全部 PASS；`wmi.c` 的改动只有源码不变式覆盖。
   - 子模块：`UniXNU-sheng @ 29c8e0f`；抓取脚本 `8de0302` 加了 `ub` 行。查重写在 issue 文档里：查过，没有。
   - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ak-awdl-ocdata-on.img`，SHA-256 `a72ab828ca22f737b0eb34785b2a3a3752bbb261b259aefc5cad0adc785e9f12`；payload SHA-256 `4074a0ddab791307af5a5feecfa6d02cc34297158bcafcc22064a933ce5b6a00`。构建日志 `out/build-logs/cd88ak-awdl-ocdata.log`，exit 0，没有编译警告。启动参数与基线一致，NativeMetal CDHash `ab6399…` 在 trustcache 里，内核文本余量 10,207 B。来源记录 `out/provenance/cd88ak-awdl-ocdata-on.json`。
   - 上机看：开机后 `awdl: wmi svc` 那一行；`ub` 的 `oc` 第三个数是否增长、`ud` 是否出现成功；`sf` 的重传比例和发送方；Mac 的 `RxPkts`/`txOk` 是否出现非 0。
-- 平板当前：`cd88aj-awdl-clock-on`（AWDL-only 窗口后 Wi-Fi 已重连，抓取 10:09 跑完；抓取脚本结束时不恢复 rxcfg，仍是 32776）。
+- **cd88ak 上机结果（详见 issue 文档"cd88ak 上机结果"一节）**：用户结果仍然互相看不到。
+  - 根因四（平板 → 对端）：单播数据帧在 mac80211 的 `ieee80211_tx_h_check_assoc` 里被丢（目的站点未关联），从没到过驱动：`txd` 单播 213，`sv=0`、`oc=0/0/0/0`。主机测试复现。
+  - 根因五（对端 → 平板）：平板不回 ACK：发给平板的 116 帧里 107 帧带 Retry、99 帧重复（`sf=107/99`），发送方是 iPhone 和 Mac。
+- **cd88al：mac80211 放行 P2P 设备单播数据 + ROC 扫描方式 A/B（Not run on hardware）**：
+  - `Ath12kWifi @ 826a5bb`：`tx.c` 生成为打过补丁的副本，`check_assoc` 像放行 OCB 一样放行 P2P 设备；先写的失败测试改后通过。
+  - `Ath12kWifi @ 944145a`：rxcfg bit 16 去掉 ROC 的混杂过滤、bit 17 改成主动扫描，`ub` 行 `rc=` 记当前方式。
+  - 抓取脚本 `aea8b9e`：按 AWDL-only 窗口里的秒数依次写 rxcfg。上机用 `nohup sh /private/var/tmp/awdl-only.sh 20 32776 100:98312,200:229384`。
+  - 主机测试：`test-awdl-proto` 773、`test-p2p-awdl` 742、`test-mainline-runtime`、`check-wifi-awdl-host` 1617，全部 PASS。
+  - 子模块：`UniXNU-sheng @ f467e6f`。查重写在 issue 文档里：查过，没有。
+  - 上机看：`ua` 的 `ud` 是否出现完成（单播到了固件）、Mac 的 `RxPkts` 是否非 0；三段里 `sf` 的 Retry 比例哪一段降下来；`rc=` 是否随阶段变成 0x11、0x13。
+- 平板当前：`cd88ak-awdl-ocdata-on`（AWDL-only 窗口后 Wi-Fi 已重连；抓取 10:43 结束，rxcfg 仍是 32776；caffeinate 25 min 后自动结束）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
