@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-06 00:4x
+更新时间：2026-12-06 01:1x
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -395,7 +395,15 @@
   - 构建 exit 0，没有编译警告（`UniXNU/out/build-logs/cd88ah-awdl-ht.log`；日志里唯一的 warning 是一次 IPSW 分段下载重试，重试成功）。启动参数与 `scripts/baselines/awdl-on.args` 一致，NativeMetal CDHash 在 trustcache 里，UEFI 内核 `472370e2…` 不变，`__TEXT` 余量 10,602 B。provenance `out/provenance/cd88ah-awdl-ht-on.json` 记录 `UniXNU-sheng @ fa82546`、`Ath12kWifi @ ad5d6c1`。重新编译的 `nw_awdl_proto.o` 反汇编里能看到 0x07 的组帧代码。系统镜像已卸载。
   - 上机要看：Mac 内核不再打 `have HTorVHT:0`，`Cached peer count` 变成 1；Mac 发给平板的 SYN 有回应，平板驱动的 `da=` 接收数明显增长；平板发往 Mac 的 TCP 能建立。然后看两边的隔空投送，双向各发 1 MB 文件核对 sha256。
 - **Mac 的隔空投送卡住一次（2026-12-06 00:3x）**：用户反映 Mac 找不到自己的 iPhone。旧的 sharingd（测试前就在运行）从 00:12 到 00:31 一直在 `dropping endpoint - isAirDropable=false`，端点名被日志隐去，分不清是平板留下的端点还是 iPhone。00:31:37 Mac 上运行了一次 `sudo`，sharingd 和 wifip2pd 随即被重新拉起。之后 Mac 重新发现了 iPhone，00:32:36 一次 4 MB 的发送 `result 0`。和平板测试有没有因果关系没有证实；平板的帧在 Mac 上最后一次出现是 00:25:53。
-- 平板当前：`cd88ag-awdl-svc-on`（rxcfg 已清为 0，Wi-Fi 已重连）。
+- **cd88ah 上机结果（2026-12-06 00:44，启动会话 `6799DE02…`；详见 issue 文档"cd88ah 上机结果"一节）**：
+  - 用户结果：仍然互相看不到。
+  - 根因二修好了（实机确认）：Mac 不再打 `have HTorVHT:0`，改为 `addPeerToFWCache: Adding peer=72:5F:11…`、`Caching peer … (V:a2)`、`Add cache indication … peer VALID`。
+  - 新卡点：单播一帧都没成功。Mac 每次缓存平板后排队 21–40 帧，`txOk` 全 0、失败 100%（`txFailOther`，按 slot 计在 2/8/10），`RxPkts` 全 0；约 4–10 s 后 `Due to Inactivity` 撤销缓存。同一窗口里 Mac 和 iPhone 收发 270 多个包，失败 4%。
+  - 这次 AWDL-only 只有约 100 s（08:47:08–08:48:49）。Mac 的缓存都发生在平板 en0 还连着的时候，失败在预期之内。AWDL-only 期间 Mac 没有再缓存平板，平板发的 20 个数据帧（含连 Mac 的 SYN）没让 Mac 起任何反应。
+  - Mac 处于 AWDL Low Power（`DutyCycle 10`，`AWDL Active Time 9%`），en0 在 2.4 GHz，master 是 iPhone。单播要正好落进双方共同的 64 TU slot。
+  - 待查：平板的 slot 时钟与实际 ROC 在信道上的时间对得多准（时钟由监控环处理时刻的主机时间推出，`rs=123/109`）；平板的数据帧只按自己的序列放行、不看目的对端的序列；IOCTL 120 单播服务请求是裸帧；数据帧不等 ACK。下一版先加计数，再定改法。
+  - 下次测试 AWDL-only 至少保持 4–5 min，期间不要重连 Wi-Fi。
+- 平板当前：`cd88ah-awdl-ht-on`（rxcfg=32776 仍保留，Wi-Fi 已重连；关一次 Wi-Fi 会清掉）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
