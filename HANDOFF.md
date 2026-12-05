@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-05 04:2x
+更新时间：2026-12-05 22:5x
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -327,7 +327,32 @@
     3. Mac：即使 Mac 处在 `[4 0 149 …]`，平板（`72:5F:11…`）的 reason=1 也应该消失，并出现 `Posted Peer Presence`，Mac wifip2pd 应发现平板的 `_airdrop._tcp`。日志命令见上面的文档。
     4. 平板：抓取记录里 `is_master=0` 那段的 `tx st` 照常；rapportd/sharingd 经 awdl0 的 TCP 应能建立。
     5. 结束后关 Wi-Fi 再开，重新连网。
-- 平板当前：`cd88ad-awdl-el1-on`（rxcfg=32776 仍保留，Wi-Fi 已重连；关一次 Wi-Fi 会清掉）。
+- **`cd88ae-awdl-slot0-on` 上机（2026-12-05 20:2x，用户当次同意）**：
+  - slot 0 修复生效：Mac 对平板的 reason=1 从 100 多次连续报错降到 1 次，Mac 也解析了平板的 SUI 变化。
+  - 双方仍然看不到对方。Mac 从未上报平板：没有 `Posted Peer Presence`，没有 `Waiting set routable`，也没有 `no overlap slots`。平板经 awdl0 的 TCP 照旧超时。AWDL-only 窗口只有 88 s。
+  - Mac 连着 Wi-Fi 时处在低功耗序列，只在 slot 2/10 听 AWDL 149、slot 8 听信道 6，其余时间在基础网络信道 4 上。
+- **找到"Mac 从不上报平板"的根因：版本 TLV 0x10 让平板成了"老版本对端"**（逆向 26C5035r IO80211Family；记录在 [`docs/issues/2026-12-05-awdl-peer-never-posted-legacy-version.md`](docs/issues/2026-12-05-awdl-peer-never-posted-legacy-version.md)）：
+  - Mac 只在 `shouldStopAFProcessing → isPeerRoutable → setPeerRoutable → postPeerPresence` 这一条路径上上报对端。
+  - `isLegacyPeerNotRoutable` 把 0x15 版本 ≤ 0x1f 的对端当老版本，要求 `issynced`（Mac 推算的对端 AW 时间轴与自己相差 < 约 6.5 ms）。平板帧头的 `phy_tx = target_tx = 组帧时间`、接收时间戳取自监听环轮询时的 `ktime`，达不到要求，相关日志又都是 debug 级。
+  - Mac 自己发的版本是 0xa2。修复 `Ath12kWifi @ bcb2c84`（版本 TLV 改为 0xa2，帧头的 0x10 不变）、`UniXNU-sheng @ 9532878`（子模块指针）。主机测试（当回合）：`test-awdl-proto` 485 项 PASS，`test-p2p-awdl` 742 项 PASS。
+  - **更正下文 cd88q 一节的旧说法**："Mac 侧 `no overlap slots` 已 100% 消除""Mac 对平板打印 `Waiting set routable`"与日志不符，这两条只出现在 iPhone `FA:F6…` 身上，从没出现在平板身上。
+- **`cd88af-awdl-ver-on` 已打包并上机（2026-12-05 22:2x 启动，用户当次同意；槽位 a、`slot-retry-count:a = 7`、3937 mV）**：
+  - 镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd88af-awdl-ver-on.img`，SHA-256 `d2b1350882d9fbc6b6519da04b58313fa4ce5e72f6342993263e3d6a7aaa438a`。
+  - 构建 exit 0，0 个 warning/error（`UniXNU/out/build-logs/cd88af-awdl-ver.log`；日志里一条 ipsw 下载超时，重试后成功）。启动参数与 `scripts/baselines/awdl-on.args` 一致，NativeMetal CDHash 在 trustcache 里，`__TEXT` 余量 10,762 B。provenance `out/provenance/cd88af-awdl-ver-on.json` 记录 `UniXNU-sheng @ 9532878`、`Ath12kWifi @ bcb2c84`。
+  - 平板地址变了，`local-tools/tablet-ssh.py` 报 `known_hosts names 3 hosts`：`out/ssh/known_hosts` 里同一把平板主机公钥登记在 3 个名字下。这次没改那个文件，直接用同一把密钥加 `HostKeyAlias` 连接。
+  - 测试：22:33 设 rxcfg=32776 并启动抓取，AWDL-only 约 3 分钟（平板时间 06:34:14–06:37:07）。
+  - **用户看到**：平板的隔空投送里能看到它自己、能给自己投送；Mac 和 iPhone 仍然看不到平板。
+  - **Mac 内核**：照旧收到平板的帧，reason=1 只有 5 次就恢复；仍然没有 `Posted Peer Presence`，平板反复被 `Posted Peer Absence`。
+  - **新现象**：wifip2pd 对平板连续报 `Failed to parse event[48]`（约 1000 次，载荷 994–1267 B，全部失败）。
+    - 这条从 cd88af 开机后才出现，之前的窗口里一次都没有，也没有针对其它对端的。
+    - 事件 48 是内核的 `apple80211_act_frm_hdr`（0x48 B）加上平板发出的整帧动作帧。说明改版本后 Mac 内核把平板当新版本对端，开始把整帧交给 wifip2pd 自己解码，而 wifip2pd 解码失败。具体失败的规则正在逆向 `/usr/libexec/wifip2pd`。
+  - **平板侧**：跟随 Apple master（`is_master=0`），2 个对端，数据帧计数第一次不为 0（发 58 / 收 37）。wifip2pd 发了两次 IOCTL 120（单播服务请求，agy 说的 2a 这条路径确实会走到）。
+  - 平板收到的 Apple 帧与我们的帧，TLV 长度不同：0x04 是 73/71，0x12 是 41/38，0x06 是 13/9，0x0c 是 47/13；Apple 还发 0x07/0x11/0x21，我们发的 0x01 在 Apple 帧里没见过。详见上面的文档。
+- **agy 方案审查**（逐条对照代码、XNU 源码和逆向；计划见 [`docs/superpowers/plans/2026-12-05-airdrop-awdl-presence-plan.md`](docs/superpowers/plans/2026-12-05-airdrop-awdl-presence-plan.md)）：
+  - 成立：awdl0 置了 `IFEF_IPV6_ND6ALT`，驱动从不调用 `ifnet_notice_node_presence`，平板发往对端的单播 IPv6 会卡在邻居发现上（XNU `nd6_nbr.c` 在 ND6ALT 接口上不发 NS、丢弃 NA）。列为 Phase A。
+  - 代码属实、影响待测：IOCTL 120 发裸帧、COUNTRY_CODE 写旧序列、`set_chanseq_mhz` 不保护 slot 0、唤醒后 `power_on` 不恢复、数据帧走 mgmt TX 且不等 ACK。
+  - 不成立：要补 0x16/0x14 才能让 Mac 判可路由。`isPeerRoutable` 不读这两个 TLV。
+- 平板当前：`cd88af-awdl-ver-on`（rxcfg=32776 仍保留，Wi-Fi 已重连；关一次 Wi-Fi 会清掉）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
