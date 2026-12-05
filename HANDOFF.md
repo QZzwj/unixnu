@@ -425,7 +425,7 @@
   - 根因三：平板的 AW 时钟跟着晚到的接收时间戳跳（同父节点漂移 −74 ms 到 +435 ms，每 30 s 最大 440–590 ms）。Mac 对平板打 `SYNC_INFO … sequence number:(50216), current window:(50240) … timeSync(Dut:false Peer:false), SyncErrors(8→16)`。
   - Mac 整个窗口一直缓存平板、每秒想发 ping，`txOk` 0、全是 `txFailOther`、`txNoAck` 0、`RxPkts` 0：Mac 根本不往空口发。
   - 平板 134 个单播数据帧没有任何 WMI 完成（`ud=0/0/0/0`），完成全是组播类，数目正好等于 PSF+MIF+组播数据。ath12k 静默丢弃 `WMI_OFFCHAN_DATA_TX_COMPLETION_EVENTID`。
-- **cd88aj：时钟最小延迟滤波 + offchan 数据完成事件（Not run on hardware）**：
+- **cd88aj：时钟最小延迟滤波 + offchan 数据完成事件（2026-12-06 01:47 已上机，结果见下一条）**：
   - `Ath12kWifi @ e7a295f`：偏差 < −1536 µs 立即采用；偏差 > +1536 µs 不动，只有连续 3 s / 8 帧都超前才按最小偏差拨回。
   - `Ath12kWifi @ b829d9a`：`ath12k-awdl-offchan-data-compl.patch` 处理 offchan 数据完成事件，走 `wmi_process_mgmt_tx_comp`；`ua` 行加 `oc=`。
   - 主机测试：`test-awdl-proto` 773、`test-p2p-awdl` 742、`test-mainline-runtime`、`check-wifi-awdl-host` 1617，全部 PASS。
@@ -433,7 +433,18 @@
   - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88aj-awdl-clock-on.img`，SHA-256 `44d70bd4526d4bf396b8f7d812826040024d3381991791832ab2158dd6b6a50e`；payload SHA-256 `f21698a8f8ba73994e19def9c88d29b4a9d814d99ecb1ca73c6250621f723705`。构建日志 `out/build-logs/cd88aj-awdl-clock.log`，exit 0，没有编译警告。启动参数与基线一致，NativeMetal CDHash `ab6399…` 在 trustcache 里，内核文本余量 10,348 B。来源记录 `out/provenance/cd88aj-awdl-clock-on.json`。
   - 上机看：Mac 的 `SYNC_INFO` 里平板的序号是否等于当前窗口、`SyncErrors` 是否不再增长；`Cached:<72:5F:11…>` 的 `txOk`/`RxPkts` 是否出现非 0；平板 `al` 的 `dr` 是否收在几 ms 内、`ud`/`oc` 是否有数。
   - Mac 侧 ping 改用 `ping6 -c <次数>`，否则被 kill 时输出丢在缓冲区里。
-- 平板当前：`cd88ai-awdl-ua-on`（AWDL-only 窗口后 Wi-Fi 已重连，抓取 20 min 跑完前 rxcfg 仍是 32776）。
+- **cd88aj 上机结果（详见 issue 文档"cd88aj 上机结果"一节）**：
+  - 时钟修复生效：Mac 对平板不再有 `SYNC_INFO`/`SyncErrors`。
+  - Mac → 平板：Mac 每 16 s 把平板加进固件缓存（与 iPhone 同为 `role 6`），帧几乎立刻全部 `txFailOther`（`txNoAck` 0），7 s 后 `Due to Inactivity` 删掉。平板这次收到 76 个发给自己的数据帧，还不知道发送方和有没有回 ACK。
+  - 平板 → Mac：单播数据 90 帧，`ud` 和 `oc` 都是 0；固件既不走 mgmt 完成事件，也不走 offchan 完成事件，收下后不再回应。
+  - 平板 09:57:32 自动睡眠，有效窗口约 7 min；下次让屏幕常亮。
+- **cd88ak：单播数据改走 offchan 数据命令 + 自收帧重传统计（Not run on hardware）**：
+  - `Ath12kWifi @ fb27d83`：P2P 设备上的单播数据帧改用 `WMI_OFFCHAN_DATA_TX_SEND_CMDID`，只在固件声明 offchan 服务位（123 或 144）时这样发；服务位记日志并写进 `ub` 行。
+  - `Ath12kWifi @ d847e55`：发给自己的数据帧统计 Retry 位、SA+序号重复和发送方前缀（`ub sf=`），用来判断平板有没有回 ACK。
+  - 主机测试：`test-awdl-proto` 773、`test-p2p-awdl` 742、`test-mainline-runtime`、`check-wifi-awdl-host` 1617，全部 PASS；`wmi.c` 的改动只有源码不变式覆盖。
+  - 子模块：`UniXNU-sheng @ 29c8e0f`；抓取脚本 `8de0302` 加了 `ub` 行。查重写在 issue 文档里：查过，没有。
+  - 上机看：开机后 `awdl: wmi svc` 那一行；`ub` 的 `oc` 第三个数是否增长、`ud` 是否出现成功；`sf` 的重传比例和发送方；Mac 的 `RxPkts`/`txOk` 是否出现非 0。
+- 平板当前：`cd88aj-awdl-clock-on`（AWDL-only 窗口后 Wi-Fi 已重连，抓取已跑完 20 min，rxcfg 已恢复为 0）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
