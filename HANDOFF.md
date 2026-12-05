@@ -81,6 +81,38 @@
   - 这一版先默认关闭，用 `kern.unixnu_awdl_rxcfg` 的位 2 打开（位 3 表示不在 60 s 后回退）。
   - `UniXNU-sheng @ ca8569c`：子模块指针。
   - 主机测试（当回合）：Ath12kWifi 五套 PASS。`mac.c` 只在内核构建里编译。
+- **`cd88s-awdl-monvdev-on` 上机（2026-12-05 09:50，用户当次同意；启动前槽位 a、`slot-retry-count:a = 5`、4317 mV）**：
+  - 镜像 `boot-v4-payload.bigwin-cd88s-awdl-monvdev-on.img`，SHA-256 `c637c4991c31482dbc01b3832301c55f05bd5f886720f26e87fde547c73a78f6`。`ath12k_mac.o` 内有 `ath12k_awdl_mon_vdev_down` 等符号；非代码 `__TEXT` 余量 11,186 B。
+  - A/B `0 4 6`：
+    - 0（无 vdev）：目的环 60 s 写 0–2 个条目。
+    - 4（monitor vdev + 默认环配置）：`monvdev 1 rc 0`。60 s 内目的环写了约 720 个条目，交付 725 个 MPDU，其中 AWDL 动作帧 24 个；平板收到的 PSF 从 1 到 19，MIF 从 0 到 7，多次 `is_master=0 peers=1`。只在 vdev 刚起来时网关 ping 失败一次。
+    - 6（monitor vdev + 上游环配置）：与 4 相当。
+    - vdev 起来后，固件也开始经 WMI 转交苹果厂商帧（`mg=…/41/40`）。
+  - **收帧问题解决了，同步还不稳**：每分钟只有 13–24 帧 AWDL，对端 3 s 就过期，平板在 `peers=1` 和 0 之间来回跳。
+  - 本机 Mac 内核 09:51:29 为平板建了对端，之后一直保留，说明平板发的帧 Mac 持续收得到。但 Mac 从没对平板跑 `isPeerRoutable`，也没有 `Peer Presence`。
+  - Mac 对其他设备的判定日志是 `isPeerRoutable … Not Routable. Peer discovered(on 2.4GHz only) and is outside bubble`：先要过同步这一关，再按 RSSI 和频段判定。
+  - 常开 vdev（`rxcfg=12`）约 6 分钟后平板失联，原因是息屏休眠（用户确认）。休眠会拆掉 AWDL，醒来后重建，开关回到 0。
+- **时序模型错误（从代码和 Mac 日志确认，cd88t 修）**：
+  - Apple 信道序列的每个槽是 4 个 AW = 64 TU，16 槽一周期 1024 TU。
+    - 平板自己的信道序列 TLV 写的就是 `step count = 3`。
+    - Mac 日志 `Inserting Awdl availability in RRM table` 里，每个序列槽占位图 4 个单位：4 信道 `bmap 0f 00…`，149 信道在第 1、5 字节，6 信道在第 4 字节。
+  - 引擎却按 16 TU 一槽轮换，比 Apple 快 4 倍。
+  - 同步时没用同步参数里的 TX down counter 和 AW 序号，相位对不齐 master 的槽。
+  - 自己帧里 TX down counter 恒为 0，AW 序号每发一帧加 1。
+  - Mac 在低功耗调度 `[4 0 149 0 0 0 0 0 6 0 149 0 0 0 0 0]` 下只在 149 开 2 个槽、6 开 1 个槽，平板的槽位和相位都不对，很难稳定收到。
+- **`cd88t` 修复（构建中）**：
+  - `Ath12kWifi @ 05133c0`：
+    - 槽长 64 TU，`slot = (AW / 4) % 16`。
+    - 按同步父节点的 TX down counter + AW 序号对齐 AW 时钟（偏差 > 1536 µs 才重同步）。
+    - 自己帧按时间填 AW 序号、TX down counter、下个 AW 信道。
+    - 驻留 = 本槽剩余 + 后续同信道槽（20–256 ms）。
+    - 对端 5 s 过期。
+    - 新增 `awdl: sp` 诊断行：最近一次对端同步参数，以及按 4-AW 槽和 1-AW 槽分别推算的下个 AW 信道（`c4`/`c1`），用实机验证槽长。
+  - `Ath12kWifi @ e73d307`：monitor vdev 改为 AWDL 激活时默认开启，`kern.unixnu_awdl_rxcfg` 位 2 关闭它。
+  - `UniXNU-sheng @ cfbdcec`：子模块指针，以及 sysctl 注释。
+  - 主机测试（当回合）：`awdl_proto_test` 438 项（含新用例 `test_aw_clock_follows_parent`）、`test-p2p-awdl` 742 项、`test-mainline-runtime`、`test-buffers`、`test-cfg80211-control` 全部 PASS。
+  - 已知瑕疵：`05133c0` 单独拿出来时，运行时测试的等待时间还是 3.5 s，要到 `e73d307` 才改成 5.5 s。
+  - 上机时请保持平板亮屏，休眠会拆掉 AWDL。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
