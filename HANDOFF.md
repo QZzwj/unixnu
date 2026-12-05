@@ -269,7 +269,23 @@
     2. 用户断开 Wi-Fi 网络但不关 Wi-Fi，平板和 Mac 都打开隔空投送窗口，等 2–3 min，看双方是否出现对方。
     3. 关 Wi-Fi 再开，重新加入网络；扫不到 SSID 就重启。
     4. 读平板上的抓取文件、平板 sharingd 日志、Mac 内核和 sharingd 日志。
-- 平板当前：`cd88ab-awdl-reinject-on`（rxcfg=0，Wi-Fi 正常）。
+- **`cd88ac-awdl-only-on` 上机（2026-12-05 19:21，用户当次同意；槽位 a、`slot-retry-count:a = 7`、4227 mV）**：
+  - awdl0 没激活时 `sysctl -w kern.unixnu_awdl_rxcfg` 返回 ENOENT：handler 先读，没有 runtime 就读到 -ENOENT。19:24 awdl0 激活后设成 32776。en0 连着时照常收包。
+  - 用户断开网络（不关 Wi-Fi），平板和 Mac 打开隔空投送，**双方都没看到对方**。抓取记录里断网只有约 1 min（平板时钟 03:24:48–03:25:47），随后用户关开 Wi-Fi，**重新连网正常、固件没卡死**。
+  - **AWDL-only 生效那段，平板第一次真正收到了苹果的帧**：
+    - `monvdev awdl-only rc 0`；45 s 内 MIF 收包 45 → 268，PSF 28 → 54，monitor 路径 926 帧，AWDL 数据收 20 / 发 39。
+    - 对端 2–3 个，`is_master=0`（跟随苹果的 master）。
+  - 连着网时也收到了少量 PSF/MIF（`rx_psf=21`），md4 显示转交了 157 帧、失败 0。推断是苹果设备能解析平板的帧后，发来了单播帧。
+  - **Mac 又报解析错误**（19:24:03–19:26:04，一阵 2–57 帧，中间能恢复），没有 `isPeerRoutable` 或 `Posted Peer Presence`。错误集中在平板跟随别人、`is_master` 来回切的时段。
+  - 平板记录到了苹果真实的 0x18 字节，例如 `4634ad6e0c80 4634ad6e0c80 d98b0000 00000000 fe010000 fe010000 00000000 00000000 d98b0000`，与 cd88aa 修好的 v2 布局一致（偏移 36 是 self counter，metric 为 510）。
+  - 苹果的 TLV 长度：`04:73 12:41 05:21 06:10..14 18:40 0c:47 07:20 11:14 15:2 21:14`，MIF 里还有 `10:40`。我们的是 `04:71 12:38 05:23 18:40 0c:13 06:9 15:2 02:…`。
+- **找到选举 v1（0x05）的布局错误（`Ath12kWifi @ b52ca28`）**：
+  - 苹果的 0x05 是 21 字节：flags、id、distance、unknown、master(6)、偏移 11 master metric、偏移 15 self metric、2 字节 unknown（OWL / Wireshark 布局）。
+  - 我们发 23 字节，偏移 11 放的是 master counter，于是对方把 counter 读成 master metric。自己当 master 时那里是很小的数；跟随苹果 master 后变成对方的计数（数万），与"只在跟随时报错"吻合（推断，待上机核对）。
+  - 已改成 21 字节，解析同步修改；proto 测试新增 v1/v2 逐字段断言（460 项 PASS）。
+  - `598ebed`：没有 runtime 时 rxcfg 也能写。`5151544`：接收日志也打出 0x05 原始字节，上机核对用。`UniXNU-sheng @ bf12f6c`。主机测试（当回合）：五套 PASS，三项检查 PASS。
+- **`cd88ad` 构建中**。上机计划同 cd88ac，断网时间拉长到 4–5 min（iPhone 隔空投送设"所有人 10 分钟"）。看三件事：Mac 是否不再报解析错误、是否 `Posted Peer Presence`，双方隔空投送里能否看到对方。
+- 平板当前：`cd88ac-awdl-only-on`（rxcfg=32776 仍保留，Wi-Fi 已重连；关一次 Wi-Fi 会清掉）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
