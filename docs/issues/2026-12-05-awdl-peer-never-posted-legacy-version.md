@@ -202,6 +202,38 @@
   - 平板什么时候发单播：数据帧只按平板**自己的**信道序列放行，不看目的对端的序列。对一个只有 9% 时间在 AWDL 上的 Mac，这样发出去的帧大多落空。
   - 另外两条也可能有影响：IOCTL 120 的单播服务请求仍是裸帧（16 B 头、时间戳为 0、没有同步 TLV），数据帧不等 ACK、没有硬件重传。
 
+## cd88ai 上机结果（2026-12-06 01:24，只加计数，AWDL-only 09:25:57–09:29:57 平板时间，满 4 min）
+
+用户结果：仍然互相看不到；Mac 能看到 iPhone，看不到平板。
+
+- **根因三：平板的 AW 时钟跟不住网络，Mac 判定平板不同步**：
+  - Mac 内核对平板打 `SYNC_INFO: … MI AF has sequence number:(50216), current window:(50240) … timeSync(Dut:false Peer:false), SyncErrors(8)`，之后 `SyncErrors(16)`。平板帧里宣称的 AW 序号比 Mac 当前的窗口晚 3–26 个 AW（约 50–430 ms）。
+  - 平板侧 `al` 行同父节点的漂移：`dr` 的最后值在 −74 ms 到 +435 ms 之间跳，每 30 s 的最大值 440–590 ms，超过 8 ms 的帧 482 个。漂移为正表示接收时间戳偏晚：时间戳取的是 RX 环被处理时的主机时间，最多晚到半秒。
+  - 旧逻辑见到偏差超过 1536 µs 就整体重同步，于是平板的时钟会跟着一个晚到的时间戳跳到"过去"，宣称的 AW 序号落后，slot 也错开。`rs=707/1192`：约 37% 的父节点帧触发了重同步。
+  - `al k=` 在当前 slot 对上的约 60%（1145/1898），说明平板的时钟有时对、有时错。
+- **Mac 在整个 AWDL-only 窗口里一直缓存着平板，但一个单播都没发出去**：
+  - Mac 每秒 ping 平板，`Cached:<72:5F:11…>` 每 5 s 一行，`txQ` 5–11，`txOk` 全 0，失败全在 `txFailOther`，`txNoAck` 一直是 0，`RxPkts` 全 0。
+  - `txNoAck` 为 0 说明 Mac 根本没把帧发到空口（发了没 ACK 才记 NoAck），结合 `timeSync Peer:false`，是 Mac 认为平板不同步、不给它排单播。
+- **平板发的单播数据帧一个 WMI 完成都没有**：
+  - `txd=134/73/118`：单播 134、组播 73，单播里 118 帧发出时目的端按它自己的序列正在这个信道上。
+  - `ud=0/0/0/0`，`um=0/0/0/0`。全部完成都记在组播类：`g=2890/31/0/0`，正好等于 PSF 983 + MIF 1865 + 组播数据 73。单播数据帧既没有成功也没有失败的完成事件。
+  - ath12k 把 `WMI_OFFCHAN_DATA_TX_COMPLETION_EVENTID` 当未知事件静默丢掉（只有调试日志），而 AWDL 的 ROC 打开了 `scan_f_offchan_data_tx`。如果固件把这类数据帧的完成报在这个事件上，每个单播帧都会泄漏 skb 和一个 txmgmt idr 槽（上限 512）。
+  - 因为单播帧不完成，`tl`（提交到完成的延迟，按顺序配对）被错配，平均 1–3 s，不可信。`roc=0/0`：ROC 就绪在请求返回前已处理，测不出延迟。
+- **平板 ping 的结果**：平板对 Mac（`46:34:ad…`）和 iPhone（`3A:0A:B5…`）的单播 ping 全部丢失。`ff02::1` 偶尔多收到回包（09:26:25 +4，最长 231 ms；09:29:01 +1，120 ms），说明对端偶尔有单播回到平板。`rxd` 发给平板的数据帧整段只有 5 个。
+- Mac 侧 `ping6` 的正常输出因为进程被 kill 而丢在缓冲区里，只留下 01:25:59–01:26:03 的 5 行 `No route to host`（Mac 01:25:58 撤销、01:26:03 重新上报平板）。下次用 `ping6 -c <次数>` 让它自己退出。
+
+## 修复（cd88aj，Not run on hardware）
+
+- `Ath12kWifi @ e7a295f`：同步父节点改用最小延迟滤波。接收时间戳只会偏晚，偏晚只会让我们看起来"超前"：
+  - 偏差 < −1536 µs（证明我们落后）：立即采用这一帧。
+  - 偏差 > +1536 µs：不动时钟，计入 `resync_late_held`；只有连续 3 s、至少 8 个新帧都说我们超前，才把时钟往回拨"这段时间里最小的偏差"（`resync_ahead_shift`）。
+  - 换父节点照旧立即采用；每个新帧只判断一次，对旧数据的重算不再改时钟或计数。
+  - 测试 `test_clock_min_delay_filter`：4 s 的帧大多晚 5–400 ms、每四帧有一帧及时，时钟不动、误差 < 2 ms；人为让时钟落后 6 ms，下一帧及时帧立刻纠正；父节点时间轴后退 10 ms，前 3 s 不动，之后拨回、误差 < 2 ms。原来"5 ms 晚到的单帧要重同步"的断言改成"不重同步"，并补一条"落后时立即重同步"。
+- `Ath12kWifi @ b829d9a`：新补丁 `ath12k-awdl-offchan-data-compl.patch`（最后应用，只改 `wmi.c`）。解析 `WMI_OFFCHAN_DATA_TX_COMPLETION_EVENTID`（`desc_id, status, pdev_id`），走 `wmi_process_mgmt_tx_comp` 完成帧、释放 idr，hook 照常按类别计数；`ua` 行加 `oc=事件数/没配上的`。如果下次 `oc` 仍是 0、`ud` 仍是 0，说明固件把单播数据帧静默丢了，要换发送方式（例如给对端建固件 peer）。
+- 字段布局按高通 WMI 的 `wmi_offchan_data_tx_compl_event_fixed_param`（desc_id、status、pdev_id 依次排列），没有在本机固件上核对过；`oc` 的第二个数会暴露配不上的情况。
+- 主机测试：`test-awdl-proto` 773 项 PASS，`test-p2p-awdl` 742 项 PASS，`test-mainline-runtime` PASS，`check-wifi-awdl-host` 1617 项 PASS；补丁以 fuzz 0 应用，打过补丁的 `wmi.c` 通过语法检查。
+- 查重：`git log --all -S` 搜 `OFFCHAN_DATA_TX_COMPLETION_EVENTID:`、`offchan_data_tx_compl`、`ahead_win`、`minimum-delay`；上游 ath11k、ath12k 只定义了这个事件号，没有处理；`gh search prs --owner UniXNU` 搜 `offchan data tx completion`、`awdl clock`、`awdl resync`。查过，没有。
+
 ## 核对用的命令（Mac）
 
 zsh 有一个内建的 `log`，要写全路径 `/usr/bin/log`。
