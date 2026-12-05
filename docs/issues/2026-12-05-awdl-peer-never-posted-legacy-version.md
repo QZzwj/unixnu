@@ -118,7 +118,7 @@
   - SSTH：对每条已入队的 0x02 记录（不论名字过滤）取展开后名字的 CRC-8（多项式 0x07，初值 0，查表 `crc = table[crc ^ byte]`），在 32 字节位图里置位；字节位图第 i 位表示第 i 个字节非零（`updateSSTH`）。浏览记录记在另一张图里，不进 0x06。
 - 以上的表项（14 + 4 项字符串）、CRC 参数、SUI 和 SSTH 的写入点都已对照反汇编逐字节核过；名字过滤用到的三个字符串也核过。
 
-## 修复（cd88ag，Not run on hardware）
+## 修复（cd88ag，2026-12-06 00:09 已上机，结果见下一节）
 
 - `UniXNU-sheng @ d25457d`（`WifiAwdlCore.h`）：存储的 IOCTL 119/120 状态不变，推给驱动时按上面的规则编码：0x06（SUI + 记录算出的 SSTH）、0x10（ip6.arpa PTR 的目标）、0x02（只含 airplay/raop/airdrop，PTR → SRV → TXT），不发 0x01。
 - `Ath12kWifi @ 98aabf8`：驱动从板级传来的 0x10 取主机名，替换写死的 `sheng-macos`，MIF 的 ARPA 因此和 SRV 的目标主机一致；0x10 不再当服务重复发。
@@ -130,6 +130,53 @@
   - 记录布局：解码器与 wifip2pd 自己的编码器一致，置信度高。
   - 名字规则：来自反汇编，模拟器还没拿真实的 Apple 帧验证过，置信度中高。
   - 模拟器（只用 Python 标准库，在会话临时目录）的结果：9 个样本都死在同一处；只改布局时死在名字末尾；布局改好、`c0 0c` 换成 `c0 0a` 后整帧能解开。
+
+## cd88ag 上机结果（2026-12-06 00:09，AWDL-only，rxcfg=32776）
+
+用户结果：Mac 和 iPhone 的隔空投送里仍然看不到平板，平板也看不到它们。日志显示两边都比上一轮前进了一层，然后停在同一个地方：经 awdl0 的单播 TCP 两个方向都建不起来。
+
+- **发现层已经通了（Mac 方向）**：
+  - Mac 的 wifip2pd 不再报 `Failed to parse event[48]`（0 次）。
+  - 内核第一次出现 `Posted Peer Presence for 72:5F:11…`，wifip2pd 发现了平板的 `…._airdrop._tcp.local`（-31 dBm）。
+  - Mac 的 mDNSResponder 经 awdl0 收到了平板发的组播 mDNS 应答，rapportd 解析出平板 `_appsvcprepair` 的 SRV（端口和主机名都对）。
+- **发现层已经通了（平板方向）**：
+  - 平板 wifip2pd 60 s 内收到 259 个动作帧，0 丢弃，`Posted peer presence for <Mac 的 awdl0 MAC> on awdl0`。
+  - 它对 Mac 和 iPhone 的 `_airdrop._tcp` 实例发起了 TXT 浏览，对两台的 `_appsvcprepair` 报 `datapath established`，并开始解析主机的 AAAA。
+  - Phase A 生效：平板 `ndp` 里有 Mac 和 iPhone 的 `fe80::…%awdl0` 邻居项，`wifi-awdl: node presence` 正常登记。
+- **卡住的地方：单播**：
+  - Mac 的 rapportd 往平板发 TCP SYN，重传 7 次以上没有回应。
+  - 平板的 rapportd 往 Mac 和 iPhone 发起 TCP，约 26 s 后两条连接都以失败告终。
+  - 平板驱动整个窗口只收到 5 个 AWDL 数据帧（`da=55/5`），发出了 55 个。
+  - Mac 内核：`Ignoring cache request for 72:5F:11…, … CPC 0 max 8 have HTorVHT:0`，随后 `cachePeer: Peer could not be cached`，`Cached peer count 0`。
+  - sharingd 在发现平板约 48 s 后以 `isAirDropable=false` 丢掉它，因为连接一直建不起来。
+- **还没解释的现象**：Mac 隔二三十秒给平板报一次 `Posted Peer Absence`（00:09:57、00:10:20），收到下一帧又重新报出现。放到 HT 修好之后再看。
+
+## 根因二：平板不带 HT/VHT 能力，Mac 不肯把它放进固件对端缓存（26C5035r IO80211Family）
+
+- `IO80211P2PDataPathManager::addPeerToFWCache` 先查 `IO80211AWDLPeer::hasHTorVHTCaps()`，即对端对象的 `htCapable` 或 `vhtCapable` 标志。两个都是 0 就打 `have HTorVHT:0`，不缓存。不在固件缓存里的对端收不到单播数据。
+- 这两个标志只从收到的帧里来：
+  - **0x07 Enhanced Data Rate Capabilities**：`doMinimalAFProcessing` 跳过 TLV 头和值开头的 2 个字节，把剩下的部分交给 `IO80211Peer::parseHTCapTLV`。不超过 26 B 就当作 HT Capabilities 元素的正文收下，并置 `htCapable`。Apple 自己的 `buildEnhDataRateTlv` 写的是 `00 00` 加 18 B，值长 20。
+  - **0x11 IEEE80211 Container**：里面的 VHT Capabilities 元素（12 B 正文）经 `parseVhtCapTLV` 置 `vhtCapable`。
+- 平板从来没发过这两个 TLV。Mac 和 iPhone 的每个 PSF、MIF 里都有 `07:20` 和 `11:14`（平板抓到的帧的 TLV 列表）。
+- wifip2pd 那一侧：平板发的 0x07 和 Apple 的一样长、结构相同，所以 wifip2pd 读的字节数和读 Apple 帧时一样，不会越界。wifip2pd 里 `HTCapabilities must be at least …` 这条检查属于元素容器（0x11）的解析器，0x07 不经过它。
+
+## 修复（cd88ah，Not run on hardware）
+
+- `Ath12kWifi @ ad5d6c1`：PSF 和 MIF 都带 0x07，值是 `00 00` 加 18 B 的 HT Capabilities 正文：
+  - 20 MHz，SM 省电关闭，20 MHz 短 GI，RX MCS 0–7，A-MPDU 无额外限制。
+  - 信道序列只用 20 MHz 的操作类，所以不声明 40 MHz。
+  - `NW_AWDL_OMIT_HT_CAPS` 可以把它去掉，供诊断用。
+  - 0x11（VHT）先不发：`hasHTorVHTCaps` 两者有一个就够。
+- `UniXNU-sheng @ fa82546`：子模块指针。
+- 主机验证（当回合）：
+  - `test-awdl-proto` 537 项 PASS（新用例先因符号未定义编译失败，实现后通过）。
+  - `test-p2p-awdl` 742 项 PASS，`test-mainline-runtime` PASS。
+  - 会话临时目录里的端到端核对：板级输出经驱动组帧后，18 个帧在 wifip2pd 解码模型里全部能解开，0x07 位于 0x0c 之后、0x06 之前。
+- 查重：`gh search prs` 在 UniXNU、CrossDarwin、rponeawa 下搜 `awdl HT capabilities`、`HTorVHT`、`enhanced data rate awdl`，都没有结果。本地 `git log --all -S ENH_DATA_RATE` 只命中 `2c3ca00`，那次只定义了标签，没有发送。查过，没有。
+- 上机要看：
+  - Mac 内核不再打 `have HTorVHT:0`，`Cached peer count` 变成 1。
+  - Mac 发给平板的 SYN 有回应，平板驱动的 `da=` 接收数明显增长。
+  - 平板发往 Mac 的 TCP 能建立。
 
 ## 核对用的命令（Mac）
 
