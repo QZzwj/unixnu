@@ -414,6 +414,7 @@
   - 抓取脚本 `scripts/tablet-awdl-only-capture.sh` 已加上 `ua`、`al` 两行（`90e9191`）。每 30 s 还会在后台 ping `ff02::1%awdl0` 和每个 awdl0 邻居各两次，结果写进 `ping.log`（`c434581`），不靠 AirDrop 自己发起连接也有单播可看。测试时 Mac 这边也可以持续 `ping6 fe80::<平板 EUI-64>%awdl0`（要关沙箱跑）。
   - 主机测试：`test-awdl-proto` 569 项 PASS（新增 `test_slot_alignment_diagnostics`），`test-p2p-awdl` 742 项 PASS，`test-mainline-runtime` PASS（新增按类别和状态计数、按目的地址计数、ROC 和发送延迟的断言），`check-wifi-awdl-host` 1617 项 PASS。
   - 子模块：`UniXNU-sheng @ 2062854`。
+  - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ai-awdl-ua-on.img`，SHA-256 `f0f6b03d386b03e90436fd902d30423f62ed07524909cb9b67de79c98f0be0e8`；payload SHA-256 `1b736b4e0bdf72cf8c7908896149bd42ad853d63bcce9ca425ad8193b7560baa`。构建日志 `out/build-logs/cd88ai-awdl-ua.log`，exit 0，没有编译警告。启动参数与 `scripts/baselines/awdl-on.args` 一致，NativeMetal CDHash `ab6399…` 在 trustcache 里，内核文本余量 10,447 B。来源记录 `out/provenance/cd88ai-awdl-ua-on.json`。内核里能找到 `awdl: ua rxd=…` 和 `awdl: al n=…` 两个格式串，编译用的 `wmi.c` 已把发出的帧传给 hook。
   - 查重（2026-12-06）：`Ath12kWifi` `git fetch --all` 后 `git log --all -S` 搜 `tx_compl_hook(status, `、`rx_align`、`peer_chan_at`、`txd_uc`；`gh search prs` 在 UniXNU、CrossDarwin、rponeawa 下搜 `awdl unicast`、`awdl tx completion`、`awdl slot alignment`、`awdl`。查过，没有。
   - 读结果的办法：
     - `rxd` 发给我们的数在 Mac 缓存平板的窗口里不涨，说明 Mac 的单播没到平板的射频。
