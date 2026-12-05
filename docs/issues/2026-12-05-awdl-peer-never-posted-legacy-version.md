@@ -66,9 +66,37 @@
   - 我们的 MIF：`04:71 12:38 05:21 18:40 0c:13 06:9 15:2 02:122 02:40 …`，末尾还有几个 0x01。
   - 差别：0x04 是 71/73，0x12 是 38/41，0x06 是 9/13，0x0c 是 13/47；我们不发 0x07/0x11/0x21，Apple 的帧里看不到 0x01。
 
-## wifip2pd 解码失败的规则
+## wifip2pd 解码失败的规则（Mac 26B131 的 wifip2pd）
 
-（逆向进行中，结论待补。）
+- **解码路径**：
+  - 事件分发按跳转表把事件 48 交给动作帧解码。
+  - 0x48 B 头转成 `AWDLActionFrame.Header`，唯一的拒绝条件是头偏移 0x40 的 `chain_rssi_present` 为负。
+  - 帧体用 Swift Codable 的二进制解码器解析：
+    - category 必须是 0x7f，OUI 必须是 00:17:f2；
+    - OUI type 必须是 8，subtype 必须是 0 或 3；
+    - 帧头的版本字节、`phy_tx`/`target_tx` 不检查。
+  - 之后逐个解 TLV，每种类型有自己的解码器。
+- **出错时怎么处理**：
+  - 任何越界读（`lengthOutOfBounds`）都让整帧失败。
+  - 类型不认识或类型不符（`incorrectType`）只跳过该 TLV。
+  - 不检查必带的 TLV，没有总长上限，TLV 末尾多出的字节忽略。
+- **其它 TLV 都能通过**：
+  - 0x04 只读 71 B，0x12 读 38 B，正好是我们的长度；Apple 多出的字节被忽略。
+  - 0x05 读 19 B，0x18 读 40 B。
+  - 0x0c 按 flags 0x0b22 读 13 B。
+  - 0x06 在 SSTH 位图为 0 时读 9 B。
+  - 0x15 不检查取值。
+  - Apple 的 0x07/0x11/0x21 不是必需的。
+- **失败的是 0x02 Service Response**：每个样本都死在第二个 0x02（40 B 的 `_appsvcprepair` PTR）。
+  - Apple 的空口格式：`nameLen u16（= 名字长度 + 1）| 名字 | rrtype u8 | rdlen u16 | 0x0000 | rdata`。
+  - 我们发出去的是 `nameLen = 名字长度 + 3`，名字后面跟着 `00 <type> 01`。解码器把 `00 0c` 当成名字的一部分，读到一个 12 字节的标签就越界，整帧失败。
+  - 名字用固定字典压缩，不是 DNS 消息偏移。`c0 0a` 是 `_tcp.local`，`c0 0b` 是 `_udp.local`，`c0 0c` 只是 `local`，`c0 01`–`c0 09` 是 airplay/raop/airdrop 一类，`c0 0d`/`c0 0e` 是 ip6/ip4.arpa（跳过）。`c0 00` 或大于 `c0 0e` 都会失败。名字必须以"服务.协议.local"收尾，协议只能是 tcp/udp。
+  - 第一个 0x02（ip6.arpa 反解记录）只被跳过，不致命。
+- **这些格式不是我们的驱动编出来的**：`WifiAwdlCore.h` 的 `sheng_awdl_service_tlvs_apply` 把平板上 Apple wifip2pd 经 IOCTL 120 交来的 TLV 原样存下、原样发出。这是 wifip2pd 交给内核的格式（名字用 DNS 消息式的压缩指针）。Apple 内核里有 `IO80211AWDLPeerManager::setAwdlPeerServiceRequest` 存下服务描述，再由 `buildServiceResponseTlvs` 重新编成空口格式。我们缺的就是这一步转换。转换规则正在逆向。
+- **置信度**：
+  - 记录布局：解码器与 wifip2pd 自己的编码器一致，置信度高。
+  - 名字规则：来自反汇编，模拟器还没拿真实的 Apple 帧验证过，置信度中高。
+  - 模拟器（只用 Python 标准库，在会话临时目录）的结果：9 个样本都死在同一处；只改布局时死在名字末尾；布局改好、`c0 0c` 换成 `c0 0a` 后整帧能解开。
 
 ## 核对用的命令（Mac）
 
