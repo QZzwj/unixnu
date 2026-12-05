@@ -348,6 +348,16 @@
     - 事件 48 是内核的 `apple80211_act_frm_hdr`（0x48 B）加上平板发出的整帧动作帧。说明改版本后 Mac 内核把平板当新版本对端，开始把整帧交给 wifip2pd 自己解码，而 wifip2pd 解码失败。具体失败的规则正在逆向 `/usr/libexec/wifip2pd`。
   - **平板侧**：跟随 Apple master（`is_master=0`），2 个对端，数据帧计数第一次不为 0（发 58 / 收 37）。wifip2pd 发了两次 IOCTL 120（单播服务请求，agy 说的 2a 这条路径确实会走到）。
   - 平板收到的 Apple 帧与我们的帧，TLV 长度不同：0x04 是 73/71，0x12 是 41/38，0x06 是 13/9，0x0c 是 47/13；Apple 还发 0x07/0x11/0x21，我们发的 0x01 在 Apple 帧里没见过。详见上面的文档。
+  - **Mac → 平板方向在 wifip2pd 这一层已经通了**：平板的 wifip2pd 经 AWDL 发现了 iPhone 和这台 Mac 的 `_airdrop._tcp`（`Received a new discovery result … SRV cached in peer, resolve ready`），还对 iPhone 记了 `Posted peer presence … on awdl0`。平板的隔空投送里仍看不到它们，卡在 sharingd 经 awdl0 建 TCP。
+  - **平板侧的缺口**：wifip2pd 发 presence 后会用 IOCTL 415（`APPLE80211_IOC_POST_PRESENCE_DONE`）回告驱动，我们把 415 当空操作，从不把对端登记进 IPv6 栈。awdl0 是 ND6ALT 接口，邻居项只能靠驱动登记。
+    - 26C5035r 的 `setPOST_PRESENCE_DONE` 要求载荷正好 12 B，对端 MAC 在偏移 4，再交给 `IO80211AWDLPeer::pppDone`。
+    - Mac 的 `pppDone` 把扣着的、来自该对端的包交给网络栈（`uploading %d packets to stack`）。所以 Mac 这边，wifip2pd 解析事件 48 失败 → 不发 presence → 平板的包一直被扣 → 平板的 TCP 超时。
+- **Phase A 已实现（主机测试通过；内核构建中；Not run on hardware）**：
+  - `Ath12kWifi @ 5403838`：wifip2pd/国家码设下来的信道序列 slot 0 为空时，用序列里的 5 GHz 社交信道（没有就用第一个信道）填上。新测试先失败后通过，`test-awdl-proto` 504 项 PASS，`test-p2p-awdl` 742 项 PASS。
+  - `Ath12kWifi @ db3ba4b`：一个对端被另一个替换（数量不变）时也触发 `state_changed`。bridge 没有主机编译测试，靠内核构建验证。
+  - `UniXNU-sheng @ 32c9d87`：IOCTL 415 按 Apple 的规则解析，对端交给新的邻居跟踪器 `struct sheng_awdl_nodes`。`WifiAwdl.cpp` 在锁外调用 `ifnet_notice_node_presence/absence`（AF_LINK 地址，XNU 由 MAC 推出 `fe80::` EUI-64）。对端离开驱动的对端表时撤销，回来时重新登记，AWDL 关闭或睡眠时全部撤销。日志 `wifi-awdl: node presence|absence … rc …`。`check-wifi-awdl-host` 1596 项 PASS。
+  - `UniXNU-sheng @ 93dd877`：子模块指针。本仓库 `2024248`：抓取脚本每 30 s 把 awdl0 的 `ndp` 记到 `ndp.log`，并收 `wifi-awdl: node` 日志。
+  - 查重：`gh search prs` 在 UniXNU / CrossDarwin / rponeawa 下搜 `awdl`、`node_presence`、`ND6ALT`、`airdrop`，只有上游已合并的 UniXNU#328（默认禁止运行 wifip2pd，修 30 s 睡眠超时），与这里不重复；本地各仓库 `git log --all -S ifnet_notice_node_presence` 无结果。查过，没有。
 - **agy 方案审查**（逐条对照代码、XNU 源码和逆向；计划见 [`docs/superpowers/plans/2026-12-05-airdrop-awdl-presence-plan.md`](docs/superpowers/plans/2026-12-05-airdrop-awdl-presence-plan.md)）：
   - 成立：awdl0 置了 `IFEF_IPV6_ND6ALT`，驱动从不调用 `ifnet_notice_node_presence`，平板发往对端的单播 IPv6 会卡在邻居发现上（XNU `nd6_nbr.c` 在 ND6ALT 接口上不发 NS、丢弃 NA）。列为 Phase A。
   - 代码属实、影响待测：IOCTL 120 发裸帧、COUNTRY_CODE 写旧序列、`set_chanseq_mhz` 不保护 slot 0、唤醒后 `power_on` 不恢复、数据帧走 mgmt TX 且不等 ACK。
