@@ -160,7 +160,7 @@
 - 平板从来没发过这两个 TLV。Mac 和 iPhone 的每个 PSF、MIF 里都有 `07:20` 和 `11:14`（平板抓到的帧的 TLV 列表）。
 - wifip2pd 那一侧：平板发的 0x07 和 Apple 的一样长、结构相同，所以 wifip2pd 读的字节数和读 Apple 帧时一样，不会越界。wifip2pd 里 `HTCapabilities must be at least …` 这条检查属于元素容器（0x11）的解析器，0x07 不经过它。
 
-## 修复（cd88ah，Not run on hardware）
+## 修复（cd88ah，2026-12-06 00:44 已上机，结果见下一节）
 
 - `Ath12kWifi @ ad5d6c1`：PSF 和 MIF 都带 0x07，值是 `00 00` 加 18 B 的 HT Capabilities 正文：
   - 20 MHz，SM 省电关闭，20 MHz 短 GI，RX MCS 0–7，A-MPDU 无额外限制。
@@ -177,6 +177,30 @@
   - Mac 内核不再打 `have HTorVHT:0`，`Cached peer count` 变成 1。
   - Mac 发给平板的 SYN 有回应，平板驱动的 `da=` 接收数明显增长。
   - 平板发往 Mac 的 TCP 能建立。
+
+## cd88ah 上机结果（2026-12-06 00:44，启动会话 `6799DE02…`）
+
+用户结果：仍然互相看不到。根因二已在实机上确认修好，卡点又往下走了一层。
+
+- **HT 修复生效**：Mac 内核不再打 `have HTorVHT:0`，改为 `addPeerToFWCache: Adding peer=72:5F:11…`、`Caching peer: (72:5F:11…) (I:0) (V:a2) (CC:149)`、`Add cache indication … peer VALID, role 6`。5 次缓存，每次约 4–10 s 后以 `Due to Inactivity` 撤销。
+- **新的卡点：单播一帧都没成功**：
+  - Mac 每次缓存平板后都往它发包。`Cached:<72:5F:11…>` 的统计：`txQ` 21–40，`txOk` 全 0，失败 100%，全部记在 `txFailOther`，`txNoAck` 为 0，`RxPkts` 全 0。
+  - 这些数组有 16 项，按信道序列的 16 个 slot 计数（对照：同一窗口里 Mac 和 iPhone 在 slot 0、2、8、9、10 上收发了 270 多个包，失败 4%）。Mac 对平板的失败集中在 slot 2、8、10，正好是平板 idle 序列里有信道的那几个（0/2/10 = 149，8 = 6）。
+- **这次 AWDL-only 只持续了约 100 s**（平板 en0 08:47:08 断开，08:48:49 重连）：
+  - Mac 的 5 次缓存都落在平板 en0 还连着的时候。那时平板按共存规则大部分时间留在家里的信道上，在自己的 AWDL slot 里多半不在，100% 失败在预期之内，说明不了 AWDL-only 的情况。
+  - AWDL-only 的 100 s 里 Mac 没有给平板报 absence，也没有"No Action frames"，说明平板的帧连续可见。但 Mac 也没有再缓存平板：rapportd 早先的 SYN 已在 00:47:09 用完（11 个 SYN），sharingd 没有对平板发 HELLO。
+  - 平板这边：08:47:41 平板 wifip2pd 发现了 Mac 的 `_airdrop._tcp`（"SRV cached in peer, resolve ready"），08:47:54 发现了 iPhone 的；rapportd 连 Mac 的 TCP 在 08:48:06 失败。窗口里平板发了 20 个数据帧，Mac 一次缓存都没触发，所以平板的单播 SYN 没有被 Mac 收到。
+  - 平板监控口在 Mac 那次缓存窗口（00:47:01–05，Mac 排队 33 帧）里只多看到 6 个 AWDL 数据帧（不分目的地址），说明 Mac 发给平板的单播基本没被平板的射频听到。
+- **Mac 在这个窗口里处于 AWDL Low Power**：`LQM-WiFi:AWDL State … Low Power(4) DutyCycle 10 … AWDL Active Time 599ms(9%)`，master 是 iPhone，Mac 的 en0 在 2.4 GHz（`Infra on 2G. set awdl_aftxmode suppress`）。也就是说 Mac 只有约 9% 的时间在 AWDL 信道上，单播必须正好落进双方共同的 64 TU slot。
+- **其它核对过、不是卡点的**：
+  - Mac 的 wifip2pd 解析平板主机名时 `Cannot find datapath for e3d7881c-…`，随即 `Recovered by providing ad-hoc AAAA record to fe80::705f:11ff:fee1:5765`，地址正确。
+  - Mac 的 wifip2pd 从空口拿到了平板 AirDrop 实例的 PTR/TXT（"SRV cached in peer, resolve ready"）。
+  - 08:48:46 的 `awdl: runtime stopped/enabled` 是用户重连 Wi-Fi 时 wifip2pd 重启 AWDL，不是故障。
+  - Mac 的 sharingd 有 `dropping endpoint - isAirDropable=false`，端点名被日志隐去，没法对应到具体设备。
+- **还要查清的两个方向**（下一版先加计数再改行为）：
+  - 平板什么时候在信道上：平板的 slot 时钟由收到父节点帧时的主机时间（监控环处理时刻，不是硬件时间）推出，`rs=123/109` 说明约一半的同步帧和本地时钟差超过 1.5 ms。再加上每个 slot 的 ROC 启动延迟，平板实际在信道上的时间和它宣称的 slot 对得多准，现在没有数据。
+  - 平板什么时候发单播：数据帧只按平板**自己的**信道序列放行，不看目的对端的序列。对一个只有 9% 时间在 AWDL 上的 Mac，这样发出去的帧大多落空。
+  - 另外两条也可能有影响：IOCTL 120 的单播服务请求仍是裸帧（16 B 头、时间戳为 0、没有同步 TLV），数据帧不等 ACK、没有硬件重传。
 
 ## 核对用的命令（Mac）
 
