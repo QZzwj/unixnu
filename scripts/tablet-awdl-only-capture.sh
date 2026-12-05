@@ -8,8 +8,9 @@
 # is disconnected (Wi-Fi left on) and ends when Wi-Fi is switched off. This script never changes it back.
 # Every 5 s it appends the en0/awdl0 state and the newest "awdl:" lines to /private/var/tmp/awdl-only/capture.log;
 # every 30 s it saves the whole 512-line WiFi log to snap-<00..39>.txt (a 20-minute ring) and appends the awdl0
-# IPv6 neighbours to ndp.log. Read them after en0 is
-# back on the network.
+# IPv6 neighbours to ndp.log, and pings ff02::1 and every awdl0 neighbour twice in the background (ping.log), so
+# unicast is exercised both ways (echo request out, echo reply back) even when nothing else connects. Read them
+# after en0 is back on the network.
 MIN=${1:-20}
 VAL=${2:-}
 DIR=/private/var/tmp/awdl-only
@@ -35,6 +36,9 @@ while [ "$(date +%s)" -lt "$end" ]; do
     # IPv6 neighbours on awdl0: the driver posts them (ND6ALT interface), so an entry here means a peer was posted.
     echo "-- $(stamp) ndp awdl0" >> "$DIR/ndp.log"
     ndp -an 2>/dev/null | grep awdl0 >> "$DIR/ndp.log"
+    for a in ff02::1%awdl0 $(ndp -an 2>/dev/null | awk '/awdl0/ && $1 ~ /^fe80::/ {print $1}'); do
+      ( r=$(ping6 -c 2 "$a" 2>&1 | tail -2 | tr '\n' ' '); echo "$(stamp) $a $r" >> "$DIR/ping.log" ) &
+    done
   fi
   tick=$((tick + 1))
   sleep 5
