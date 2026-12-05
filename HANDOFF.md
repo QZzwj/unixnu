@@ -444,7 +444,7 @@
   - 主机测试：`test-awdl-proto` 773、`test-p2p-awdl` 742、`test-mainline-runtime`、`check-wifi-awdl-host` 1617，全部 PASS；`wmi.c` 的改动只有源码不变式覆盖。
   - 子模块：`UniXNU-sheng @ 29c8e0f`；抓取脚本 `8de0302` 加了 `ub` 行。查重写在 issue 文档里：查过，没有。
   - 上机看：开机后 `awdl: wmi svc` 那一行；`ub` 的 `oc` 第三个数是否增长、`ud` 是否出现成功；`sf` 的重传比例和发送方；Mac 的 `RxPkts`/`txOk` 是否出现非 0。
-- 平板当前：`cd88aj-awdl-clock-on`（AWDL-only 窗口后 Wi-Fi 已重连，抓取已跑完 20 min，rxcfg 已恢复为 0）。
+- 平板当前：`cd88aj-awdl-clock-on`（AWDL-only 窗口后 Wi-Fi 已重连，抓取 10:09 跑完；抓取脚本结束时不恢复 rxcfg，仍是 32776）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
