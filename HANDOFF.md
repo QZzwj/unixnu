@@ -198,7 +198,27 @@
   - 同时记录收到的苹果 AWDL 帧的 TLV 清单（前 8 帧，之后每 30 s 一帧）和自己 PSF/MIF 的清单（每 30 s）。
   - `UniXNU-sheng @ 617dbd6`。
   - 上机步骤：monitor vdev 保持关闭（Wi-Fi 稳定），依次设 `rxcfg = 8 + 位`，每个 45 s，按时间窗数 Mac 内核里平板帧的解析错误；再对照 `awdl: rx`/`awdl: tx` 的 TLV 清单。
-- 平板当前：`cd88w-awdl-sta-hold-on`。
+- **`cd88z-awdl-tlv-diag-on` 上机（2026-12-05 12:40，用户当次同意；槽位 a、`slot-retry-count:a = 7`、3862 mV）**：
+  - 镜像 SHA-256 `675f0f838f093bb22dc7d5bfce275b8500da45b164dcd8304c74cd05e63769ba`。
+  - 平板自己的帧：PSF 382 B `04:71 12:38 05:23 18:40 0c:13 06:9 15:2 02:122`；MIF 400 B，多一个 `10:15`。
+  - `scripts/awdl-tlv-bisect.sh` 每 45 s 关掉一个 TLV，monitor vdev 全程关闭，Wi-Fi 一直稳定。
+  - 按 Mac 内核原始日志逐窗还原：**只有关掉选举参数 v2（0x18）那一窗零解析错误**。上一段错误在切换前恢复，v2 一加回来 4 s 内又报错；其余 TLV 关掉都照样报错。
+  - 随后单独长时间关掉 v2（`rxcfg=264`），Mac 2.5 min 内零解析错误。**确认 v2 TLV 格式错误是解析失败的原因。**
+  - 关掉 v2 后 Mac 仍没发布平板在场：没有 monitor vdev，平板收不到帧，同步不进 Mac 所在的群组（master 是 iPhone）。
+- **`cd88aa` 修复（已构建，Not run on hardware）**：
+  - 镜像 SHA-256 `59d8b8680fbb29e73502535a0524da39970786c7661d1101d83bda43f9b010a7`，构建 0 警告 0 错误。
+  - `Ath12kWifi @ 55a3dc8`：选举 v2 改为 Wireshark 的 AWDL 字段布局，self counter 放在偏移 36，偏移 28–35 置 0（布局凭记忆，待实机核对）。
+  - `Ath12kWifi @ 81f49d1`：
+    - monitor vdev 占空比模式（`rxcfg` 位 13）：AWDL 激活后先创建；ROC 停在非 en0 的 AWDL 信道时启动，离开时停止。这段时间 en0 本来就收不到包。md3 计启动/失败/停止次数。
+    - 记录收到的苹果 0x18 TLV 原始字节，用来核对布局。
+    - 运行时测试新增占空比用例。
+  - `UniXNU-sheng @ f2e5f4e`、`6b7f993`。
+  - 主机测试（当回合）：五套 PASS。
+  - 上机计划：
+    1. 默认设置下看 Mac 的解析错误是否消失（v2 带新布局）。
+    2. `rxcfg=8200`（占空比 + 常驻）看 en0 是否稳定、AWDL 能否持续收帧和同步。
+    3. 看 Mac 是否发布平板在场、隔空投送列表里是否出现。
+- 平板当前：`cd88z-awdl-tlv-diag-on`。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
