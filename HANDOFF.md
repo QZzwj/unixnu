@@ -430,6 +430,7 @@
   - `Ath12kWifi @ b829d9a`：`ath12k-awdl-offchan-data-compl.patch` 处理 offchan 数据完成事件，走 `wmi_process_mgmt_tx_comp`；`ua` 行加 `oc=`。
   - 主机测试：`test-awdl-proto` 773、`test-p2p-awdl` 742、`test-mainline-runtime`、`check-wifi-awdl-host` 1617，全部 PASS。
   - 子模块：`UniXNU-sheng @ 69900bc`。查重写在 issue 文档里：查过，没有。
+  - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88aj-awdl-clock-on.img`，SHA-256 `44d70bd4526d4bf396b8f7d812826040024d3381991791832ab2158dd6b6a50e`；payload SHA-256 `f21698a8f8ba73994e19def9c88d29b4a9d814d99ecb1ca73c6250621f723705`。构建日志 `out/build-logs/cd88aj-awdl-clock.log`，exit 0，没有编译警告。启动参数与基线一致，NativeMetal CDHash `ab6399…` 在 trustcache 里，内核文本余量 10,348 B。来源记录 `out/provenance/cd88aj-awdl-clock-on.json`。
   - 上机看：Mac 的 `SYNC_INFO` 里平板的序号是否等于当前窗口、`SyncErrors` 是否不再增长；`Cached:<72:5F:11…>` 的 `txOk`/`RxPkts` 是否出现非 0；平板 `al` 的 `dr` 是否收在几 ms 内、`ud`/`oc` 是否有数。
   - Mac 侧 ping 改用 `ping6 -c <次数>`，否则被 kill 时输出丢在缓冲区里。
 - 平板当前：`cd88ai-awdl-ua-on`（AWDL-only 窗口后 Wi-Fi 已重连，抓取 20 min 跑完前 rxcfg 仍是 32776）。
