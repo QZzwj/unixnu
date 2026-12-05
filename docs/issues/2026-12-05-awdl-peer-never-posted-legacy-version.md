@@ -257,6 +257,27 @@
 - 测试：`test-awdl-proto` 773 项 PASS（加了 offchan 发送的源码不变式），`test-p2p-awdl` 742 项 PASS，`test-mainline-runtime` PASS（新增重传/重复计数断言），`check-wifi-awdl-host` 1617 项 PASS。主机测试不编译 `wmi.c`，offchan 发送只有源码不变式和真机构建覆盖。
 - 查重：`git log --all -S` 搜 `WMI_OFFCHAN_DATA_TX_SEND_CMDID :`、`rxd_self_retry`；上游 ath11k、ath12k 只定义了这个命令号；`gh search prs --owner UniXNU` 搜 `offchan data tx send`、`awdl unicast`、`WMI_OFFCHAN_DATA_TX`。查过，没有。
 
+## cd88ak 上机结果（2026-12-06 02:22 启动，AWDL-only 平板时间 10:26:33–10:33:28，平板全程醒着）
+
+用户结果：仍然互相看不到。这一轮找到了两个方向各自的根因。
+
+- **根因四（平板 → 对端）：单播数据帧在 mac80211 里就被丢了，从没到过驱动**：
+  - bridge 提交了 213 个单播数据帧（`txd`），可 `ub` 行 `sv=0`、`oc=0/0/0/0`：`ath12k_wmi_mgmt_send` 里新加的判断一次都没碰到单播数据帧，也就是说它们根本没到 WMI 这一层。
+  - 编进去的 `out/mac80211/tx.c` 与主线逐字节相同。主线的 `ieee80211_tx_h_check_assoc` 对单播数据帧要求目的站点已关联，否则 `TX_DROP`；AWDL 对端永远不是关联站点，组播不受这条限制。这和"只有组播数据有完成、单播一个都没有"完全吻合，cd88ai/cd88aj 的"单播没有完成事件"也是这个原因，与固件无关。
+  - 主机上复现：主线运行时测试（真实 mac80211 + 假驱动）里，bridge 提交一个单播 AWDL 数据帧后 `txd_uc == 1`，但假驱动的 `tx()` 没收到，断言失败。
+- **根因五（对端 → 平板）：平板不回 ACK**：
+  - 发给平板的 116 个数据帧里，107 个带 Retry 位，99 个与上一帧的 SA、序号相同（`sf=107/99`）。发送方是 iPhone（`3a:0a:b5…`）和 `da:82:02…`（应是 Mac 这次的 AWDL 地址）。对方收不到 ACK 才会这样重传，Mac 那边的 `txFailOther` 也是这个结果。
+  - ROC 用的 scan vdev 地址就是 awdl0 的 MAC（scan link 的 vdev 用 `vif->addr` 创建）。可疑的是 ROC 的扫描方式：上游 ROC 本来就是被动扫描（`scan_f_passive`），我们的补丁又加了混杂过滤（`scan_f_promisc_mode`）。两者都可能让固件不把发给 awdl0 的帧当作自己的、不回 ACK。光看源码定不下来。
+
+## 修复与诊断（cd88al，Not run on hardware）
+
+- `Ath12kWifi @ 826a5bb`：`tools/prepare-mac80211.py` 把 `tx.c` 生成为打过补丁的副本（其余 82 个文件照旧是指向主线的符号链接），补丁 `mac80211-awdl-p2p-device-data.patch` 让 `check_assoc` 像放行 OCB 一样放行 P2P 设备；`out/mac80211/source.json` 记录补丁和输入、输出哈希。单播帧此后走组播数据已经验证可用的同一条路，序号由 mac80211 分配，ROC 合并照旧。README 写明了这处偏离主线。
+  - 先写失败测试：主线运行时测试断言单播 AWDL 数据帧到达假驱动，改前失败（`tx_frames == frames_before + 1u`），改后通过。
+- `Ath12kWifi @ 944145a`：`kern.unixnu_awdl_rxcfg` 加两位，下一个 ROC 生效：bit 16（65536）去掉混杂过滤，bit 17（131072）改成主动扫描。`ub` 行的 `rc=` 记录当前用的方式（0x10 | 位）。
+- 抓取脚本 `aea8b9e`：第三个参数按 AWDL-only 窗口开始后的秒数依次写 rxcfg。这次用 `100:98312,200:229384`，一个窗口里依次测三种方式：0–100 s 原样，100–200 s 去掉混杂过滤，200 s 后再改成主动扫描。看每段 `sf` 里 Retry 的比例。
+- 测试：`test-awdl-proto` 773 项 PASS（加了 ROC 方式的源码不变式），`test-p2p-awdl` 742 项 PASS，`test-mainline-runtime` PASS（新增单播到达驱动、rxcfg 新位的断言），`check-wifi-awdl-host` 1617 项 PASS。
+- 查重：`git log --all -S` 搜 `NL80211_IFTYPE_P2P_DEVICE)`（补丁目录）、`ROC_NO_PROMISC`，只有本次提交和更早的 hw.c link_id 修复 `fd66e94`（另一个丢帧点）；`gh search prs --owner UniXNU` 搜 `check_assoc`、`awdl mac80211 unicast`、`awdl ack`、`scan_f_promisc_mode`；`gh search code` 在 CrossDarwin、rponeawa 搜 `ieee80211_tx_h_check_assoc`。查过，没有。
+
 ## 核对用的命令（Mac）
 
 zsh 有一个内建的 `log`，要写全路径 `/usr/bin/log`。
