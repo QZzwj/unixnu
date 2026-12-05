@@ -92,7 +92,40 @@
   - 我们发出去的是 `nameLen = 名字长度 + 3`，名字后面跟着 `00 <type> 01`。解码器把 `00 0c` 当成名字的一部分，读到一个 12 字节的标签就越界，整帧失败。
   - 名字用固定字典压缩，不是 DNS 消息偏移。`c0 0a` 是 `_tcp.local`，`c0 0b` 是 `_udp.local`，`c0 0c` 只是 `local`，`c0 01`–`c0 09` 是 airplay/raop/airdrop 一类，`c0 0d`/`c0 0e` 是 ip6/ip4.arpa（跳过）。`c0 00` 或大于 `c0 0e` 都会失败。名字必须以"服务.协议.local"收尾，协议只能是 tcp/udp。
   - 第一个 0x02（ip6.arpa 反解记录）只被跳过，不致命。
-- **这些格式不是我们的驱动编出来的**：`WifiAwdlCore.h` 的 `sheng_awdl_service_tlvs_apply` 把平板上 Apple wifip2pd 经 IOCTL 120 交来的 TLV 原样存下、原样发出。这是 wifip2pd 交给内核的格式（名字用 DNS 消息式的压缩指针）。Apple 内核里有 `IO80211AWDLPeerManager::setAwdlPeerServiceRequest` 存下服务描述，再由 `buildServiceResponseTlvs` 重新编成空口格式。我们缺的就是这一步转换。转换规则正在逆向。
+- **这些格式不是我们的驱动编出来的**：`WifiAwdlCore.h` 的 `sheng_awdl_service_tlvs_apply` 把平板上 Apple wifip2pd 经 IOCTL 120 交来的 TLV 原样存下、原样发出。这是 wifip2pd 交给内核的格式（名字用 DNS 消息式的压缩指针）。Apple 内核里有 `IO80211AWDLPeerManager::setAwdlPeerServiceRequest` 存下服务描述，再由 `buildServiceResponseTlvs` 重新编成空口格式。我们缺的就是这一步转换。
+
+## Apple 内核怎样把 IOCTL 120 的服务记录编成空口格式（26C5035r IO80211Family）
+
+- **IOCTL 120 的输入**（每个 TLV 是 `type u8 | len u16 | value`）：
+  - 0x02：`keyLen u16 | key | valLen u16 | fragOff u16 | value`，key 是 `名字 | 00 | rrtype | 01`。
+  - `initWithUserAddress` 的检查：2 < keyLen ≤ 0x200，keyLen + 6 < len，keyLen + valLen + 6 ≤ len，valLen 不为 0，fragOff 必须为 0。PTR 的 valLen < 0x1f5，SRV 的 5 < valLen < 0x1f5。
+  - 0x01 是浏览请求，只进浏览表，从不上空口：`copyData` 只被 `_copyTLV` 调用，而 `_copyTLV` 只由 `buildServiceResponseTlvs` 以记录类型 2 调用。
+- **名字的转换**：
+  - 先展开 wifip2pd 用的 D2D 两字节代码（`putAsNameD2Dv1`，表 `_v1_labels`）：`c0 0c` → `_tcp.local`，`c0 1c` → `_udp.local`，`c0 11` → `local`，`c0 27`（指回记录名）→ 去掉。末尾不是 0 时补一个 0。
+  - 再用 AWDL 字典重新压缩（`compressAwdl`，表 `_awdl_labels` 共 14 项）：逐字节扫描，遇到第一个 0 停下（0 不写出）；每个位置取表序第一个匹配的项，写成两字节代码，否则照抄这个字节。字典：`c0 01`–`c0 03` 是 `_airplay._tcp.local` / `_airplay._udp.local` / `_airplay`，`c0 04`–`c0 06` 同样是 `_raop`，`c0 07`–`c0 09` 同样是 `_airdrop`，`c0 0a` `_tcp.local`，`c0 0b` `_udp.local`，`c0 0c` `local`，`c0 0d` `ip6.arpa`，`c0 0e` `ip4.arpa`。
+  - 例：`_airdrop._tcp.local` 编成 `c0 07`；`<实例>._airdrop._tcp.local` 编成 `<实例标签> c0 07`。
+- **空口记录**（`copyData`）：`02 | len = n + v + 7 | nameLen = n + 1 | 名字（n 字节，无结尾） | rrtype | rdlen = v | 00 00 | rdata（v 字节）`。
+  - PTR 的 rdata 按名字同样展开再压缩（`c0 27` 去掉后只剩实例标签）。
+  - SRV 的 rdata 前 6 字节（优先级、权重、端口）照抄，目标主机按名字处理（`c0 11` → `c0 0c`）。
+  - TXT 和其它类型的 rdata 照抄。
+- **发哪些、按什么顺序**（`buildServiceResponseTlvs`）：
+  - 只发名字里含 `airplay`、`raop` 或 `airdrop` 的记录（`validRecordForBonjourOffload`，区分大小写；控制项 `bonjour_offload_accept_any_record` 打开时才不过滤）。`_appsvcprepair` 一类默认不发。
+  - 先发全部 PTR，再发 SRV，再发 TXT，各自按入队顺序。
+  - 只放在 MIF 和单播 MI 里，PSF 不带；模板 0x4b0 B，放不下的记录跳过并在 0x06 的 flags 置 0x20。
+  - ip6.arpa 的 PTR 不当 0x02 发：`updateLocalRequests` 单独存一份（后到的覆盖），在 MIF 里作为 0x10 发出，内容是 `03 | 目标主机（压缩后）`，也就是 SRV 指向的那个主机名（wifip2pd 用的是一个 UUID）。
+- **0x06**（`buildServiceParamTlv`）：`06 | len | flags | 00 00 | SUI u16 | 字节位图 u32 | 非零字节`。
+  - SUI：IOCTL 119 设置，此后每次 0x02 的增删加一（`updateLocalRequests`）。
+  - SSTH：对每条已入队的 0x02 记录（不论名字过滤）取展开后名字的 CRC-8（多项式 0x07，初值 0，查表 `crc = table[crc ^ byte]`），在 32 字节位图里置位；字节位图第 i 位表示第 i 个字节非零（`updateSSTH`）。浏览记录记在另一张图里，不进 0x06。
+- 以上的表项（14 + 4 项字符串）、CRC 参数、SUI 和 SSTH 的写入点都已对照反汇编逐字节核过；名字过滤用到的三个字符串也核过。
+
+## 修复（cd88ag，Not run on hardware）
+
+- `UniXNU-sheng @ d25457d`（`WifiAwdlCore.h`）：存储的 IOCTL 119/120 状态不变，推给驱动时按上面的规则编码：0x06（SUI + 记录算出的 SSTH）、0x10（ip6.arpa PTR 的目标）、0x02（只含 airplay/raop/airdrop，PTR → SRV → TXT），不发 0x01。
+- `Ath12kWifi @ 98aabf8`：驱动从板级传来的 0x10 取主机名，替换写死的 `sheng-macos`，MIF 的 ARPA 因此和 SRV 的目标主机一致；0x10 不再当服务重复发。
+- 与 Apple 的差别：我们的 0x02 在 PSF 里也带（解码器照样能解），放不下时驱动按游标轮换而不是跳过；`compressAwdl` 遇到整串等于记录名时写 `c0 00`（wifip2pd 会因此失败），我们不做这一步，D2D 输入本来也碰不到。
+- 主机验证（当回合）：
+  - `check-wifi-awdl-host` 1617 项 PASS（新增的用例用合成记录，逐字节比对整段输出），`test-awdl-proto` 517 项 PASS，`test-p2p-awdl` 742 项 PASS，`test-mainline-runtime` PASS。
+  - 会话临时目录里的交叉核对（样本来自平板日志，不入库）：板级 C 实现与逆向代理独立写的 Python 模型，对 9 个样本的 0x02、0x10、SSTH 输出逐字节一致；把板级输出喂给真实的驱动组帧代码，得到的 9 个 MIF 和 9 个 PSF 在 wifip2pd 解码模型里全部能解开（原来 9/9 失败）。解码模型是对反汇编的重写，不是真的 wifip2pd。
 - **置信度**：
   - 记录布局：解码器与 wifip2pd 自己的编码器一致，置信度高。
   - 名字规则：来自反汇编，模拟器还没拿真实的 Apple 帧验证过，置信度中高。
