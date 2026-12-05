@@ -454,6 +454,7 @@
   - 抓取脚本 `aea8b9e`：按 AWDL-only 窗口里的秒数依次写 rxcfg。上机用 `nohup sh /private/var/tmp/awdl-only.sh 20 32776 100:98312,200:229384`。
   - 主机测试：`test-awdl-proto` 773、`test-p2p-awdl` 742、`test-mainline-runtime`、`check-wifi-awdl-host` 1617，全部 PASS。
   - 子模块：`UniXNU-sheng @ f467e6f`。查重写在 issue 文档里：查过，没有。
+  - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88al-awdl-uctx-on.img`，SHA-256 `46faba06b47244334054a4d76a61368cfb2e41a1e3db1ec7d3ccaedf644bb50d`；payload SHA-256 `fb72dac73e791674dfd61dba44c95a7a77f39038e155c0df3f15ea3c815a7b1f`。构建日志 `out/build-logs/cd88al-awdl-uctx.log`，exit 0，没有编译警告；内核里的 `mac80211_tx.o` 由打过补丁的 `tx.c` 编出（输入哈希 `8c7a618a…` 与 `source.json` 记录一致）。启动参数与基线一致，NativeMetal CDHash `ab6399…` 在 trustcache 里，内核文本余量 10,201 B。来源记录 `out/provenance/cd88al-awdl-uctx-on.json`。
   - 上机看：`ua` 的 `ud` 是否出现完成（单播到了固件）、Mac 的 `RxPkts` 是否非 0；三段里 `sf` 的 Retry 比例哪一段降下来；`rc=` 是否随阶段变成 0x11、0x13。
 - 平板当前：`cd88ak-awdl-ocdata-on`（AWDL-only 窗口后 Wi-Fi 已重连；抓取 10:43 结束，rxcfg 仍是 32776；caffeinate 25 min 后自动结束）。
 
