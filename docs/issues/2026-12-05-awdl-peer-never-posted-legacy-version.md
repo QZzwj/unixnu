@@ -1,0 +1,82 @@
+# Mac 从不上报平板（没有 `Posted Peer Presence`）的逆向记录
+
+2026-12-05。对象：
+- macOS 26C5035r 内核缓存里的 `com.apple.iokit.IO80211Family`（带符号），提取方法与 [reason=1 的记录](2026-12-05-awdl-af-parse-error-reason1.md) 相同；
+- 本机（Mac，macOS 27.2.1 26B131）的 `/usr/libexec/wifip2pd`。
+
+苹果的二进制和反汇编只放在会话的临时目录里，不进任何仓库；本文只记结论。
+
+## 现象（cd88ae，Not a fix）
+
+- slot 0 修复之后，Mac 对平板（`72:5F:11…`）的 reason=1 从 100 多次连续报错降到 1 次，Mac 也解析了平板的 SUI 变化。
+- 但 Mac 从未上报平板：内核没有 `Posted Peer Presence`，wifip2pd 没有 `Posted peer presence for … on awdl0`，也没有 `Waiting set routable` 或 `no overlap slots`。平板经 awdl0 的 TCP 照旧超时。
+- HANDOFF 里旧的说法（"Mac 侧 `no overlap slots` 已 100% 消除""Mac 对平板打印 `Waiting set routable`"）与日志不符：这两条从来只出现在 iPhone 身上，没有出现在平板身上。
+
+## Mac 上报对端的唯一路径
+
+- 每一帧动作帧：`actionFrameProcessInput → actionFrameReport`。`actionFrameReport` 先调 `doMinimalAFProcessing`，再调 `shouldStopAFProcessing`。
+- 上报发生在 `shouldStopAFProcessing → isPeerRoutable → setPeerRoutable → postPeerPresence`。`setPeerRoutable` 也会从 `monitorPeerRssi` 和 `peerDiscoveredOnBothSide` 调到。
+  - `setPeerRoutable` 失败时可能记 `Cannot post peer presence (LLAValid, AWDLOn)`。
+  - 成功后，内核 `pppDone` 记 `Posted Peer Presence …`，wifip2pd 记 `Posted peer presence for … on awdl0`。
+- 对端的 0x15 版本 TLV 里 devclass 是 8 或 4（或 peer 的某个标志位已置）时，`shouldStopAFProcessing` 直接调 `setPeerRoutable`，不经过下面的判定。
+- `actionFrameReport` 里打印 `Waiting set routable` 和 `no overlap slots` 的那一段只更新跟踪状态，不决定能否上报。
+
+## `isPeerRoutable` 的判定
+
+- **RSSI 气泡**：对端不是"在 5 GHz 上发现的双频对端"，而且 RSSI 低于 peer manager 的气泡阈值时，判不可路由，日志 `outside bubble`（默认会记）。
+- **老版本对端**：`isLegacyPeerNotRoutable` 返回真时，判不可路由。
+- **已观察状态（state 2）**：要求下面任一条件成立：
+  - 计数达到 2；
+  - RSSI 高于一个阈值；
+  - 按版本主号取阈值（主号 0 是 -60，主号 1 是 -55），并持续 1000 ms。
+- **其它状态**：计数达到 2，而且 RSSI 不低于阈值 +3，记 `moving from NO ROUTE -> ROUTABLE`（debug 级）。
+
+## 根因一：版本 0x10 让平板成了"老版本对端"
+
+- `parseAwdlVersionTlv` 把 0x15 的第一个字节存为 version，第二个字节存为 devclass。
+- `isLegacyPeerNotRoutable`：
+  - version 大于 0x1f 的不是老版本，直接返回假。
+  - 否则在最近 1000 ms 内有过某个事件时返回真。
+  - 再否则，只有 `issynced` 为真，而且 version 大于 0xf 或 RSSI ≥ -60 时才可路由。
+- `issynced` 只在 `monitorPeersTimeline` 里写入：Mac 推算对端的 AW 时间轴，与自己的时间轴相差小于 0x199a µs（约 6.5 ms）才置位。
+  - 对端的时间：`tx_counter × 1024 + (接收时间 − phy_tx + target_tx)`。前两项取自 sync params（0x04），后两项取自动作帧头。
+  - Mac 的时间：用对端 `aw_seq` 按 `presence_mode` 取整，减去自己的 `aw_seq`，乘 AW 周期，再加上自己的偏移量；比较时取 20 位有符号差。
+- 平板的问题：
+  - 版本 TLV 发的是 0x10（≤ 0x1f），走老版本这条路；
+  - 帧头的 `phy_tx = target_tx = 组帧时间`，没有反映真实发出时刻；
+  - 平板记的接收时间是监听环轮询时的 `ktime`，不是硬件时间戳。
+  - 结果时间轴误差达不到 6.5 ms，平板永远不可路由，而相关日志全是 debug 级，默认看不到。
+- Mac 自己的 `buildAWDLVersionTlv` 写 `{0x15, 02 00, 0xa2, devclass}`。
+- **修复** `Ath12kWifi @ bcb2c84`：0x15 改为 0xa2，动作帧头的版本字节 0x10 不变。主机测试：`test-awdl-proto` 485 项 PASS，`test-p2p-awdl` 742 项 PASS。
+
+## cd88af 上机结果（2026-12-05 22:33，含 bcb2c84）
+
+- 用户看到：平板的隔空投送里能看到它自己、能给自己投送；Mac 和 iPhone 仍然看不到平板。
+- Mac 内核：照旧收到平板的帧（SUI 在变），reason=1 只出现 5 次就 `RECOVERED`；仍然没有 `Posted Peer Presence`，平板反复被 `Posted Peer Absence`。
+- **新现象：wifip2pd 对平板连续报 `Failed to parse event[48]: <整个事件的十六进制>`**。
+  - 22:2x 开始出现（cd88af 开机后），之前的 cd88ad/cd88ae 窗口里一次都没有，也没有针对其它对端的。
+  - 22:2x–22:3x 共约 1000 次，载荷 994–1267 B，每种长度都失败。
+  - 事件布局：前 0x48 B 是内核的 `apple80211_act_frm_hdr`（对端 MAC、信道、标志、RSSI、时间戳），后面是平板发出的整帧动作帧（从 `7f 00 17 f2 08 10 03 00` 开始）。
+  - wifip2pd 里有 `AWDLActionFrame`、`Failed to convert raw apple80211_act_frm_hdr to AWDLActionFrame.Header.` 等字符串，可见 wifip2pd 会自己解码新版本对端的动作帧。
+  - 结论：改版本后 Mac 内核把平板当新版本对端，开始把整帧交给 wifip2pd，但 wifip2pd 解码失败。解码失败的具体规则还在逆向（见下一节）。
+- 平板侧（AWDL-only 约 3 分钟）：跟随 Apple master（`is_master=0`），2 个对端，数据帧计数第一次不为 0（发 58 / 收 37）。wifip2pd 发了两次 IOCTL 120（单播服务请求）。
+- 平板收到的 Apple 帧与我们发的帧，TLV 长度对比（类型:值长度，十进制）：
+  - Apple PSF：`04:73 12:41 05:21 06:13 18:40 0c:47 07:20 11:14 15:2 21:14`
+  - Apple MIF：`04:73 12:41 05:21 18:40 0c:47 07:20 11:14 21:14 10:40 15:2 06:13 02:61 02:…`
+  - 我们的 MIF：`04:71 12:38 05:21 18:40 0c:13 06:9 15:2 02:122 02:40 …`，末尾还有几个 0x01。
+  - 差别：0x04 是 71/73，0x12 是 38/41，0x06 是 9/13，0x0c 是 13/47；我们不发 0x07/0x11/0x21，Apple 的帧里看不到 0x01。
+
+## wifip2pd 解码失败的规则
+
+（逆向进行中，结论待补。）
+
+## 核对用的命令（Mac）
+
+zsh 有一个内建的 `log`，要写全路径 `/usr/bin/log`。
+
+```sh
+# 平板相关的内核与 wifip2pd 日志
+/usr/bin/log show --start "<开始时间>" --predicate '(process == "kernel" OR process == "wifip2pd") AND (eventMessage CONTAINS[c] "72:5f:11" OR eventMessage CONTAINS[c] "725f11")' --style compact
+# wifip2pd 的事件解码失败，按事件号和长度计数
+/usr/bin/log show --start "<开始时间>" --predicate 'process == "wifip2pd" AND eventMessage CONTAINS "Failed to parse event"' --style compact
+```
