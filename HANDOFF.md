@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-05 22:5x
+更新时间：2026-12-06 00:0x
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -364,6 +364,20 @@
   - 成立：awdl0 置了 `IFEF_IPV6_ND6ALT`，驱动从不调用 `ifnet_notice_node_presence`，平板发往对端的单播 IPv6 会卡在邻居发现上（XNU `nd6_nbr.c` 在 ND6ALT 接口上不发 NS、丢弃 NA）。列为 Phase A。
   - 代码属实、影响待测：IOCTL 120 发裸帧、COUNTRY_CODE 写旧序列、`set_chanseq_mhz` 不保护 slot 0、唤醒后 `power_on` 不恢复、数据帧走 mgmt TX 且不等 ACK。
   - 不成立：要补 0x16/0x14 才能让 Mac 判可路由。`isPeerRoutable` 不读这两个 TLV。
+- **Mac 的 wifip2pd 解码失败的根因：服务记录没有编成空口格式**（逆向 Mac 26B131 的 wifip2pd 和 26C5035r IO80211Family；规则写在上面那份文档的后两节）：
+  - wifip2pd 逐个解 TLV，越界读就丢整帧。每个样本都死在 0x02：我们发的是平板 wifip2pd 经 IOCTL 120 交来的原样（`keyLen | 名字 00 rrtype 01 | valLen | 00 00 | 值`，名字用 D2D 代码），Apple 内核发出前会重新编码（`putAsNameD2Dv1` → `compressAwdl` → `copyData`），我们的板级层少了这一步。其它 TLV（0x04 71 B、0x12 38 B 等）都能解。
+  - Apple 的做法：名字按 14 项 AWDL 字典重新压缩；只发含 airplay/raop/airdrop 的记录，PTR → SRV → TXT；ip6.arpa 的 PTR 改作 0x10（主机名就是 SRV 指向的那个 UUID 主机）；0x01 不上空口；0x06 带 SUI（IOCTL 119 设、每次 0x02 增删加一）和由记录名 CRC-8 算出的 SSTH。字典、CRC、SUI/SSTH 写入点都对照反汇编核过。
+  - 修复（主机测试通过；Not run on hardware）：
+    - `UniXNU-sheng @ d25457d`：板级推给驱动时按上面的规则编码，存储的 IOCTL 状态不变。`check-wifi-awdl-host` 1617 项 PASS（新用例先失败后通过）。
+    - `Ath12kWifi @ 98aabf8`：驱动从板级的 0x10 取主机名，替换写死的 `sheng-macos`。`test-awdl-proto` 517 项、`test-p2p-awdl` 742 项、`test-mainline-runtime` PASS。`UniXNU-sheng @ 94344f2`：子模块指针。
+    - 会话临时目录里的交叉核对（样本来自平板日志，不入库）：板级 C 实现与逆向代理独立写的 Python 模型对 9 个样本逐字节一致；板级输出经真实驱动组帧后的 9 个 MIF、9 个 PSF 在 wifip2pd 解码模型里全部能解（原来 9/9 失败）。解码模型是对反汇编的重写，不是真的 wifip2pd。
+    - 与 Apple 仍有的差别：0x02 在 PSF 里也带，放不下时驱动按游标轮换；IOCTL 120 单播请求仍发裸帧（Phase B）。
+  - 查重（2026-12-06 00:0x）：`gh search prs` 在 UniXNU、CrossDarwin、rponeawa 下搜 `awdl service`、`service response`、`compressAwdl`、`airdrop awdl` 都没有结果（同法搜 `awdl` 能搜到 UniXNU#328，与此无关）；`UniXNU`、`UniXNU-sheng`、`UniXNU-sm8550-common`、`NativeMetal`、`LLM-Docs` 里 `git log --all -S` 搜 `compressAwdl`、`_awdl_labels`、`putAsNameD2D`、`bonjour_offload`，只命中这次的 `d25457d`。查过，没有。
+- **镜像 `cd88ag-awdl-svc-on`（含 Phase A 与上面的修复；Not run on hardware）**：
+  - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88ag-awdl-svc-on.img`，SHA-256 `e283fb48f900cfcf13336da1e54b6066103a804357b3ad6a1b7da078cd10268d`；载荷 SHA-256 `4be48bcb8e6383548ba99876e808942abc3186b5b7ea8375d7c8d9d6b19b68f0`。
+  - 构建 exit 0、0 warning（`UniXNU/out/build-logs/cd88ag-awdl-svc.log`）。启动参数与 `scripts/baselines/awdl-on.args` 一致，NativeMetal CDHash 在 trustcache 里，UEFI 内核 `472370e2…` 不变，`__TEXT` 余量 10,602 B。内核里有新的字典表和 `wifi-awdl: node` 日志串，`_ifnet_notice_node_presence/absence` 已定义。provenance `out/provenance/cd88ag-awdl-svc-on.json` 记录 `UniXNU-sheng @ d25457d`、`Ath12kWifi @ 98aabf8`。系统镜像已卸载。
+  - 早先只含 Phase A 的那次 cd88ag 构建（`cd88ag-awdl-nodes.log`）没有打包，已被这次取代。
+  - 上机要看：Mac 不再报 `Failed to parse event[48]`；wifip2pd `Posted peer presence for 72:5f:11… on awdl0`、内核 `Posted Peer Presence`；访达隔空投送里出现平板。平板 `wifi-awdl: node presence`、`ndp.log` 里出现对端、隔空投送里出现 Mac/iPhone。然后双向各发 1 MB 文件核对 sha256。
 - 平板当前：`cd88af-awdl-ver-on`（rxcfg=32776 仍保留，Wi-Fi 已重连；关一次 Wi-Fi 会清掉）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
