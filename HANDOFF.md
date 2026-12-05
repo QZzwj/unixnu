@@ -245,7 +245,17 @@
   - 上机计划：
     1. `rxcfg=4`（常驻 monitor vdev，60 s 自动回退）：看 en0 `packets in` 是否继续涨、md4 `ri` 是否增长、网关 ping。
     2. 稳定就设 `rxcfg=12`（粘性）：看平板能否持续收 PSF/MIF、同步，以及 Mac 是否对平板 `isPeerRoutable`、`Posted Peer Presence`，隔空投送列表是否出现。
-- 平板当前：`cd88aa-awdl-el2-duty-on`（AWDL 已被系统停用，Wi-Fi 正常）。
+- **`cd88ab-awdl-reinject-on` 上机（2026-12-05 18:14，用户当次同意；槽位 a、`slot-retry-count:a = 7`、4322 mV）**：
+  - 开机后 AWDL 正常激活，en0 正常（`packets in 406`）。
+  - 18:15:52 设 `rxcfg=4`（常驻 monitor vdev，60 s 回退）：15 s 内 SSH 就连不上，回退后也没恢复。用户开关 Wi-Fi 后**扫不到任何 SSID**，与 cd88v 一样，只能重启。
+  - 用户在平板终端把内核 Wi-Fi 日志存到 `/private/var/tmp/c88ab-wifi.log`（只留在平板上，不进仓库）。重启进 fastboot，再次启动 cd88ab（用户当次同意，18:49），读到了文件：
+    - **关键窗口丢了**：512 行日志被 airportd 约 40 次/s 的 `uc type 21`（关联结果）轮询刷满，最早一行在开机 186 s，开 monitor vdev 在约 95 s。md4 只剩 AWDL 重启后全 0 的值，**转交到底有没有起作用，无法判断**。
+    - 之后 STA 离开（`leave`/`explicit link down`），AWDL 两次停启。设备中断完全停住（`interrupts 0`，MSI 计数停在 10690），开 Wi-Fi 后只多了几十个，扫描没有结果。**固件卡死**。
+  - 修复日志刷屏：`UniXNU-sheng @ 49bb07d`。完全相同的关联状态轮询每 2 s 最多记一次，并带上省略的条数。只做过本地检查，还没进镜像。
+- **三种 monitor vdev 方案都弄断了 en0**：常驻（cd88s–y）、占空比（cd88aa）、常驻加转交（cd88ab，这次还卡死了固件）。
+  - 上游 Linux 的 WCN7850 monitor 模式（2025 年 13 个补丁，`6c262794` 打开 `supports_monitor`）：开 monitor 时把主接收缓冲环 `rx_mac_buf_ring` 整个改成 monitor 过滤（FP/MO 数据等），见 `deps/.../dp_htt.c:1210` 一带；监控环里的帧一律按 `RX_FLAG_ONLY_MONITOR` 交出。
+  - 推断：上游没打算让这颗芯片同时跑 STA 和 monitor。补丁说明里也没提并存。
+- 平板当前：`cd88ab-awdl-reinject-on`（rxcfg=0，Wi-Fi 正常）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
