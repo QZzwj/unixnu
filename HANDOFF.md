@@ -159,7 +159,29 @@
   - `UniXNU-sheng @ 1e7f911` + `5eaeba0`。
   - 主机测试（当回合）：五套 PASS。
   - 运行时测试跟着更新：断电重开后 AWDL 等 STA；间隔检查用新值。
-- 平板当前：`cd88s-awdl-monvdev-on`（Wi-Fi 正常）。
+- **`cd88w-awdl-sta-hold-on` 上机（2026-12-05 11:48，用户当次同意；槽位 a、`slot-retry-count:a = 5`、4008 mV）**：
+  - 镜像 SHA-256 `6c0512d7b42a24d1760509c04ac1243528afb8f198abd9096a53f5412056ac62`。
+  - monitor vdev 关闭时：AWDL 激活后 Wi-Fi 稳定 3.5 min，网关可达，链路 5180 MHz。
+  - 打开 vdev 60 s：Wi-Fi 正常。AWDL 收到 102 帧动作帧，一度同步到 3 个对端（`is_master=0 peers=3`）。
+  - **TX down counter 的语义被实机证实**：样本 `aw=52426 td=23`、`aw=28005 td=47`、`aw=43432 td=56`、`aw=43686 td=18` 都满足 `aw % 4` 加 `td/16` 等于 4，即距下一个 64 TU 槽边界的 TU 数。
+  - 常开 vdev（`rxcfg=12`）：AWDL 明显更好，同步 2 个对端，收到 PSF 194、MIF 94、AWDL 数据帧 20（`da=…/20`）。但约 45 s 后 en0 收包停住（`packets in` 冻在 2309，worker `frames 0`，链路仍在），约 2 min 后 STA 重新关联。这次能自己恢复，说明 STA 让路逻辑起作用了。
+  - **推断（未证实）**：模式 2 的 MD 数据把发给本机的单播也分流进了监控环。
+  - **Mac 端新线索**：平板同步期间，Mac 内核反复报 `AWDL AF parse error for peer 72:5F:11:E1:57:65 reason=1`，每段连续几十帧，偶尔恢复一次。
+    - 凌晨 0–1 点（cd88m 时期）就有，不是新改动引入的；附近其他设备全天只有 1 次。
+    - 推断：这是 Mac 始终不放行平板的直接原因。
+- **`cd88x` 修复（已构建，被 cd88y 取代，未上机）**：
+  - `Ath12kWifi @ 79dd08d`：TX down counter 改为相对 64 TU 槽（收：槽起点加 `aw % 4` 个 AW；发：到下一槽的 TU 和下一槽信道）。
+  - `Ath12kWifi @ 3e000a2`：模式 2 只加 MO 数据；`rxcfg` 位 4 可加回 MD，用来 A/B。
+- **`cd88y` 修复（构建中）**：
+  - `Ath12kWifi @ 23f585d`：MIF 的 ARPA TLV 在主机名后补 DNS 压缩指针 `0xC00C`（按开源 AWDL 实现的格式，凭记忆，待实机验证）。`rxcfg` 位 5 可以去掉 ARPA，用来 A/B。
+  - `awdl_proto_test` 450 项（含新用例 `test_mif_arpa_tlv`），其余四套 PASS。
+  - `UniXNU-sheng @ 9e6f837`。
+- **cd88y 上机计划**：
+  1. monitor vdev 默认关，先确认 Wi-Fi 稳定。
+  2. `rxcfg=12` 常开 vdev（模式 2 只抓 MO），看 en0 是否还会卡。
+  3. 看 Mac 的 `AF parse error` 是否消失；不消失就试 `rxcfg=44`（去掉 ARPA）。
+  4. 看 Mac 是否出现 `isPeerRoutable`、`Peer Presence` 以及隔空投送列表。
+- 平板当前：`cd88w-awdl-sta-hold-on`。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
