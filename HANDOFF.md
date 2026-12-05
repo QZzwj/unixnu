@@ -311,7 +311,22 @@
     - 19:42:23 Mac 回到 `[4 0 149 …]`，19:42:28 错误又开始。
   - 这也解释了以前的现象："只在跟随苹果 master 时报错"，以及"Mac 先建 peer、随后又判定它消失"。平板自己当 master 时，slot 0 是 149，不出错。
   - 修复 `Ath12kWifi @ bd54d81`：采用 master 的序列时，slot 0 如果不是社交信道，就换成我们实际使用的社交信道（master 序列里第一个 5 GHz 社交信道，没有就取第一个社交信道）；active 和 idle 两套序列都这样处理。新测试把 0x12 TLV 和 sync params 的 slot 0 改成 161 后让平板跟随，断言发出去的两处 slot 0 都是 149（先确认测试失败，修完后通过）。主机测试（当回合）：`test-awdl-proto` 482 项 PASS，`test-p2p-awdl` 742 项 PASS，`test-mainline-runtime` PASS，`check-wifi-awdl-host` 1572 项 PASS。
-  - 之前怀疑的 0x0C Data Path TLV（13 B，flags 0x0b22）：`parseAwdlDataPathTLVAndTakeAction` 按 flags 逐个读字段，长度不够就报 `DataPathTlv cannot be parsed` 并停止处理（也会记成 reason=1）。这条和 `updating ch sequence` 一样是 debug 级日志，Mac 默认不记，所以没法从日志排除，flags 到字段的对应也还没读完。但恢复和错误的时刻都与 Mac 切换序列一一对应，先只改 slot 0，上机后如果还有 reason=1 再回来查 0x0C。
+  - 之前怀疑的 0x0C Data Path TLV（13 B，flags 0x0b22）：`parseAwdlDataPathTLVAndTakeAction` 按 flags 逐个读字段，长度不够就报 `DataPathTlv cannot be parsed` 并停止处理（也会记成 reason=1）。这条和 `updating ch sequence` 一样是 debug 级日志，Mac 默认不记，没法从日志排除。
+    - 已追到的长度检查：bit 0、1、2、12、15 带字段；我们只置了 bit 1（6 B），7+6=13 刚好够。bit 7 和 bit 14 的分支没读完。
+    - 所以暂不改 0x0C。上机后如果还有 reason=1，先读完 bit 7/14。
+  - 逆向的全部结论记在 [`docs/issues/2026-12-05-awdl-af-parse-error-reason1.md`](docs/issues/2026-12-05-awdl-af-parse-error-reason1.md)：reason=1 的各种来源、`tlvCheckBounds` 的长度表、0x0C 字段表、核对用的 Mac 日志命令。苹果的二进制和反汇编只在会话临时目录里，没有入库。
+- **`cd88ae-awdl-slot0-on` 已打包（含 `bd54d81`；Not run on hardware）**：
+  - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88ae-awdl-slot0-on.img`，SHA-256 `9a07f3872248499c2681fadc15dd420a814bbec71e53cc366d320b5b44d650cd`。
+  - 构建 exit 0，0 个 warning/error（`UniXNU/out/build-logs/cd88ae-awdl-slot0.log`）；`nw_awdl_proto.o` 是 20:15 新编的。`__TEXT` 非代码余量 10,762 B。
+  - 启动参数与基线 `scripts/baselines/awdl-on.args`（cd88r 的 `-on`）完全一致。NativeMetal CDHash 在 trustcache 里。`bootimg-contents.py` 核对通过。
+  - provenance 在 `out/provenance/cd88ae-awdl-slot0-on.json`，记录 `UniXNU-sheng @ 0ed5bb1`、`Ath12kWifi @ bd54d81`、没有未提交改动。
+  - 余量检查脚本和启动参数基线原来放在 `$TMPDIR`，现在挪进本仓库：`scripts/kernel-text-budget.py`、`scripts/baselines/awdl-on.args`。打包命令和 cd88ad 相同，只把 `N` 换成 `cd88ae-awdl-slot0`，并用这两个文件。
+  - 上机计划（启动前先征得用户当次同意；先查 `current-slot`、`slot-retry-count:a`、`slot-unbootable:a`、`battery-voltage`，retry ≤ 4 时 `fastboot set_active a`）：
+    1. 在 `UniXNU/` 下运行 `python3 -I local-tools/boot-sheng.py <镜像> --wait 60`。开机后 `sysctl -w kern.unixnu_awdl_rxcfg=32776`，再用 nohup 启动 `scripts/tablet-awdl-only-capture.sh`。
+    2. 用户断开网络（不关 Wi-Fi），平板、Mac、iPhone 都打开隔空投送，保持 4–5 min。
+    3. Mac：即使 Mac 处在 `[4 0 149 …]`，平板（`72:5F:11…`）的 reason=1 也应该消失，并出现 `Posted Peer Presence`，Mac wifip2pd 应发现平板的 `_airdrop._tcp`。日志命令见上面的文档。
+    4. 平板：抓取记录里 `is_master=0` 那段的 `tx st` 照常；rapportd/sharingd 经 awdl0 的 TCP 应能建立。
+    5. 结束后关 Wi-Fi 再开，重新连网。
 - 平板当前：`cd88ad-awdl-el1-on`（rxcfg=32776 仍保留，Wi-Fi 已重连；关一次 Wi-Fi 会清掉）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
