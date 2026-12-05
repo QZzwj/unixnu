@@ -255,6 +255,20 @@
 - **三种 monitor vdev 方案都弄断了 en0**：常驻（cd88s–y）、占空比（cd88aa）、常驻加转交（cd88ab，这次还卡死了固件）。
   - 上游 Linux 的 WCN7850 monitor 模式（2025 年 13 个补丁，`6c262794` 打开 `supports_monitor`）：开 monitor 时把主接收缓冲环 `rx_mac_buf_ring` 整个改成 monitor 过滤（FP/MO 数据等），见 `deps/.../dp_htt.c:1210` 一带；监控环里的帧一律按 `RX_FLAG_ONLY_MONITOR` 交出。
   - 推断：上游没打算让这颗芯片同时跑 STA 和 monitor。补丁说明里也没提并存。
+- **用户选定路线：只用 AirDrop、不连网（2026-12-05）**。en0 不连网络时跑 AWDL 并常开 monitor vdev，先验证 AirDrop 其余环节；STA 并存问题留到以后。
+- **`cd88ac` AWDL-only 模式（已构建，Not run on hardware）**：
+  - 镜像 `cd88ac-awdl-only-on`，SHA-256 `02047db19ad3f7e22e1444be04442993019b32c4dec762b66105a5e97ba73abb`；构建 0 警告 0 错误，`__TEXT` 余量 10,764 B，NativeMetal cdhash 在 trustcache 里，启动参数与 cd88r 相同。
+  - `Ath12kWifi @ 68f6718`：`rxcfg` 位 15（32768）：
+    - 生效条件：射频开着，en0 既没关联也没在加入网络。这时 AWDL 照常跳信道（不再为 STA 让路），monitor vdev 常开：有 en0 的信道上下文就落在那里，否则落在 149（回调模式 `0x10000 | 频率`，20 MHz）。有对端时 RX 过滤直接用模式 2。
+    - awdl0 睡眠后再起来，新的 runtime 会继承这个设置。关 Wi-Fi 清除它，这也是退出这个模式的办法。
+    - 运行时测试新增：设置后 en0 不连网也建 p2p 接口、发出 `0x10000|5745`；关掉再开 AWDL 后设置仍在；关 Wi-Fi 后清零，恢复让路。
+  - `UniXNU-sheng @ d0e1d95`（另含 `49bb07d` 日志防刷屏）。主机测试（当回合）：五套 PASS，三项检查 PASS。
+  - 平板端抓取脚本 `scripts/tablet-awdl-only-capture.sh`：脱离 SSH 运行，每 5 s 记 en0/awdl0 状态和最新 awdl 行，每 30 s 存一份完整日志（20 min 环）。
+  - 上机步骤：
+    1. 启动后 SSH 放脚本，带 `32776`（AWDL-only + 保持）运行。en0 连着时不会有任何变化。
+    2. 用户断开 Wi-Fi 网络但不关 Wi-Fi，平板和 Mac 都打开隔空投送窗口，等 2–3 min，看双方是否出现对方。
+    3. 关 Wi-Fi 再开，重新加入网络；扫不到 SSID 就重启。
+    4. 读平板上的抓取文件、平板 sharingd 日志、Mac 内核和 sharingd 日志。
 - 平板当前：`cd88ab-awdl-reinject-on`（rxcfg=0，Wi-Fi 正常）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
