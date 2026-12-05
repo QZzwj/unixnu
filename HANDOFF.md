@@ -122,6 +122,23 @@
   - `Ath12kWifi @ 3b9066b`：ROC 只到当前槽结束（≤ 66 ms），后面同信道的槽在 STA 间隔后另起 ROC；照搬序列时只保留社交信道 6/44/149。
   - `UniXNU-sheng @ 64a0ead`：子模块指针。
   - 主机测试（当回合）：五套 PASS（`awdl_proto_test` 438 项）。
+- **`cd88u-awdl-slot-roc-on` 上机（2026-12-05 10:58，用户当次同意；槽位 a、`slot-retry-count:a = 5`、4126 mV）**：
+  - 镜像 SHA-256 `bf2e548a322369a26a70667a9717eed335630f061232b2fd7b821b10a62925f7`。
+  - `kern.unixnu_prev_log` 为空：长按强制重启后不保留，cd88t 的现场没拿到。
+  - AWDL 激活后很快又失联，连第一条状态都没取到。
+  - 三次失联（cd88s 常开 vdev、cd88t、cd88u）的共同点是 monitor vdev 长时间开着，cd88s 的 60 s 窗口则正常。
+  - **推断（未证实）**：同步到对端后过滤器切到模式 2（抓 MD/MO 数据），vdev 又停在 en0 的 36 信道上，同一 BSS 里其他设备的全部数据帧都进了监控目的环，挤占了与 en0 共用的接收缓冲。
+- **用户报告 Mac 也找不到 iPhone（对照实验）**：
+  - 平板停在 fastboot（AWDL 完全关闭）时，Mac 仍然找不到手机，与平板无关。
+  - Mac 日志：平板从未成为 master，Mac 的 master 是 iPhone `3A:0A:…`（度量 521）。11:06 Mac 与 iPhone 的 AWDL 还在收发数据（RxPkts 717，RSSI −29）。
+  - Mac 的 sharingd 反复报 `dropping endpoint - isAirDropable=false`，问题在隔空投送这一层（接收设置或锁屏状态）。
+- **`cd88v` 修复（构建中）**：
+  - `Ath12kWifi @ a8203f0`：模式 2 只在"有对端，且 ROC 已停在非 en0 的 AWDL 信道"时打开，家信道上只抓动作帧。运行时测试在断言模式 2 前多走一步，等 ROC 起来。
+  - `UniXNU-sheng @ cda1948`：子模块指针。
+  - 新增 `scripts/tablet-awdl-watchdog.sh`，在平板上脱离 SSH 运行：
+    - 每 10 s ping 网关，每 30 s 把 `awdl:`/`wifi: rx` 行写进 `/private/var/tmp/awdl-wd.log`；
+    - 连续两次失败时保存整份 wifi 日志到 `awdl-wd-fail-<n>.txt`，并把 monitor vdev 关掉（`rxcfg=12`），记录 en0 能否恢复；
+    - 文件在持久 Data 卷上。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
