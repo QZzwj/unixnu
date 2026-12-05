@@ -420,7 +420,19 @@
     - `rxd` 发给我们的数在 Mac 缓存平板的窗口里不涨，说明 Mac 的单播没到平板的射频。
     - `ud` 的状态 3 多，说明平板发单播的时候 Mac 不在信道上。`txd` 的 `on` 远小于 `uc`，说明平板按自己的序列发、没对上 Mac 的序列。
     - `al` 的 k=0 不占多数，或者 `dr` 经常超过几 ms，说明平板的 slot 时钟本身就不准。这时改用最小延迟滤波（接收时间戳只会偏晚，取一段时间里最早的估计），或者改用硬件时间戳。
-- 平板当前：`cd88ah-awdl-ht-on`（rxcfg=32776 仍保留，Wi-Fi 已重连；关一次 Wi-Fi 会清掉）。
+- **cd88ai 上机结果（2026-12-06 01:24，AWDL-only 满 4 min；详见 issue 文档"cd88ai 上机结果"一节）**：
+  - 用户结果：仍然互相看不到；Mac 能看到 iPhone，看不到平板。
+  - 根因三：平板的 AW 时钟跟着晚到的接收时间戳跳（同父节点漂移 −74 ms 到 +435 ms，每 30 s 最大 440–590 ms）。Mac 对平板打 `SYNC_INFO … sequence number:(50216), current window:(50240) … timeSync(Dut:false Peer:false), SyncErrors(8→16)`。
+  - Mac 整个窗口一直缓存平板、每秒想发 ping，`txOk` 0、全是 `txFailOther`、`txNoAck` 0、`RxPkts` 0：Mac 根本不往空口发。
+  - 平板 134 个单播数据帧没有任何 WMI 完成（`ud=0/0/0/0`），完成全是组播类，数目正好等于 PSF+MIF+组播数据。ath12k 静默丢弃 `WMI_OFFCHAN_DATA_TX_COMPLETION_EVENTID`。
+- **cd88aj：时钟最小延迟滤波 + offchan 数据完成事件（Not run on hardware）**：
+  - `Ath12kWifi @ e7a295f`：偏差 < −1536 µs 立即采用；偏差 > +1536 µs 不动，只有连续 3 s / 8 帧都超前才按最小偏差拨回。
+  - `Ath12kWifi @ b829d9a`：`ath12k-awdl-offchan-data-compl.patch` 处理 offchan 数据完成事件，走 `wmi_process_mgmt_tx_comp`；`ua` 行加 `oc=`。
+  - 主机测试：`test-awdl-proto` 773、`test-p2p-awdl` 742、`test-mainline-runtime`、`check-wifi-awdl-host` 1617，全部 PASS。
+  - 子模块：`UniXNU-sheng @ 69900bc`。查重写在 issue 文档里：查过，没有。
+  - 上机看：Mac 的 `SYNC_INFO` 里平板的序号是否等于当前窗口、`SyncErrors` 是否不再增长；`Cached:<72:5F:11…>` 的 `txOk`/`RxPkts` 是否出现非 0；平板 `al` 的 `dr` 是否收在几 ms 内、`ud`/`oc` 是否有数。
+  - Mac 侧 ping 改用 `ping6 -c <次数>`，否则被 kill 时输出丢在缓冲区里。
+- 平板当前：`cd88ai-awdl-ua-on`（AWDL-only 窗口后 Wi-Fi 已重连，抓取 20 min 跑完前 rxcfg 仍是 32776）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
