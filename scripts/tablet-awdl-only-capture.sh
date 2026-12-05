@@ -7,7 +7,8 @@
 # (32776 = AWDL-only 32768 + keep 8). The AWDL-only mode does nothing while en0 is associated; it starts once en0
 # is disconnected (Wi-Fi left on) and ends when Wi-Fi is switched off. This script never changes it back.
 # Every 5 s it appends the en0/awdl0 state and the newest "awdl:" lines to /private/var/tmp/awdl-only/capture.log;
-# every 30 s it saves the whole 512-line WiFi log to snap-<00..39>.txt (a 20-minute ring). Read them after en0 is
+# every 30 s it saves the whole 512-line WiFi log to snap-<00..39>.txt (a 20-minute ring) and appends the awdl0
+# IPv6 neighbours to ndp.log. Read them after en0 is
 # back on the network.
 MIN=${1:-20}
 VAL=${2:-}
@@ -27,10 +28,13 @@ while [ "$(date +%s)" -lt "$end" ]; do
   awdl=$(ifconfig awdl0 2>/dev/null | awk '/status:/ {print $2}')
   echo "== $(stamp) en0 ${en0:-?} ${ip:-noip} awdl0 ${awdl:-?} rxcfg $(sysctl -n kern.unixnu_awdl_rxcfg 2>&1)" >> "$LOG"
   sysctl -n kern.unixnu_wifi_log 2>/dev/null |
-    grep -E "awdl: (st |sp |md2|md4|monvdev|rxcfg|roc|runtime|awdl-only)|wifi-awdl: state|wlan0: |wifi: radio|fatal|crash" |
+    grep -E "awdl: (st |sp |md2|md4|monvdev|rxcfg|roc|runtime|awdl-only)|wifi-awdl: (state|node)|wlan0: |wifi: radio|fatal|crash" |
     tail -8 >> "$LOG"
   if [ $((tick % 6)) -eq 0 ]; then
     sysctl -n kern.unixnu_wifi_log > "$DIR/snap-$(printf %02d $(( (tick / 6) % 40 ))).txt" 2>&1
+    # IPv6 neighbours on awdl0: the driver posts them (ND6ALT interface), so an entry here means a peer was posted.
+    echo "-- $(stamp) ndp awdl0" >> "$DIR/ndp.log"
+    ndp -an 2>/dev/null | grep awdl0 >> "$DIR/ndp.log"
   fi
   tick=$((tick + 1))
   sleep 5
