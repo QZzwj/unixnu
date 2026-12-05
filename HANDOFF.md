@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-06 00:0x
+更新时间：2026-12-06 00:4x
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -378,7 +378,24 @@
   - 构建 exit 0、0 warning（`UniXNU/out/build-logs/cd88ag-awdl-svc.log`）。启动参数与 `scripts/baselines/awdl-on.args` 一致，NativeMetal CDHash 在 trustcache 里，UEFI 内核 `472370e2…` 不变，`__TEXT` 余量 10,602 B。内核里有新的字典表和 `wifi-awdl: node` 日志串，`_ifnet_notice_node_presence/absence` 已定义。provenance `out/provenance/cd88ag-awdl-svc-on.json` 记录 `UniXNU-sheng @ d25457d`、`Ath12kWifi @ 98aabf8`。系统镜像已卸载。
   - 早先只含 Phase A 的那次 cd88ag 构建（`cd88ag-awdl-nodes.log`）没有打包，已被这次取代。
   - 上机要看：Mac 不再报 `Failed to parse event[48]`；wifip2pd `Posted peer presence for 72:5f:11… on awdl0`、内核 `Posted Peer Presence`；访达隔空投送里出现平板。平板 `wifi-awdl: node presence`、`ndp.log` 里出现对端、隔空投送里出现 Mac/iPhone。然后双向各发 1 MB 文件核对 sha256。
-- 平板当前：`cd88af-awdl-ver-on`（rxcfg=32776 仍保留，Wi-Fi 已重连；关一次 Wi-Fi 会清掉）。
+- **cd88ag 上机结果（2026-12-06 00:09，AWDL-only，rxcfg=32776；详见 [`docs/issues/2026-12-05-awdl-peer-never-posted-legacy-version.md`](docs/issues/2026-12-05-awdl-peer-never-posted-legacy-version.md) 的"cd88ag 上机结果"一节）**：
+  - 用户看到的：Mac、iPhone 与平板仍然互相看不到。
+  - 发现层两个方向都通了：
+    - Mac：`Failed to parse event[48]` 为 0；内核第一次 `Posted Peer Presence for 72:5F:11…`；wifip2pd 发现平板的 `_airdrop._tcp`；rapportd 解析出平板 `_appsvcprepair` 的 SRV。
+    - 平板：wifip2pd 60 s 收 259 个动作帧、0 丢弃，给 Mac 报 peer presence，浏览了 Mac 和 iPhone 的 `_airdrop._tcp` 实例，`datapath established`。Phase A 生效，`ndp` 里有两台的 `fe80::…%awdl0`。
+  - 卡在单播：Mac 发往平板的 SYN 重传 7 次以上没有回应；平板发往 Mac 和 iPhone 的 TCP 约 26 s 后失败；平板驱动整个窗口只收到 5 个数据帧（`da=55/5`）。
+- **根因二：平板不带 HT/VHT 能力 TLV，Mac 不肯缓存它**（26C5035r IO80211Family）：
+  - Mac 内核 `Ignoring cache request for 72:5F:11… have HTorVHT:0`，接着 `cachePeer: Peer could not be cached`。`addPeerToFWCache` 要求对端的 `htCapable` 或 `vhtCapable`。这两个标志只来自对端帧里的 0x07（`00 00` + HT Capabilities 正文，≤26 B）或 0x11（容器里的 VHT Capabilities 元素）。
+  - Mac 和 iPhone 的每个 PSF、MIF 都带 `07:20` 和 `11:14`，平板一个都没发。
+  - 修复（主机测试通过；Not run on hardware）：`Ath12kWifi @ ad5d6c1` 在 PSF、MIF 里发 0x07，20 B，与 Apple 同长同结构（20 MHz、SM 省电关、20 MHz 短 GI、RX MCS 0–7）。`test-awdl-proto` 537 项（新用例先失败后通过）、`test-p2p-awdl` 742 项、`test-mainline-runtime` PASS。`UniXNU-sheng @ fa82546`：子模块指针。会话临时目录里的端到端核对，18 个帧在 wifip2pd 解码模型里全部能解开。
+  - 查重（00:3x）：`gh search prs` 在 UniXNU、CrossDarwin、rponeawa 下搜 `awdl HT capabilities`、`HTorVHT`、`enhanced data rate awdl` 都没有结果；本地 `git log --all -S ENH_DATA_RATE` 只命中 `2c3ca00`（只定义了标签）。查过，没有。
+  - 还没解释：Mac 每隔二三十秒给平板报一次 `Posted Peer Absence`，下一帧到了又报出现。HT 修好后再看。
+- **镜像 `cd88ah-awdl-ht-on`（cd88ag + 0x07；Not run on hardware）**：
+  - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88ah-awdl-ht-on.img`，SHA-256 `795913cf42396f4aa4a9fcd27041ee434c7b5d02b4bd38fc3753f5e59d3ba3a6`；载荷 SHA-256 `447d680922bcafd71f195db9841a94fd4a634bec10fe2d5a11d37c2d4175fcdd`。
+  - 构建 exit 0，没有编译警告（`UniXNU/out/build-logs/cd88ah-awdl-ht.log`；日志里唯一的 warning 是一次 IPSW 分段下载重试，重试成功）。启动参数与 `scripts/baselines/awdl-on.args` 一致，NativeMetal CDHash 在 trustcache 里，UEFI 内核 `472370e2…` 不变，`__TEXT` 余量 10,602 B。provenance `out/provenance/cd88ah-awdl-ht-on.json` 记录 `UniXNU-sheng @ fa82546`、`Ath12kWifi @ ad5d6c1`。重新编译的 `nw_awdl_proto.o` 反汇编里能看到 0x07 的组帧代码。系统镜像已卸载。
+  - 上机要看：Mac 内核不再打 `have HTorVHT:0`，`Cached peer count` 变成 1；Mac 发给平板的 SYN 有回应，平板驱动的 `da=` 接收数明显增长；平板发往 Mac 的 TCP 能建立。然后看两边的隔空投送，双向各发 1 MB 文件核对 sha256。
+- **Mac 的隔空投送卡住一次（2026-12-06 00:3x）**：用户反映 Mac 找不到自己的 iPhone。旧的 sharingd（测试前就在运行）从 00:12 到 00:31 一直在 `dropping endpoint - isAirDropable=false`，端点名被日志隐去，分不清是平板留下的端点还是 iPhone。00:31:37 Mac 上运行了一次 `sudo`，sharingd 和 wifip2pd 随即被重新拉起。之后 Mac 重新发现了 iPhone，00:32:36 一次 4 MB 的发送 `result 0`。和平板测试有没有因果关系没有证实；平板的帧在 Mac 上最后一次出现是 00:25:53。
+- 平板当前：`cd88ag-awdl-svc-on`（rxcfg 已清为 0，Wi-Fi 已重连）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
