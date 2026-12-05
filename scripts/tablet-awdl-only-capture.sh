@@ -11,8 +11,12 @@
 # IPv6 neighbours to ndp.log, and pings ff02::1 and every awdl0 neighbour twice in the background (ping.log), so
 # unicast is exercised both ways (echo request out, echo reply back) even when nothing else connects. Read them
 # after en0 is back on the network.
+# Optional third argument: rxcfg stages "<seconds>:<value>,..." written once each when that many seconds of the
+# AWDL-only window (en0 not active, awdl0 active) have passed, e.g. "100:98312,200:229384" to step the ROC scan
+# variants (32776 + 65536 no promiscuous filter, + 131072 active scan) inside one window.
 MIN=${1:-20}
 VAL=${2:-}
+STAGES=${3:-}
 DIR=/private/var/tmp/awdl-only
 mkdir -p "$DIR"
 LOG=$DIR/capture.log
@@ -23,10 +27,26 @@ if [ -n "$VAL" ]; then
 fi
 end=$(( $(date +%s) + MIN * 60 ))
 tick=0
+only_start=0
 while [ "$(date +%s)" -lt "$end" ]; do
   en0=$(ifconfig en0 2>/dev/null | awk '/status:/ {print $2}')
   ip=$(ipconfig getifaddr en0 2>/dev/null)
   awdl=$(ifconfig awdl0 2>/dev/null | awk '/status:/ {print $2}')
+  if [ -n "$STAGES" ] && [ "$en0" != "active" ] && [ "$awdl" = "active" ]; then
+    now=$(date +%s)
+    [ "$only_start" -eq 0 ] && only_start=$now && echo "stage $(stamp) awdl-only window start" >> "$LOG"
+    rest=""
+    for st in $(echo "$STAGES" | tr ',' ' '); do
+      if [ $((now - only_start)) -ge "${st%%:*}" ]; then
+        echo "stage $(stamp) +$((now - only_start))s rxcfg ${st#*:}" >> "$LOG"
+        sysctl -n kern.unixnu_wifi_log 2>/dev/null | grep -E "awdl: (ua |ub )" | tail -2 >> "$LOG"
+        sysctl -w kern.unixnu_awdl_rxcfg="${st#*:}" >> "$LOG" 2>&1
+      else
+        rest="$rest${rest:+,}$st"
+      fi
+    done
+    STAGES=$rest
+  fi
   echo "== $(stamp) en0 ${en0:-?} ${ip:-noip} awdl0 ${awdl:-?} rxcfg $(sysctl -n kern.unixnu_awdl_rxcfg 2>&1)" >> "$LOG"
   sysctl -n kern.unixnu_wifi_log 2>/dev/null |
     grep -E "awdl: (st |sp |ua |ub |al |md2|md4|monvdev|rxcfg|roc|runtime|awdl-only)|wifi-awdl: (state|node)|wlan0: |wifi: radio|fatal|crash" |
