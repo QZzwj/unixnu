@@ -63,6 +63,24 @@
      - `pk=0` 说明硬件没写目的环，看哪个变体能让 `pk`/`a` 增长；
      - `pk>0` 但 `z` 大，按取空原因修取帧逻辑。
      - 再把能用的配置固化为默认，确保不影响 en0。
+- **`cd88r-awdl-mon-diag-on` 上机（2026-12-05 09:26，用户当次同意；启动前槽位 a、`slot-retry-count:a = 5`、4410 mV）**：
+  - 平板约 4.5 min 后桌面登录，`awdl0` 变为 `active`。用户在本机打开了"隔空投送"窗口。
+  - `scripts/tablet-awdl-rxcfg-ab.sh "0 1 3 2"` 在平板上脱离 SSH 跑完，每个变体 60 s。四种配置都一样：
+    - 状态环持续报 PPDU，`ss` 从 634 涨到 6613，约每秒 20 个，过滤条件是"动作帧，含 MO"。
+    - 硬件只往监控目的环写了 5 个条目（`hp=tp=40`），交付 5 个 MPDU，其中 1 个是苹果 AWDL 动作帧。
+    - 那 1 帧到达时平板同步到了 1 个对端（`is_master=0 peers=1`，`rx_psf=1`），说明收帧之后的协议处理是通的。
+    - 变体 2（上游 monitor 模式的原样环配置）也没有新条目，en0 全程可达。
+    - 变体 1 那段末尾网关 ping 失败一次，回退后恢复。
+  - **结论**：卡点不在 HTT 环过滤，也不在取帧代码。硬件看得见周围的 AWDL 帧（有状态），但不把 MO 载荷搬进目的环。
+    - 上游 monitor 模式比这里多做的只有固件层的一步：建 `WMI_VDEV_TYPE_MONITOR` vdev 并在当前信道上 `vdev_start`/`vdev_up`。P2P 扫描的 promisc 标志替代不了它。
+- **`cd88s` 修复（构建中）**：
+  - `Ath12kWifi @ d167131`：新增 `tools/patches/ath12k-awdl-monitor-vdev.patch`。
+    - AWDL 激活时由 worker 经 RX 过滤回调（模式 16/17）建一个独立的 monitor vdev，按上游 `ath12k_mac_monitor_vdev_start` 在当前信道上下文上 start + up。
+    - 不置 `ar->monitor_started`，所以 AWDL 环配置和 `dp_mon.c` 里的 AWDL 截取保持不变，mac80211 也看不到 monitor 接口。
+    - 每 5 s 复查一次，跟随家信道；随 P2P_DEVICE 一起拆除。
+  - 这一版先默认关闭，用 `kern.unixnu_awdl_rxcfg` 的位 2 打开（位 3 表示不在 60 s 后回退）。
+  - `UniXNU-sheng @ ca8569c`：子模块指针。
+  - 主机测试（当回合）：Ath12kWifi 五套 PASS。`mac.c` 只在内核构建里编译。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
