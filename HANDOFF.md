@@ -443,6 +443,7 @@
   - `Ath12kWifi @ d847e55`：发给自己的数据帧统计 Retry 位、SA+序号重复和发送方前缀（`ub sf=`），用来判断平板有没有回 ACK。
   - 主机测试：`test-awdl-proto` 773、`test-p2p-awdl` 742、`test-mainline-runtime`、`check-wifi-awdl-host` 1617，全部 PASS；`wmi.c` 的改动只有源码不变式覆盖。
   - 子模块：`UniXNU-sheng @ 29c8e0f`；抓取脚本 `8de0302` 加了 `ub` 行。查重写在 issue 文档里：查过，没有。
+  - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ak-awdl-ocdata-on.img`，SHA-256 `a72ab828ca22f737b0eb34785b2a3a3752bbb261b259aefc5cad0adc785e9f12`；payload SHA-256 `4074a0ddab791307af5a5feecfa6d02cc34297158bcafcc22064a933ce5b6a00`。构建日志 `out/build-logs/cd88ak-awdl-ocdata.log`，exit 0，没有编译警告。启动参数与基线一致，NativeMetal CDHash `ab6399…` 在 trustcache 里，内核文本余量 10,207 B。来源记录 `out/provenance/cd88ak-awdl-ocdata-on.json`。
   - 上机看：开机后 `awdl: wmi svc` 那一行；`ub` 的 `oc` 第三个数是否增长、`ud` 是否出现成功；`sf` 的重传比例和发送方；Mac 的 `RxPkts`/`txOk` 是否出现非 0。
 - 平板当前：`cd88aj-awdl-clock-on`（AWDL-only 窗口后 Wi-Fi 已重连，抓取 10:09 跑完；抓取脚本结束时不恢复 rxcfg，仍是 32776）。
 
