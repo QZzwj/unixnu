@@ -229,10 +229,22 @@
   - **结论（推断，证据较强）**：WCN7850 上只要有 monitor vdev，哪怕只在 ROC 期间启动，硬件就把发给本机的普通数据帧也送进监控目的环。驱动只截 AWDL 帧、其余丢掉，于是 en0 收不到包。
     - 上游 `ath12k_wifi7_dp_mon_rx_deliver` 把监控环里的帧一律标 `RX_FLAG_ONLY_MONITOR`，默认 STA 帧仍走 REO，在 WCN7850 上不成立。
   - 现在的局面：发送方向已对（Mac 能解析）；接收方向要么没有 monitor vdev（收不到苹果帧、同步不上，Mac 不放行），要么有 vdev（STA 收不到包）。
-- **剩下的路（待用户定）**：
+- **剩下的路**（当时列出）：
   - A. 把监控环里发给本机的普通帧转交到正常接收路径（要处理解密状态、A-MSDU、重排序），工作量大，测试期间 Wi-Fi 会反复不稳。
   - B. 先在 en0 不连网络时验证完整 AirDrop 链路（不受 STA 限制，可以常开 monitor vdev），确认同步、放行、mDNS、隔空投送是否通。代价是测试时平板不能用 Wi-Fi 网络，需要另找观测手段。
   - C. 暂停，回到日常镜像。
+- **先做 A 的最小版本（`cd88ab`，已构建，Not run on hardware）**：
+  - 镜像 `cd88ab-awdl-reinject-on`，SHA-256 `100168c451d17ac5953b108a5309ca0fdbc17ec8946543dabefdd55885f94bce`；构建 0 警告 0 错误，`__TEXT` 余量 10,861 B，NativeMetal cdhash 在 trustcache 里，启动参数与 cd88r 相同。
+  - 依据：cd88aa 的 md3 显示监控环里最后一帧 `dc=1`（native wifi 解封装）、`pr=1`（按路由指令推送、不是错误）。陌生发送方的 AWDL 帧是 raw，解封装过的帧只可能来自有 peer 条目的 AP，即 en0 自己的帧。
+  - `Ath12kWifi @ 8bddd49`：
+    - 监控环里不是 AWDL、且已解封装的 MSDU，不再丢掉，交给与 REO 相同的逐 MSDU 处理和投递（`ath12k_wifi7_dp_rx_awdl_reinject`）。peer id、TID、首/末 MSDU 标志取自各自的 rx 描述符。
+    - 这些帧不经过 REO：没有重排序，没有 PN 重放检查（只在 monitor vdev 开着时）。
+    - `rxcfg` 位 14 恢复丢弃，用于 A/B。
+    - md4 计数：转交成功/失败、raw 帧、解封装帧，以及最后一个"其他"帧的 FC。
+  - `UniXNU-sheng @ d202abb`。主机测试（当回合）：五套 PASS；`check-ath12k-exports` / `check-log-formats` / `check-wifi-awdl-host` PASS。ath12k 源码只在内核构建里编译。
+  - 上机计划：
+    1. `rxcfg=4`（常驻 monitor vdev，60 s 自动回退）：看 en0 `packets in` 是否继续涨、md4 `ri` 是否增长、网关 ping。
+    2. 稳定就设 `rxcfg=12`（粘性）：看平板能否持续收 PSF/MIF、同步，以及 Mac 是否对平板 `isPeerRoutable`、`Posted Peer Presence`，隔空投送列表是否出现。
 - 平板当前：`cd88aa-awdl-el2-duty-on`（AWDL 已被系统停用，Wi-Fi 正常）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
