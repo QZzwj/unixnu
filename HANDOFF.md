@@ -298,7 +298,21 @@
     2. 用户断开网络（不关 Wi-Fi），平板、Mac、iPhone 都打开隔空投送（iPhone 设"所有人 10 分钟"），保持 4–5 min。
     3. 事后读平板 `awdl: rx 05` 的字节，核对苹果 v1 布局：偏移 11 应等于 0x18 里偏移 20 的 master metric。
     4. 同时看 Mac 是否不再报解析错误、是否 `Posted Peer Presence`、是否发现 `72:5f:11` 的 `_airdrop`，以及平板经 awdl0 的 TCP 是否建立。
-- 平板当前：`cd88ac-awdl-only-on`（rxcfg=32776 仍保留，Wi-Fi 已重连；关一次 Wi-Fi 会清掉）。
+- **`cd88ad-awdl-el1-on` 上机（2026-12-05 19:36 启动，用户当次同意）**：
+  - 用户断网后平板、Mac、iPhone 打开隔空投送，**双方仍然都没看到对方**。
+  - **v1 布局核对通过**：平板记到苹果的 0x05 字节 `00 0000 00 00 4634ad6e0c80 fe010000 fe010000 0000`，偏移 11 的 master metric 是 510，等于 0x18 偏移 20 的值。
+  - **Mac 照旧报 `AWDL AF parse error … reason=1`**，所以 v1 不是这次的根因。Mac 对平板只有 `Posted Peer Absence` / `removePeer`，没有 `Posted Peer Presence`。
+- **找到 reason=1 的根因：同步后我们发出的信道序列 slot 0 是 0**（逆向 26C5035r 的 IO80211Family 加 Mac 日志）：
+  - `IO80211AWDLPeer::updateAwdlChanSeq`：对端序列第一项的信道号为 0 时返回 -3。`doMinimalAFProcessing` 收到非零返回值后返回 2（0x12 TLV 和 sync params 里内嵌的序列各有一条路径），`actionFrameReport` 把这一帧记成 reason=1。其它 slot 是 0 没关系，Mac 自己的序列里也有 0。
+  - Mac 连着 Wi-Fi 时，低功耗序列的 slot 0 放的是它的 2.4 GHz 基础设施信道：Mac wifip2pd 记录 `Updated AWDL channel sequence to [4 0 149 0 0 0 0 0 6 0 149 0 0 0 0 0]`，有时是 `[4 0 149 0 0 149 4 4 6 0 149 0 0 149 4 4]`。我们采用 master 的序列时只保留社交信道，信道 4 被丢掉，slot 0 就成了 0。
+  - Mac 日志时间线（cd88ad）：
+    - 19:34:36 起 Mac 处在 `[4 0 149 …]`，19:41:20 开始对平板连续报 reason=1。
+    - 19:42:20.074 Mac 打开隔空投送，切到全 149 的序列；160 ms 后 `AF parse RECOVERED for peer 72:5F:11… after 134 consecutive errors`。
+    - 19:42:23 Mac 回到 `[4 0 149 …]`，19:42:28 错误又开始。
+  - 这也解释了以前的现象："只在跟随苹果 master 时报错"，以及"Mac 先建 peer、随后又判定它消失"。平板自己当 master 时，slot 0 是 149，不出错。
+  - 修复 `Ath12kWifi @ bd54d81`：采用 master 的序列时，slot 0 如果不是社交信道，就换成我们实际使用的社交信道（master 序列里第一个 5 GHz 社交信道，没有就取第一个社交信道）；active 和 idle 两套序列都这样处理。新测试把 0x12 TLV 和 sync params 的 slot 0 改成 161 后让平板跟随，断言发出去的两处 slot 0 都是 149（先确认测试失败，修完后通过）。主机测试（当回合）：`test-awdl-proto` 482 项 PASS，`test-p2p-awdl` 742 项 PASS，`test-mainline-runtime` PASS，`check-wifi-awdl-host` 1572 项 PASS。
+  - 之前怀疑的 0x0C Data Path TLV（13 B，flags 0x0b22）：`parseAwdlDataPathTLVAndTakeAction` 按 flags 逐个读字段，长度不够就报 `DataPathTlv cannot be parsed` 并停止处理（也会记成 reason=1）。这条和 `updating ch sequence` 一样是 debug 级日志，Mac 默认不记，所以没法从日志排除，flags 到字段的对应也还没读完。但恢复和错误的时刻都与 Mac 切换序列一一对应，先只改 slot 0，上机后如果还有 reason=1 再回来查 0x0C。
+- 平板当前：`cd88ad-awdl-el1-on`（rxcfg=32776 仍保留，Wi-Fi 已重连；关一次 Wi-Fi 会清掉）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
