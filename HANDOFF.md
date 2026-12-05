@@ -181,6 +181,23 @@
   2. `rxcfg=12` 常开 vdev（模式 2 只抓 MO），看 en0 是否还会卡。
   3. 看 Mac 的 `AF parse error` 是否消失；不消失就试 `rxcfg=44`（去掉 ARPA）。
   4. 看 Mac 是否出现 `isPeerRoutable`、`Peer Presence` 以及隔空投送列表。
+- **`cd88y-awdl-arpa-on` 上机（2026-12-05 12:20，用户当次同意）**：
+  - 启动前 `slot-retry-count:a = 4`，已按规则 `fastboot set_active a` 补回到 7；3942 mV。
+  - 镜像 SHA-256 `4ac18e64067e81e245374031015a55d7d29726688f5c9d36519c8f77abfef363`。
+  - monitor vdev 关闭时 Wi-Fi 正常（RSSI −78）。`rxcfg=12` 常开 vdev 后不到 1 min 平板失联：模式 2 只抓 MO 没有解决问题，看来是 monitor vdev 本身拖垮 en0，4 min 内也没自己恢复。
+  - **ARPA 补指针后，Mac 仍报 `AF parse error ... reason=1`**（每段连续 5–66 帧），所以 ARPA 不是原因，或不是唯一原因。
+- **`cd88z`（构建中，用于找出 Mac 解析失败的 TLV）**：
+  - `Ath12kWifi @ 9c311f4`：`rxcfg` 位 6–12 各关闭一个可选 TLV：
+    - 位 6：信道序列 0x12；
+    - 位 7：选举 v1 0x05；
+    - 位 8：选举 v2 0x18；
+    - 位 9：数据路径状态 0x0C；
+    - 位 10：服务参数 0x06；
+    - 位 11：版本 0x15；
+    - 位 12：服务请求/应答 0x01/0x02。
+  - 同时记录收到的苹果 AWDL 帧的 TLV 清单（前 8 帧，之后每 30 s 一帧）和自己 PSF/MIF 的清单（每 30 s）。
+  - `UniXNU-sheng @ 617dbd6`。
+  - 上机步骤：monitor vdev 保持关闭（Wi-Fi 稳定），依次设 `rxcfg = 8 + 位`，每个 45 s，按时间窗数 Mac 内核里平板帧的解析错误；再对照 `awdl: rx`/`awdl: tx` 的 TLV 清单。
 - 平板当前：`cd88w-awdl-sta-hold-on`。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
