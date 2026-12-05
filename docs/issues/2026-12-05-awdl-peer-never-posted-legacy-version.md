@@ -234,6 +234,29 @@
 - 主机测试：`test-awdl-proto` 773 项 PASS，`test-p2p-awdl` 742 项 PASS，`test-mainline-runtime` PASS，`check-wifi-awdl-host` 1617 项 PASS；补丁以 fuzz 0 应用，打过补丁的 `wmi.c` 通过语法检查。
 - 查重：`git log --all -S` 搜 `OFFCHAN_DATA_TX_COMPLETION_EVENTID:`、`offchan_data_tx_compl`、`ahead_win`、`minimum-delay`；上游 ath11k、ath12k 只定义了这个事件号，没有处理；`gh search prs --owner UniXNU` 搜 `offchan data tx completion`、`awdl clock`、`awdl resync`。查过，没有。
 
+## cd88aj 上机结果（2026-12-06 01:47 启动，AWDL-only 平板时间 09:50:31–10:01:16）
+
+- 平板 09:57:32 自动睡眠（`synchronous sleep quiesce complete`、`awdl: runtime stopped (sleep quiesce)`），10:00:49 才醒，Mac 01:57:21 撤销平板。实际有效的 AWDL-only 时间约 7 min。下次测试时要让平板屏幕保持常亮。
+- **时钟修复生效**：整个窗口 Mac 对平板没有一条 `SYNC_INFO`/`SyncErrors`（cd88ai 有 8→16）。平板 `rs` 从 cd88ai 的 707 次/4 min 降到 151 次/7.5 min。平板同父节点的接收时间戳仍然偶尔晚到 0.5 s（`dr` 每 30 s 最大 0.42–0.52 s），滤波把它们挡在时钟外。
+- **Mac → 平板仍然发不出去**：
+  - Mac 每 16 s 一轮：把平板加入固件缓存（`Add cache indication … peer VALID, role 6`，与 iPhone 相同），排队的帧几乎立刻全部失败（`txFail` 100%，全在 `txFailOther`，`txNoAck` 0），约 7 s 后以 `Due to Inactivity` 删掉，8 s 后重来。
+  - 失败落在 Mac 的 slot 2、8、9、10，正是 Mac 给 iPhone 发送成功最多的几个 slot（iPhone 同期 1168 帧，失败 1%）。
+  - Mac 发给平板的帧是 VO（ping），`RxPkts` 一直是 0。
+  - 平板这次收到了 76 个发给自己的数据帧（cd88ai 只有 5 个），其中 40 个在 09:55:12–09:55:42。还不知道是谁发的、平板有没有回 ACK。
+- **平板 → Mac 仍然没有完成事件**：`txd` 单播 90，`ud=0/0/0/0`，`oc=0/0`。cd88aj 加的 offchan 完成事件一次都没来：固件没有用这个事件报告这些帧，而是收下后既不发完成、也不报错。组播数据和动作帧照常完成（`g=3959/26/0/0`）。
+- Mac 侧的缓存只记 `Non-SDB: infra on 0`（iPhone 是 `SDB: infra on 40`），版本 `V:a2`、控制信道 149，与 iPhone 一致。
+
+## 修复（cd88ak，Not run on hardware）
+
+- `Ath12kWifi @ fb27d83`：新补丁 `ath12k-awdl-offchan-data-tx.patch`（在 offchan 完成补丁之后应用，只改 `wmi.c`）。
+  - P2P 设备上的单播数据帧改用 `WMI_OFFCHAN_DATA_TX_SEND_CMDID`（高通给 ROC 期间数据帧用的命令，固定参数与 mgmt 命令相同，完成走 `WMI_OFFCHAN_DATA_TX_COMPLETION_EVENTID`，cd88aj 已能处理）。
+  - 只在固件声明 `WMI_TLV_SERVICE_OFFCHAN_TX_WMI`（123）或 `WMI_TLV_SERVICE_OFFCHAN_DATA_TID_SUPPORT`（144）时这样发；都没有就照旧走 mgmt 命令。
+  - 服务位在 service-available 时记一行 `awdl: wmi svc offchan_tx_wmi=… offchan_data_tid=…`，发送时也写进 `ub` 行的 `sv=`。
+- `Ath12kWifi @ d847e55`：发给自己的数据帧里，带 Retry 位的、SA 与序号重复的分别计数，记最后一个发送方的前 3 字节。新的 `ub` 行：`sf=重传/重复/发送方前缀 oc=完成事件/没配上/走 offchan 命令/没有服务位 sv=…`。
+  - 读法：Mac 的帧大量带 Retry、重复，说明平板没有回 ACK；几乎不带 Retry，说明 Mac 发出来的少、但平板收到的都回了 ACK，问题在 Mac 那边的调度。
+- 测试：`test-awdl-proto` 773 项 PASS（加了 offchan 发送的源码不变式），`test-p2p-awdl` 742 项 PASS，`test-mainline-runtime` PASS（新增重传/重复计数断言），`check-wifi-awdl-host` 1617 项 PASS。主机测试不编译 `wmi.c`，offchan 发送只有源码不变式和真机构建覆盖。
+- 查重：`git log --all -S` 搜 `WMI_OFFCHAN_DATA_TX_SEND_CMDID :`、`rxd_self_retry`；上游 ath11k、ath12k 只定义了这个命令号；`gh search prs --owner UniXNU` 搜 `offchan data tx send`、`awdl unicast`、`WMI_OFFCHAN_DATA_TX`。查过，没有。
+
 ## 核对用的命令（Mac）
 
 zsh 有一个内建的 `log`，要写全路径 `/usr/bin/log`。
