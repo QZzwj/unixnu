@@ -379,6 +379,23 @@
 - 宿主机验证（当回合）：8 套测试全量 PASS（`test-awdl-proto` 882 项 + cd88q 不变式、`test-p2p-awdl` 742 项、`test-mainline-runtime` `allocations=1788 frees=1788`、`test-buffers`、`test-cfg80211-control`、`check-wifi-awdl-host` 1625 项 `sleep-ack=0 ms`、`check-ath12k-exports` 35/35、`check-log-formats` 119/119）。
 - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ap-awdl-cnsocial-on.img`（`210,915,328` B，SHA-256 `a0fbf9363b93b9f2e9fd547dbfe2f3aed2160d52c0fa3e98a7a62ccaae5ba019`）；payload `payload.cd88ap-awdl-cnsocial-on.img`（SHA-256 `82c964758104b436ef4bbf843c109952751664add85e98fa4fd4804338a67d32`）；内核 `kernel.macho`（SHA-256 `b51b89572c8a735e69c2f63da3732b822ea3a42c28ac62c3f15221ec09c66e65`）；0 警告 0 错误，`__TEXT` 余量 `9,610 B`，UEFI 内核 `472370e2…` 不变，启动参数与 `scripts/baselines/awdl-on.args` 逐字一致，NativeMetal CDHash `ab6399…` 在 trustcache 内；来源 `UniXNU/out/provenance/cd88ap-awdl-cnsocial-on.json`。
 
+## cd88ap 上机结果（2026-12-06 17:59–18:25，启动会话 `CF82E82B…`）
+
+- **根因八 100% 实机根治**：`c=515/0/722`（`c44 == 0`）、Mac 内核 38 次 `CC:149`（0 次 `CC:44`、0 次 `no overlap slots`）、`md2 dv` 涨至 `17,725+`（`a=2,964+`）、`en0` 零卡顿（`md4 ri=2266/0`）、平板 `wifip2pd` `dropped=0`、Mac `txQ=813, txOk=711 (87.5%), txNoAck=0, RxPkts=483`、平板 `ud=385/11/33/0`。
+- **根因九（`WifiAwdl.cpp:255-263` `onAwdlRx()` 入站 `292–576 B` 以太网帧 100% 静默丢包黑洞）**：
+  - `onAwdlRx()` 传 `maxchunks = nullptr` 给 `mbuf_allocpacket()` 且拒绝 `mbuf_next(m) != nullptr`。XNU 对中等以太网帧（`~292–576 B`）分配两段串联小 mbuf 链，导致全部落在该区间的入站帧被静默释放丢弃（发送侧 `awdlOutput()` 用 `mbuf_copydata()` 不受影响）。
+  - 实机二分探针：Mac → 平板 `<= 224 B` 5/5、`230–512 B` **0/5（100% 黑洞）**、`>= 540 B` 5/5；`20×391 B + 20×128 B` 分层对账 `rxd_self +34`、`rx_data +34` 但 `awdl0 Ipkts +17`（全为 `128 B`、`391 B` 全部死在 `WifiAwdl.cpp:259`）；TCP `64 B` `407 ms` 正常、`391 B` `0/391 B` 超时。
+  - 直接解释全部三现象：① 输完 AirDrop 代码后 Mac 重传 12 次 SPAKE2+ ServerHello 被吞（平板 `rxbytes=0` 死等转圈）；② Mac 连上平板 `_appsvcprepair._tcp` 完成 TLS 1.3 后，4 条连接加密 protobuf RPC（~300–550 B）重传 7–8 次被吞导致 `isAirDropable=false`；③ 平板 0.1 s 建连 Mac `_appsvcprepair._tcp` 同样卡在 TLS 后 RPC，等 20.2 s 超时降级后才刷出 Mac。
+- **次要问题**：`NW_AWDL_STA_ROC_MIN_GAP_MS = 128 ms` 阻塞 `slot 0→2` 与 `slot 8→10`（间隔 `65.5 ms`），非升级态每秒仅上 1 次 ch 149，致 Mac 7 分钟内 8 次 `shouldRemovePeerFromNDP: No Action frames for(2533mSec)`；另平板系统残留未启动代理 `127.0.0.1:7897` + WPAD 影响 `AirDropNW.IDS`。
+
+## 修复（cd88aq，已构建打包，Not run on hardware）
+
+- `Ath12kWifi @ f86f525`：`nw_awdl_bridge.c` 将 `NW_AWDL_STA_ROC_MIN_GAP_MS` 从 `128 ms` 调优为 `56 ms`（`< 65.5 ms` 单槽间隔），解锁 CN/全局 `slot 0/2/8/10` 全部触发同时保留 ~75% STA 主信道时间（0 对端 `192 ms` 与流媒体 `250 ms` 不变）；`tests/mainline_runtime_test.c` 新增 CN 1 超帧 3× ch 149 + 1× ch 6 与 `< 56 ms` 门控回归测试（先红后绿）。
+- `UniXNU-sheng @ 2a9cc26`：`package/WifiAwdl.cpp` `onAwdlRx()` 显式传 `unsigned int maxchunks = 1` 分配单段连续 cluster，并增加 `nullptr` 回退与逐段 `mbuf_next()` 安全拷贝循环（与 `WifiNet.cpp` 一致）；`scripts/check-wifi-awdl-host.py` 新增 `onAwdlRx` 静态守卫（先红后绿）；更新 `Ath12kWifi` 至 `f86f525`。
+- 查重（2026-12-06）：`git log --all -S` 查 `onAwdlRx`、`mbuf_allocpacket`、`NW_AWDL_STA_ROC_MIN_GAP_MS`，`gh search prs` 查 `UniXNU` / `CrossDarwin` / `rponeawa`，无重复（仅无关 `UniXNU#328`）。查过，没有。
+- 宿主机验证（当回合）：8 套测试全量 PASS（`test-awdl-proto` 882 项 + cd88q 不变式、`test-p2p-awdl` 742 项、`test-mainline-runtime` `allocations=1893 frees=1893`、`test-buffers` `live DMA: 0`、`test-cfg80211-control`、`check-wifi-awdl-host` 1625 项 `sleep-ack=0 ms` + 静态不变式、`check-ath12k-exports` 35/35、`check-log-formats` 119/119）。
+- 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88aq-awdl-rxmbuf-on.img`（`210,915,328` B，SHA-256 `52740fa7bddd12c76682fba6a78cb6c3b9182249097828e4a96c9a7dfdac1a9c`）；payload `payload.cd88aq-awdl-rxmbuf-on.img`（SHA-256 `0ecfc45c27b2bac2dd76fea888216400ae80bb02ba418be38901467a33da3d0d`）；内核 `kernel.macho`（SHA-256 `929f313fb6956ef2df658717e88f3133f55ff12dd25e43015ac99f0734fe7f39`）；0 警告 0 错误，`__TEXT` 余量 `9,610 B`（0 B 增量），UEFI 内核 `472370e2…`（12 GiB）不变，启动参数（900 B）与 `scripts/baselines/awdl-on.args` 逐字一致，NativeMetal CDHash `ab6399…` 在 trustcache 内；来源 `UniXNU/out/provenance/cd88aq-awdl-rxmbuf-on.json`。
+
 ## 核对用的命令（Mac）
 
 zsh 有一个内建的 `log`，要写全路径 `/usr/bin/log`。
