@@ -298,7 +298,9 @@
   - iPhone（SDB ch 40）当选 Master 后（`t=396–666s`），`adopt_chanseq` 把 slot 8 的 ch 40 滤为 0，使 ch 6 ROC 冻结 4.5 min（`c=294/0/1607`），2.4 GHz 关联的 Mac 失去 slot 8 交汇。
   - `en0` 在线且 `monvdev=OFF` 时（`t=95..245s`），平板仍收到 129 PSF + 243 MIF + 12 单播数据并成功发回 45/51 获 ACK 单播帧，`md4 ri=1220/0`、`en0` 零卡顿，为后续无 monitor vdev 的 `en0 + awdl0` 共存提供了重要线索。
 
-## 修复（cd88am，主机测试 PASS；待接入外置盘构镜像；Not run on hardware）
+## 修复（cd88am，已构建打包，Not run on hardware）
+
+- 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88am-awdl-p2pmac-on.img`（`210,915,328` B，SHA-256 `43e47c5b5b90b3e1a08a45028c476c3a0264922cff10d9ff5e38ac336cc870e4`），构建 0 警告 0 错误，`__TEXT` 余量 `9,642 B`，UEFI 内核 `472370e2…` 不变，启动参数与 `scripts/baselines/awdl-on.args` 逐字一致，NativeMetal CDHash `ab6399…` 在 trustcache 内；来源 `UniXNU/out/provenance/cd88am-awdl-p2pmac-on.json`。
 
 - `Ath12kWifi @ 49fc32d`：新增 `tools/patches/mac80211-awdl-p2p-device-macaddr.patch`，修补 `net/mac80211/iface.c` 让 `NL80211_IFTYPE_P2P_DEVICE` 在 `params && is_valid_ether_addr(params->macaddr)` 时采纳 `params->macaddr` 并同步写入 `wdev->address` / `vif.addr` / `bss_conf.addr`；在 `tools/prepare-mac80211.py` 注册 `iface.c`（`out/mac80211/source.json` 同时记录 `iface.c` 与 `tx.c` 补丁及哈希）、`README.md` 说明偏离、`nw_awdl_bridge.c` 打印 `p2p up` 实际 MAC。先写红测 `memcmp(last_p2p_vif_addr, st.self_mac, 6u) == 0` 确认失败，补丁后通过。
 - `Ath12kWifi @ 820e65a`：

@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-06 10:4x
+更新时间：2026-12-06 12:0x
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -459,13 +459,14 @@
   - **平板 → 对端单播数据 TX 首次端到端跑通**：`ub sv=103`（123/144 服务位均支持），237 帧经 `WMI_OFFCHAN_DATA_TX_SEND_CMDID` 下发（`oc=0/0/237/0`）并正常收到完成事件（`ua ud=177/14/46/0`），对端在信道上的 181 帧中 **177 帧获硬件 ACK（97.8%）**；Mac 内核首次录得 **`RxPkts = 123`**；平板 `ping.log` 首次经 `awdl0` 收到 Mac 与 iPhone 的单播 IPv6 Echo Reply。
   - **对端 → 平板不回 SIFS ACK 锁定真正根因**：`rc=10`/`rc=11`/`rc=13` 三段均无 ACK（Mac `txQ=626, txOk=0, txFailOther=626`，平板 `sf=81/77`）。源码审计定位 `deps/linux/net/mac80211/iface.c:2214–2228` 创建 `NL80211_IFTYPE_P2P_DEVICE` 时**忽略 `params->macaddr`**，直接写入 `en0` 出厂 MAC（`wiphy->perm_addr`），导致 WCN7850 `P2P_DEVICE` 固件 VDEV 地址与 `awdl0` LAA MAC 不一致，RXPCU 拒绝发 16 µs SIFS ACK。
   - 另观察到：① iPhone SDB（slot 8 = ch 40）当选 Master 后滤掉 slot 8 导致 ch 6 ROC 冻结 4.5 min；② `en0` 在线且 `monvdev=OFF` 时仍收 372 帧动作帧 + 12 帧单播数据并成功发出 45/51 获 ACK 单播帧，为后续无 monitor vdev 共存提供线索。
-- **cd88am：修复 `P2P_DEVICE` MAC 错配 + 单播槽位门控/Retry 去重/ch 6 保留/槽首 MIF（宿主机 8 套测试 PASS；待接入 `/Volumes/12873` 外置盘构镜像；Not run on hardware）**：
+- **cd88am：修复 `P2P_DEVICE` MAC 错配 + 单播槽位门控/Retry 去重/ch 6 保留/槽首 MIF（已构建打包，Not run on hardware）**：
   - 完整五阶段设计方案已归档至 [`docs/superpowers/plans/2026-12-06-airdrop-unicast-and-coex-plan.md`](docs/superpowers/plans/2026-12-06-airdrop-unicast-and-coex-plan.md)（`d1f44fb`）。
   - `Ath12kWifi @ 49fc32d`：新增 `tools/patches/mac80211-awdl-p2p-device-macaddr.patch` 修补 `mac80211/iface.c` 采纳 `params->macaddr`（登记在 `tools/prepare-mac80211.py` 与 `out/mac80211/source.json`），`nw_awdl_bridge.c` 打印 `p2p up` 实际 MAC；先红后绿通过主机测试。
   - `Ath12kWifi @ 820e65a`：新增 `nw_awdl_proto_peer_ready_on_chan()`（6 ms 槽尾保护）与 `tx_slots` 就绪扫描（组播/对端在槽/320 ms 兜底，保同对端 FIFO，无忙等）；`nw_awdl_data_rx_hook()` 按 `(SA, TID, sc)` 对带 Retry 位的自收重复帧在解封前去重；Master 缺 ch 6 时保留 `slot 8 = ch 6`；有对端时槽首补发 MIF；零新增日志格式串。
   - `UniXNU-sheng @ c0759a4`：子模块指针。查重记在 issue 文档里：查过，没有。
   - 宿主机验证（当回合）：`test-awdl-proto` 795、`test-p2p-awdl` 742、`test-mainline-runtime`（`allocations=1686 frees=1686`）、`test-buffers`、`test-cfg80211-control`、`check-wifi-awdl-host` 1617、`check-ath12k-exports` 35/35、`check-log-formats` 119/119 全部 PASS。
-  - 下一步：接入 `/Volumes/12873` 挂载 `UniXNUBuild` 后编译打包 `cd88am-awdl-p2pmac-on.img`、核对 `__TEXT` 余量与溯源，征得用户当次同意上机验证 `awdl: p2p up` 真 MAC、`sf=` 重传骤降与 Mac `txOk > 0`。
+  - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88am-awdl-p2pmac-on.img`（`210,915,328` B，SHA-256 `43e47c5b5b90b3e1a08a45028c476c3a0264922cff10d9ff5e38ac336cc870e4`）；payload `payload.cd88am-awdl-p2pmac-on.img`（SHA-256 `289273e355bc72cb498f53115ad1df86219527248f7eb59eeb716b54a968896b`）；内核 `kernel.macho`（SHA-256 `fb9855709a28943f0876fc8dc397b1dcd8a032c68540c3d2b8887e7a984f8d5c`）。构建日志 `out/build-logs/cd88am-awdl-p2pmac.log`，exit 0，0 警告 0 错误；`mac80211_iface.o` 反汇编确认含 `params->macaddr` 补丁、内核含 `_nwk_nw_awdl_proto_peer_ready_on_chan` 与 `awdl: p2p up slot=%u mac=`；UEFI 内核 `472370e2…` 不变，`unixnu.toml` 启动参数（891/1000 B）与 `scripts/baselines/awdl-on.args` 逐字一致，ADT `chosen` 与 `cd88al-on` 一致，NativeMetal CDHash `ab6399…` 在 trustcache 内，`com.apple.kernel` 非代码 `__TEXT` 为 `1,935,958 B`（余量 **`9,642 B`**）；来源记录 `out/provenance/cd88am-awdl-p2pmac-on.json`；系统 DMG 已卸载。
+  - 上机要看（须用户当次同意 `fastboot boot`）：`awdl: p2p up` 打印真实 `awdl0` MAC（`72:5f:11:…`）；`ub sf=` 重传率从 92% 骤降；Mac `Cached:<72:5F:11…>` 首次出现 **`txOk > 0`**；双向 `ping6` 丢包骤降、`ud` NoACK 大幅减少、AirDrop `:8770` TCP 连通并试测双向传文件。若固件对 `P2P_DEVICE` 仍不回硬 ACK，则转入方案 Phase 2.1（非 Monitor 锚定 VDEV + `peer_create(00:25:00:FF:94:73)`）。
 - 平板当前：`cd88al-awdl-uctx-on`（`DAE7DCA5…`，Wi-Fi 已重连正常，抓取脚本已停，rxcfg 已随开关 Wi-Fi 清零）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
