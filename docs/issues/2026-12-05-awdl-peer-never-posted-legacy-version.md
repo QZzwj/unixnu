@@ -388,13 +388,38 @@
   - 直接解释全部三现象：① 输完 AirDrop 代码后 Mac 重传 12 次 SPAKE2+ ServerHello 被吞（平板 `rxbytes=0` 死等转圈）；② Mac 连上平板 `_appsvcprepair._tcp` 完成 TLS 1.3 后，4 条连接加密 protobuf RPC（~300–550 B）重传 7–8 次被吞导致 `isAirDropable=false`；③ 平板 0.1 s 建连 Mac `_appsvcprepair._tcp` 同样卡在 TLS 后 RPC，等 20.2 s 超时降级后才刷出 Mac。
 - **次要问题**：`NW_AWDL_STA_ROC_MIN_GAP_MS = 128 ms` 阻塞 `slot 0→2` 与 `slot 8→10`（间隔 `65.5 ms`），非升级态每秒仅上 1 次 ch 149，致 Mac 7 分钟内 8 次 `shouldRemovePeerFromNDP: No Action frames for(2533mSec)`；另平板系统残留未启动代理 `127.0.0.1:7897` + WPAD 影响 `AirDropNW.IDS`。
 
-## 修复（cd88aq，已构建打包，Not run on hardware）
+## 修复（cd88aq，已上机，结果见下一节）
 
 - `Ath12kWifi @ f86f525`：`nw_awdl_bridge.c` 将 `NW_AWDL_STA_ROC_MIN_GAP_MS` 从 `128 ms` 调优为 `56 ms`（`< 65.5 ms` 单槽间隔），解锁 CN/全局 `slot 0/2/8/10` 全部触发同时保留 ~75% STA 主信道时间（0 对端 `192 ms` 与流媒体 `250 ms` 不变）；`tests/mainline_runtime_test.c` 新增 CN 1 超帧 3× ch 149 + 1× ch 6 与 `< 56 ms` 门控回归测试（先红后绿）。
 - `UniXNU-sheng @ 2a9cc26`：`package/WifiAwdl.cpp` `onAwdlRx()` 显式传 `unsigned int maxchunks = 1` 分配单段连续 cluster，并增加 `nullptr` 回退与逐段 `mbuf_next()` 安全拷贝循环（与 `WifiNet.cpp` 一致）；`scripts/check-wifi-awdl-host.py` 新增 `onAwdlRx` 静态守卫（先红后绿）；更新 `Ath12kWifi` 至 `f86f525`。
 - 查重（2026-12-06）：`git log --all -S` 查 `onAwdlRx`、`mbuf_allocpacket`、`NW_AWDL_STA_ROC_MIN_GAP_MS`，`gh search prs` 查 `UniXNU` / `CrossDarwin` / `rponeawa`，无重复（仅无关 `UniXNU#328`）。查过，没有。
 - 宿主机验证（当回合）：8 套测试全量 PASS（`test-awdl-proto` 882 项 + cd88q 不变式、`test-p2p-awdl` 742 项、`test-mainline-runtime` `allocations=1893 frees=1893`、`test-buffers` `live DMA: 0`、`test-cfg80211-control`、`check-wifi-awdl-host` 1625 项 `sleep-ack=0 ms` + 静态不变式、`check-ath12k-exports` 35/35、`check-log-formats` 119/119）。
 - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88aq-awdl-rxmbuf-on.img`（`210,915,328` B，SHA-256 `52740fa7bddd12c76682fba6a78cb6c3b9182249097828e4a96c9a7dfdac1a9c`）；payload `payload.cd88aq-awdl-rxmbuf-on.img`（SHA-256 `0ecfc45c27b2bac2dd76fea888216400ae80bb02ba418be38901467a33da3d0d`）；内核 `kernel.macho`（SHA-256 `929f313fb6956ef2df658717e88f3133f55ff12dd25e43015ac99f0734fe7f39`）；0 警告 0 错误，`__TEXT` 余量 `9,610 B`（0 B 增量），UEFI 内核 `472370e2…`（12 GiB）不变，启动参数（900 B）与 `scripts/baselines/awdl-on.args` 逐字一致，NativeMetal CDHash `ab6399…` 在 trustcache 内；来源 `UniXNU/out/provenance/cd88aq-awdl-rxmbuf-on.json`。
+
+## cd88aq 上机结果（2026-12-06，启动会话 `01AA9CC5…`）
+
+- **根因九（`292–576 B` 入站黑洞）与 `56 ms` 槽位节奏 100% 实机根治**：
+  - MacBook → 平板 11 档 UDP 二分探针（`64..1400 B`）全量通过，**`bad = 0`**；
+  - `c = 883 / 0 / 2629`（`c44 == 0`，ch 149 / ch 6 精确 `2.98×`，`slot 0/2/8/10` 全部命中），MacBook `shouldRemovePeerFromNDP = 0`，发包成功率 **`95.7%`**（`txNoAck = 0`），`en0` 零卡顿；
+  - 双向 `awdl0` TLS 1.3 + `PairVerify` M1–M4 全通（平板 → Mac `2.72 s`、Mac → 平板 `1.047 s`），息屏唤醒后 `awdl0` 自动恢复 `active`。
+- **关闭代理后仍显示“未找到用户”的完整排查（非驱动 IDS 拒注死锁 + 根因十）**：
+  - **苹果服务端拒绝 UniXNU IDS 注册导致的同账号三路死锁**：关闭本地代理（`127.0.0.1:7897`）后 `https://profile.ess.apple.com/.../authenticateDS` HTTP `200` 可直连并取得 `Auth Cert`，但 `identityservicesd` 因缺少硬件 BAA 证明（`AuthKit BAA Headers? => NO`）被苹果服务端拒绝设备注册（`genericError: 6001`、`registrationError: 33`、`ServerRegistrationUnsupported`、`[Reg Cert: 0x0]`），`sharingd` `SDAppleIDAgent` 报 `SFAppleIDErrorDomain Code=-6712 / responseCode=-22421`。当平板与 Mac 登录同一 Apple ID 时触发 macOS 27 三路死锁：
+    1. 传统 Bonjour `_airdrop._tcp`：平板 `wifip2pd` 已收到 MacBook 与 iPhone，但 `AirDropNW.Discovery.Bonjour` 主动丢弃（`Dropping legacy endpoint since the device supports PIN pair, so it should be discovered over Rapport`）；
+    2. 陌生人 6 位 AirDrop Code（`RPPairing`）：因 `cd88aq` 修好了 `292–576 B` RX，平板 `PairVerify` 在 `2.72 s` 内成功并用 iCloud 钥匙串同步的 35 条 `SameAccountDevice` `RPIdentity` 认出 Mac 属同一账号，主动抑制陌生人 `DiscoveredPairable`（6 位码）入口；
+    3. 同账号 `RPNWDiscoverySession` + BLE Type 16 `NearbyInfo`：因 `com.apple.private.alloy.nearby` `Registered: NO` / `devices: ()` / `IDSIDQueryControllerErrorDomain Code=-3000`，`CLinkD` 无法关联对端导致 `RPNWDiscoverySession[com.apple.sharingd.AirDrop]` 返回 0 端点，且 `SDNearbyAgentCore` 因 `IsSignedIn: no` / 账号设备数全 0 而停发 BLE Type 16（Mac `CBDiscovery` 实测仅见 `0x09` / `0x16` / `0x05`，无 `0x10`）。
+  - 另观察到平板 Wi-Fi 仍开启 `Auto Proxy Discovery`（WPAD `http://wpad/wpad.dat`），产生 `kCFNetworkAgentXPCMessageTypePACQuery` 报错，须在系统设置关闭。
+- **根因十（驱动侧 — `WifiAwdlCore.h:1065-1067` `0x02` `ServiceResponse` 白名单漏放行 macOS 27 Rapport 配对服务）**：
+  - 实机平板 `wifip2pd` 日志显示持续注册 `_appsvcprepair._tcp.local`（TXT 103 B，约 265 B `0x02`）与 `_applicationservicepairing._tcp.local`（TXT 87 B，约 285 B `0x02`），但 `WifiAwdlCore.h` 此前仅允许 `airplay` / `raop` / `airdrop` 写入 `0x02` TLV，两项配对服务仅落入 `0x06` SSTH 哈希，拖慢 Mac 侧即时缓存与解析。合入后与 `_airdrop._tcp`（~124 B）及基础 MIF TLV（~287 B）合计 ~985 B < 1500 B，单帧 MIF 可完整容纳（超长时 `nw_awdl_proto.c` 亦支持 2048 B 轮转）。
+
+## 修复（cd88ar，已构建打包，Not run on hardware）
+
+- `UniXNU-sheng @ cdc323d`：
+  - `package/WifiAwdlCore.h`：新增 `sheng_awdl_svc_allowed()`，采用 `__DATA_CONST` 常量表（`kAllow[][28] SHENG_AWDL_DC`）配合大小写无关 `sheng_awdl_contains_ci()` 匹配 `"airplay"`、`"raop"`、`"airdrop"`、`"appsvcprepair"`、`"applicationservicepairing"`（同步移出 3 个 `__TEXT,__cstring` 字面量，净节省 21 B `__TEXT`）；
+  - `scripts/check-wifi-awdl-host.py`：更新 `d2` 用例断言 `_appsvcprepair` PTR 上空口，并新增 `cd88ar` 回归测试验证大小写混合 `_applicationServicePairing` 与小写 `_appsvcprepair` 完整 PTR+SRV+TXT 集合、严格 `PTR,PTR,SRV,SRV,TXT,TXT` 顺序、`0xc00a` 压缩，以及无关 `_other._tcp` 仅入 `0x06` SSTH、不进 `0x02`（TDD 先红后绿）。
+- `Ath12kWifi` 保持 `f86f525` 不变。
+- 查重（2026-12-06）：`UniXNU-sheng` 与 `Ath12kWifi` `git log --all -S` 查 `appsvcprepair`、`applicationservicepairing`（仅本地 `d25457d`）；`gh search prs` 查 `UniXNU`（`appsvcprepair`、`service_tlvs`）、`CrossDarwin`（`awdl`）、`rponeawa`（`awdl`），无重复。查过，没有。
+- 宿主机验证（当回合）：8 套测试全量 PASS（`check-wifi-awdl-host` 1657 项 `sleep-ack=0 ms` + 静态不变式、`test-awdl-proto` 882 项 + cd88q 不变式、`test-p2p-awdl` 742 项、`test-mainline-runtime` `allocations=1893 frees=1893`、`test-buffers` `live DMA: 0`、`test-cfg80211-control`、`check-ath12k-exports` 35/35、`check-log-formats` 119/119）。
+- 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ar-awdl-svc-on.img`（`210,915,328` B，SHA-256 `059163afead8b9edf7941f862e8831c808f2924954892b8ab490cc39760a0904`）；payload `payload.cd88ar-awdl-svc-on.img`（`209,715,200` B，SHA-256 `a8512244c3c12293c8f317a0115bd02a1175cb6732d3ebf66cbd01e9947151e0`）；内核 `kernel.macho`（`143,917,056` B，SHA-256 `08fa541d4631254922416f727a6fe7c24b9799501c8a1e5d446b8b99335c93b9`）；0 警告 0 错误，`__TEXT` 余量 `9,631 B`（较 `cd88aq` 节省 21 B），原生 `__DATA = 0x284000`，UEFI 内核 `472370e2…`（12 GiB）不变，启动参数与 `scripts/baselines/awdl-on.args` 逐字一致，NativeMetal CDHash `ab6399…` 在 trustcache 内；来源 `UniXNU/out/provenance/cd88ar-awdl-svc-on.json`；系统 DMG 已卸载。
 
 ## 核对用的命令（Mac）
 
