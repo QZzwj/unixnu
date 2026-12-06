@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-06 01:1x
+更新时间：2026-12-06 10:4x
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -448,15 +448,25 @@
 - **cd88ak 上机结果（详见 issue 文档"cd88ak 上机结果"一节）**：用户结果仍然互相看不到。
   - 根因四（平板 → 对端）：单播数据帧在 mac80211 的 `ieee80211_tx_h_check_assoc` 里被丢（目的站点未关联），从没到过驱动：`txd` 单播 213，`sv=0`、`oc=0/0/0/0`。主机测试复现。
   - 根因五（对端 → 平板）：平板不回 ACK：发给平板的 116 帧里 107 帧带 Retry、99 帧重复（`sf=107/99`），发送方是 iPhone 和 Mac。
-- **cd88al：mac80211 放行 P2P 设备单播数据 + ROC 扫描方式 A/B（Not run on hardware）**：
+- **cd88al：mac80211 放行 P2P 设备单播数据 + ROC 扫描方式 A/B（2026-12-06 10:13 已上机，结果见下一条）**：
   - `Ath12kWifi @ 826a5bb`：`tx.c` 生成为打过补丁的副本，`check_assoc` 像放行 OCB 一样放行 P2P 设备；先写的失败测试改后通过。
   - `Ath12kWifi @ 944145a`：rxcfg bit 16 去掉 ROC 的混杂过滤、bit 17 改成主动扫描，`ub` 行 `rc=` 记当前方式。
   - 抓取脚本 `aea8b9e`：按 AWDL-only 窗口里的秒数依次写 rxcfg。上机用 `nohup sh /private/var/tmp/awdl-only.sh 20 32776 100:98312,200:229384`。
   - 主机测试：`test-awdl-proto` 773、`test-p2p-awdl` 742、`test-mainline-runtime`、`check-wifi-awdl-host` 1617，全部 PASS。
   - 子模块：`UniXNU-sheng @ f467e6f`。查重写在 issue 文档里：查过，没有。
   - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88al-awdl-uctx-on.img`，SHA-256 `46faba06b47244334054a4d76a61368cfb2e41a1e3db1ec7d3ccaedf644bb50d`；payload SHA-256 `fb72dac73e791674dfd61dba44c95a7a77f39038e155c0df3f15ea3c815a7b1f`。构建日志 `out/build-logs/cd88al-awdl-uctx.log`，exit 0，没有编译警告；内核里的 `mac80211_tx.o` 由打过补丁的 `tx.c` 编出（输入哈希 `8c7a618a…` 与 `source.json` 记录一致）。启动参数与基线一致，NativeMetal CDHash `ab6399…` 在 trustcache 里，内核文本余量 10,201 B。来源记录 `out/provenance/cd88al-awdl-uctx-on.json`。
-  - 上机看：`ua` 的 `ud` 是否出现完成（单播到了固件）、Mac 的 `RxPkts` 是否非 0；三段里 `sf` 的 Retry 比例哪一段降下来；`rc=` 是否随阶段变成 0x11、0x13。
-- 平板当前：`cd88ak-awdl-ocdata-on`（AWDL-only 窗口后 Wi-Fi 已重连；抓取 10:43 结束，rxcfg 仍是 32776；caffeinate 25 min 后自动结束）。
+- **cd88al 上机结果（2026-12-06 10:13–10:27，用户当次同意；槽位 a、`slot-retry-count:a = 7`、`3731 mV`，`bootsessionuuid = DAE7DCA5…`；详见 issue 文档"cd88al 上机结果"一节）**：
+  - **平板 → 对端单播数据 TX 首次端到端跑通**：`ub sv=103`（123/144 服务位均支持），237 帧经 `WMI_OFFCHAN_DATA_TX_SEND_CMDID` 下发（`oc=0/0/237/0`）并正常收到完成事件（`ua ud=177/14/46/0`），对端在信道上的 181 帧中 **177 帧获硬件 ACK（97.8%）**；Mac 内核首次录得 **`RxPkts = 123`**；平板 `ping.log` 首次经 `awdl0` 收到 Mac 与 iPhone 的单播 IPv6 Echo Reply。
+  - **对端 → 平板不回 SIFS ACK 锁定真正根因**：`rc=10`/`rc=11`/`rc=13` 三段均无 ACK（Mac `txQ=626, txOk=0, txFailOther=626`，平板 `sf=81/77`）。源码审计定位 `deps/linux/net/mac80211/iface.c:2214–2228` 创建 `NL80211_IFTYPE_P2P_DEVICE` 时**忽略 `params->macaddr`**，直接写入 `en0` 出厂 MAC（`wiphy->perm_addr`），导致 WCN7850 `P2P_DEVICE` 固件 VDEV 地址与 `awdl0` LAA MAC 不一致，RXPCU 拒绝发 16 µs SIFS ACK。
+  - 另观察到：① iPhone SDB（slot 8 = ch 40）当选 Master 后滤掉 slot 8 导致 ch 6 ROC 冻结 4.5 min；② `en0` 在线且 `monvdev=OFF` 时仍收 372 帧动作帧 + 12 帧单播数据并成功发出 45/51 获 ACK 单播帧，为后续无 monitor vdev 共存提供线索。
+- **cd88am：修复 `P2P_DEVICE` MAC 错配 + 单播槽位门控/Retry 去重/ch 6 保留/槽首 MIF（宿主机 8 套测试 PASS；待接入 `/Volumes/12873` 外置盘构镜像；Not run on hardware）**：
+  - 完整五阶段设计方案已归档至 [`docs/superpowers/plans/2026-12-06-airdrop-unicast-and-coex-plan.md`](docs/superpowers/plans/2026-12-06-airdrop-unicast-and-coex-plan.md)（`d1f44fb`）。
+  - `Ath12kWifi @ 49fc32d`：新增 `tools/patches/mac80211-awdl-p2p-device-macaddr.patch` 修补 `mac80211/iface.c` 采纳 `params->macaddr`（登记在 `tools/prepare-mac80211.py` 与 `out/mac80211/source.json`），`nw_awdl_bridge.c` 打印 `p2p up` 实际 MAC；先红后绿通过主机测试。
+  - `Ath12kWifi @ 820e65a`：新增 `nw_awdl_proto_peer_ready_on_chan()`（6 ms 槽尾保护）与 `tx_slots` 就绪扫描（组播/对端在槽/320 ms 兜底，保同对端 FIFO，无忙等）；`nw_awdl_data_rx_hook()` 按 `(SA, TID, sc)` 对带 Retry 位的自收重复帧在解封前去重；Master 缺 ch 6 时保留 `slot 8 = ch 6`；有对端时槽首补发 MIF；零新增日志格式串。
+  - `UniXNU-sheng @ c0759a4`：子模块指针。查重记在 issue 文档里：查过，没有。
+  - 宿主机验证（当回合）：`test-awdl-proto` 795、`test-p2p-awdl` 742、`test-mainline-runtime`（`allocations=1686 frees=1686`）、`test-buffers`、`test-cfg80211-control`、`check-wifi-awdl-host` 1617、`check-ath12k-exports` 35/35、`check-log-formats` 119/119 全部 PASS。
+  - 下一步：接入 `/Volumes/12873` 挂载 `UniXNUBuild` 后编译打包 `cd88am-awdl-p2pmac-on.img`、核对 `__TEXT` 余量与溯源，征得用户当次同意上机验证 `awdl: p2p up` 真 MAC、`sf=` 重传骤降与 Mac `txOk > 0`。
+- 平板当前：`cd88al-awdl-uctx-on`（`DAE7DCA5…`，Wi-Fi 已重连正常，抓取脚本已停，rxcfg 已随开关 Wi-Fi 清零）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：

@@ -278,6 +278,39 @@
 - 测试：`test-awdl-proto` 773 项 PASS（加了 ROC 方式的源码不变式），`test-p2p-awdl` 742 项 PASS，`test-mainline-runtime` PASS（新增单播到达驱动、rxcfg 新位的断言），`check-wifi-awdl-host` 1617 项 PASS。
 - 查重：`git log --all -S` 搜 `NL80211_IFTYPE_P2P_DEVICE)`（补丁目录）、`ROC_NO_PROMISC`，只有本次提交和更早的 hw.c link_id 修复 `fd66e94`（另一个丢帧点）；`gh search prs --owner UniXNU` 搜 `check_assoc`、`awdl mac80211 unicast`、`awdl ack`、`scan_f_promisc_mode`；`gh search code` 在 CrossDarwin、rponeawa 搜 `ieee80211_tx_h_check_assoc`。查过，没有。
 
+## cd88al 上机结果（2026-12-06 10:13–10:27，启动会话 `DAE7DCA5…`）
+
+用户结果：仍然互相看不到，但**平板 → 对端单播数据发送端到端首次跑通**，且三段扫描 A/B 排除扫描标志后经源码审计锁定了平板不回 SIFS ACK 的真正根因。
+
+- **根因四修复实机生效（平板 → 对端单播跑通）**：
+  - 固件同时声明 `WMI_TLV_SERVICE_OFFCHAN_TX_WMI`（123）与 `WMI_TLV_SERVICE_OFFCHAN_DATA_TID_SUPPORT`（144）（`ub sv=103`）。
+  - 237 帧单播数据经 `WMI_OFFCHAN_DATA_TX_SEND_CMDID` 下发（`oc=0/0/237/0`），经 `WMI_MGMT_TX_COMPLETION_EVENTID` 返回完成事件（`ua ud=177/14/46/0`）。
+  - `txd=237/108/181`：发出时对端在信道上的 181 帧中 **177 帧获得硬件 ACK（97.8%）**；46 帧 NoACK 基本对应发往离槽对端的 56 帧。
+  - Mac 内核 `Cached:<72:5F:11…>` 首次录得 **`RxPkts = 123`**（`[30 6 17 0 1 2 0 0 36 2 26 2 1 0 0 0]`），其中 46 帧是在平板 `en0` 仍关联且 `monvdev=OFF` 时送达的。
+  - **首次录得双向单播 IPv6 `ping6` 回包**：平板 `ping.log` 收到 Mac（`18:18:11` 1 rx +1 dup 1308 ms；`18:18:41` 1 rx +13 dup 893 ms）与 iPhone（`18:25:58` 1 rx +2 dup 233 ms）的 Echo Reply。
+- **三段 ROC 扫描 A/B 排除扫描标志**：
+  - `rc=10`（被动+混杂）、`rc=11`（去混杂）、`rc=13`（主动+去混杂）三段均无 SIFS ACK：Mac 侧 `txQ=626, txOk=0, txFailOther=626 (100%)`，平板侧 `ub sf=81/77`（`rc=13` 亦出现 `+2` 重复 Retry；`en0` 在线且 `monvdev=OFF` 时亦出现 `sf=11/8`）。重连 Wi-Fi 后固件未卡死。
+- **根因五（真正根因）：mac80211 创建 `P2P_DEVICE` 时忽略了 `params->macaddr`**：
+  - `deps/linux/net/mac80211/iface.c:2214–2228`（`ieee80211_if_add`）的 `NL80211_IFTYPE_P2P_DEVICE` 分支与 `ndev` 分支（2265 行）不同，直接调用 `ieee80211_assign_perm_addr()` 把 **`en0` 出厂 MAC（`wiphy->perm_addr`）** 写入 `wdev->address` / `sdata->vif.addr` / `sdata->vif.bss_conf.addr`，完全忽略了 `bridge` 传入的 `awdl0` LAA MAC。
+  - 随后 `ath12k_mac_vdev_create()`（`mac.c:10263, 10286`）用 **`en0` 出厂 MAC** 创建固件 `P2P_DEVICE` VDEV，导致 WCN7850 硬件 RXPCU 收到 `RA = 72:5F:11:E1:57:65` 单播帧时判定非本机地址、绝不发 16 µs SIFS ACK（且关闭混杂过滤后不再把该单播帧送入 RX）。
+  - 同时确认 `nw_awdl_bridge.c:600` 保持 `dont_wait_for_ack = true` 正确（`offchannel.c:1010` + `wmi.c:786` + `cd88al` `ud=177/14/46/0` 表明固件已执行单播 ACK/重传并回报状态 0/3）。
+- **附带观察**：
+  - iPhone（SDB ch 40）当选 Master 后（`t=396–666s`），`adopt_chanseq` 把 slot 8 的 ch 40 滤为 0，使 ch 6 ROC 冻结 4.5 min（`c=294/0/1607`），2.4 GHz 关联的 Mac 失去 slot 8 交汇。
+  - `en0` 在线且 `monvdev=OFF` 时（`t=95..245s`），平板仍收到 129 PSF + 243 MIF + 12 单播数据并成功发回 45/51 获 ACK 单播帧，`md4 ri=1220/0`、`en0` 零卡顿，为后续无 monitor vdev 的 `en0 + awdl0` 共存提供了重要线索。
+
+## 修复（cd88am，主机测试 PASS；待接入外置盘构镜像；Not run on hardware）
+
+- `Ath12kWifi @ 49fc32d`：新增 `tools/patches/mac80211-awdl-p2p-device-macaddr.patch`，修补 `net/mac80211/iface.c` 让 `NL80211_IFTYPE_P2P_DEVICE` 在 `params && is_valid_ether_addr(params->macaddr)` 时采纳 `params->macaddr` 并同步写入 `wdev->address` / `vif.addr` / `bss_conf.addr`；在 `tools/prepare-mac80211.py` 注册 `iface.c`（`out/mac80211/source.json` 同时记录 `iface.c` 与 `tx.c` 补丁及哈希）、`README.md` 说明偏离、`nw_awdl_bridge.c` 打印 `p2p up` 实际 MAC。先写红测 `memcmp(last_p2p_vif_addr, st.self_mac, 6u) == 0` 确认失败，补丁后通过。
+- `Ath12kWifi @ 820e65a`：
+  - 新增 `nw_awdl_proto_peer_ready_on_chan()`（含 6 ms 槽尾保护），`nw_awdl_bridge_step()` 扫描 `tx_slots` 优先发送就绪帧（组播、对端在槽、或滞留 ≥ 320 ms 兜底）并保持同对端 FIFO 顺序，仅剩离槽单播待发时不置 `tx_kick`（`next_wait_ms > 0`）；
+  - `nw_awdl_data_rx_hook()` 按 `(SA, TID, sequence control)` 对带 `Retry` 位的自收单播帧在解封前去重（16 槽堆内缓存），保留 `rxd_self / rxd_self_retry / rxd_self_dup` 遥测；
+  - `nw_awdl_proto_recompute_election()` 在 Master 无 ch 6 且 slot 8 为空/非社交信道时保留 `slot 8 = ch 6`；
+  - 有对端时进入每个新 AW 槽位发送槽首 MIF 保活；零新增日志格式串。
+- `UniXNU-sheng @ c0759a4`：子模块指针。
+- 宿主机验证（当回合）：`test-awdl-proto.py`（795 项 + cd88q 不变式）、`test-p2p-awdl.py`（742 项）、`test-mainline-runtime.py`（`allocations=1686 frees=1686` 零泄漏）、`test-buffers.py`、`test-cfg80211-control.py`、`check-wifi-awdl-host.py`（1617 项，`sleep-ack=0 ms`）、`check-ath12k-exports.py`（35/35）、`check-log-formats.py`（119/119）全部 PASS。
+- 查重（2026-12-06）：`git log --all -S` 与 `gh search prs` 查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*` 的 `params->macaddr`、`peer_ready_on_chan`、`awdl`（除 `UniXNU#328` 外无相关改动）。查过，没有。
+- 上机要看：`awdl: p2p up` 打印真实 `awdl0` MAC（`72:5f:11:…`）；`ub sf=` 重传率从 92% 骤降；Mac `Cached:<72:5F:11…>` 首次出现 **`txOk > 0`**；双向 `ping6` 丢包率下降、AirDrop `:8770` TCP 连通。若固件对 `P2P_DEVICE` 仍不回硬 ACK，则直接切入方案 Phase 2.1（独立非 Monitor 锚定 VDEV + `peer_create(00:25:00:FF:94:73)`）。
+
 ## 核对用的命令（Mac）
 
 zsh 有一个内建的 `log`，要写全路径 `/usr/bin/log`。
