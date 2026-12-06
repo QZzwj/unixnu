@@ -313,6 +313,25 @@
 - 查重（2026-12-06）：`git log --all -S` 与 `gh search prs` 查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*` 的 `params->macaddr`、`peer_ready_on_chan`、`awdl`（除 `UniXNU#328` 外无相关改动）。查过，没有。
 - 上机要看：`awdl: p2p up` 打印真实 `awdl0` MAC（`72:5f:11:…`）；`ub sf=` 重传率从 92% 骤降；Mac `Cached:<72:5F:11…>` 首次出现 **`txOk > 0`**；双向 `ping6` 丢包率下降、AirDrop `:8770` TCP 连通。若固件对 `P2P_DEVICE` 仍不回硬 ACK，则直接切入方案 Phase 2.1（独立非 Monitor 锚定 VDEV + `peer_create(00:25:00:FF:94:73)`）。
 
+## cd88am 上机结果（2026-12-06 12:09，启动会话 `17CE52F1…`）
+
+- **根因五实机彻底修好，且意外解锁 `en0 + awdl0` 不断网共存（`rxcfg=0`、`monvdev=OFF`）**：
+  - `awdl: p2p up slot=1 mac=72:5f:11:e1:57:65` 证实 `P2P_DEVICE` 已采用 `awdl0` 真实 MAC。
+  - 在 `en0` 正常连网且不启 monitor vdev 时，平板 `rxd=271/5/0`，`ub sf=0/0`（轻载）→ `21/8`（128 KB TCP 压测，重传率从 `cd88al` 的 **95% 降至 7.7%**，8 帧重复全部被去重拦截）；Mac `Cached:<72:5F:11…>` 首次录得 **`txOk = 49 / 57`（单窗最高 `6/6 = 100%`）**、**`RxPkts = 35`**。
+  - 对端槽位门控命中率 100%：`txd=260/8/260`，`ud=206/38/9/0`（仅 3.5% NoACK；38 帧 `DISCARD` 来自 TCP 突发灌满固件离信道队列到槽尾）。
+  - 双向 `ping6` 经 `awdl0` 最低 RTT **`13.744 ms`**；带 `SO_RECV_ANYIF` 的双向满载 1500 B MTU TCP 128 KB 随机二进制往返（256 KB）仅 **`2.0 s`、SHA-256 逐字节一致**，`en0` Wi-Fi 零断流（`md4 ri=1948/0`）。
+- **根因六（休眠唤醒永久卡死 `inactive`）**：
+  - 平板息屏休眠 51 min 唤醒后，`awdl0` 永久停在 `status: inactive`（`sharingd` 仍在 `awdl0:8770` 监听并通过回环广播，故访达只看到平板自己）；即使手动开关 Wi-Fi（`wifi: radio off/on applied`）亦无法恢复。
+  - 代码根因：`sheng_awdl_handle_sleep()` 清零 `st->power_on = 0u`，`sheng_awdl_handle_wake()` 漏恢复 `power_on`，且 macOS `airportd` 的 `kPower(1)` 仅发往 `en0` 不发往 `awdl0`。
+
+## 修复（cd88an，已构建打包，Not run on hardware）
+
+- `Ath12kWifi @ caf0bfa`：`nw_awdl_bridge.c` 增加 6 帧 WMI 离信道数据 TX 在途流控（80 ms 陈旧保护 + 完成回调重arm `tx_kick`），消除 TCP 突发槽尾 `DISCARD`。
+- `UniXNU-sheng @ be70ffe`：`WifiAwdlCore.h` 增加 `power_before_sleep`（兼容 `ShengSleep` + `PMRootDomain` 双次休眠调用），唤醒恢复 `power_on` 并调用 `sheng_awdl_sync_hardware()`；显式关 Wi-Fi 保持关闭；`WifiNet.cpp` `kPower(0/1)` 经弱符号 `sheng_wifi_awdl_radio_power()` 联动 `WifiAwdl.cpp`；`sheng_awdl_country_defaults()` 对齐 Apple 槽位（`0/2/10 = 5 GHz`、`8 = ch 6`）；更新 `Ath12kWifi` 至 `caf0bfa`。
+- 查重（2026-12-06）：`git log --all -S` 查 `power_before_sleep`、`TX_INFLIGHT_CAP`，`gh search prs --owner UniXNU` 查 `awdl wake`、`awdl sleep`，无重复。查过，没有。
+- 宿主机验证（当回合）：8 套测试全量 PASS（`check-wifi-awdl-host` 1625 项 `sleep-ack=0 ms`、`test-mainline-runtime` `allocations=1767 frees=1767`、`test-awdl-proto` 795 项、`test-p2p-awdl` 742 项等）。
+- 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88an-awdl-wake-on.img`（`210,915,328` B，SHA-256 `cc12838c81ab15d426226034666f04c2a374b6c7f8a48e3a6e810cc455381591`），0 警告 0 错误，`__TEXT` 余量 `9,626 B`，UEFI 内核 `472370e2…` 不变，启动参数与 `scripts/baselines/awdl-on.args` 一致，NativeMetal CDHash `ab6399…` 在 trustcache 内；来源 `UniXNU/out/provenance/cd88an-awdl-wake-on.json`。
+
 ## 核对用的命令（Mac）
 
 zsh 有一个内建的 `log`，要写全路径 `/usr/bin/log`。

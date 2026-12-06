@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-06 12:0x
+更新时间：2026-12-06 16:0x
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -459,15 +459,29 @@
   - **平板 → 对端单播数据 TX 首次端到端跑通**：`ub sv=103`（123/144 服务位均支持），237 帧经 `WMI_OFFCHAN_DATA_TX_SEND_CMDID` 下发（`oc=0/0/237/0`）并正常收到完成事件（`ua ud=177/14/46/0`），对端在信道上的 181 帧中 **177 帧获硬件 ACK（97.8%）**；Mac 内核首次录得 **`RxPkts = 123`**；平板 `ping.log` 首次经 `awdl0` 收到 Mac 与 iPhone 的单播 IPv6 Echo Reply。
   - **对端 → 平板不回 SIFS ACK 锁定真正根因**：`rc=10`/`rc=11`/`rc=13` 三段均无 ACK（Mac `txQ=626, txOk=0, txFailOther=626`，平板 `sf=81/77`）。源码审计定位 `deps/linux/net/mac80211/iface.c:2214–2228` 创建 `NL80211_IFTYPE_P2P_DEVICE` 时**忽略 `params->macaddr`**，直接写入 `en0` 出厂 MAC（`wiphy->perm_addr`），导致 WCN7850 `P2P_DEVICE` 固件 VDEV 地址与 `awdl0` LAA MAC 不一致，RXPCU 拒绝发 16 µs SIFS ACK。
   - 另观察到：① iPhone SDB（slot 8 = ch 40）当选 Master 后滤掉 slot 8 导致 ch 6 ROC 冻结 4.5 min；② `en0` 在线且 `monvdev=OFF` 时仍收 372 帧动作帧 + 12 帧单播数据并成功发出 45/51 获 ACK 单播帧，为后续无 monitor vdev 共存提供线索。
-- **cd88am：修复 `P2P_DEVICE` MAC 错配 + 单播槽位门控/Retry 去重/ch 6 保留/槽首 MIF（已构建打包，Not run on hardware）**：
+- **cd88am：修复 `P2P_DEVICE` MAC 错配 + 单播槽位门控/Retry 去重/ch 6 保留/槽首 MIF（2026-12-06 12:09 已上机，结果见下一条）**：
   - 完整五阶段设计方案已归档至 [`docs/superpowers/plans/2026-12-06-airdrop-unicast-and-coex-plan.md`](docs/superpowers/plans/2026-12-06-airdrop-unicast-and-coex-plan.md)（`d1f44fb`）。
   - `Ath12kWifi @ 49fc32d`：新增 `tools/patches/mac80211-awdl-p2p-device-macaddr.patch` 修补 `mac80211/iface.c` 采纳 `params->macaddr`（登记在 `tools/prepare-mac80211.py` 与 `out/mac80211/source.json`），`nw_awdl_bridge.c` 打印 `p2p up` 实际 MAC；先红后绿通过主机测试。
   - `Ath12kWifi @ 820e65a`：新增 `nw_awdl_proto_peer_ready_on_chan()`（6 ms 槽尾保护）与 `tx_slots` 就绪扫描（组播/对端在槽/320 ms 兜底，保同对端 FIFO，无忙等）；`nw_awdl_data_rx_hook()` 按 `(SA, TID, sc)` 对带 Retry 位的自收重复帧在解封前去重；Master 缺 ch 6 时保留 `slot 8 = ch 6`；有对端时槽首补发 MIF；零新增日志格式串。
   - `UniXNU-sheng @ c0759a4`：子模块指针。查重记在 issue 文档里：查过，没有。
   - 宿主机验证（当回合）：`test-awdl-proto` 795、`test-p2p-awdl` 742、`test-mainline-runtime`（`allocations=1686 frees=1686`）、`test-buffers`、`test-cfg80211-control`、`check-wifi-awdl-host` 1617、`check-ath12k-exports` 35/35、`check-log-formats` 119/119 全部 PASS。
-  - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88am-awdl-p2pmac-on.img`（`210,915,328` B，SHA-256 `43e47c5b5b90b3e1a08a45028c476c3a0264922cff10d9ff5e38ac336cc870e4`）；payload `payload.cd88am-awdl-p2pmac-on.img`（SHA-256 `289273e355bc72cb498f53115ad1df86219527248f7eb59eeb716b54a968896b`）；内核 `kernel.macho`（SHA-256 `fb9855709a28943f0876fc8dc397b1dcd8a032c68540c3d2b8887e7a984f8d5c`）。构建日志 `out/build-logs/cd88am-awdl-p2pmac.log`，exit 0，0 警告 0 错误；`mac80211_iface.o` 反汇编确认含 `params->macaddr` 补丁、内核含 `_nwk_nw_awdl_proto_peer_ready_on_chan` 与 `awdl: p2p up slot=%u mac=`；UEFI 内核 `472370e2…` 不变，`unixnu.toml` 启动参数（891/1000 B）与 `scripts/baselines/awdl-on.args` 逐字一致，ADT `chosen` 与 `cd88al-on` 一致，NativeMetal CDHash `ab6399…` 在 trustcache 内，`com.apple.kernel` 非代码 `__TEXT` 为 `1,935,958 B`（余量 **`9,642 B`**）；来源记录 `out/provenance/cd88am-awdl-p2pmac-on.json`；系统 DMG 已卸载。
-  - 上机要看（须用户当次同意 `fastboot boot`）：`awdl: p2p up` 打印真实 `awdl0` MAC（`72:5f:11:…`）；`ub sf=` 重传率从 92% 骤降；Mac `Cached:<72:5F:11…>` 首次出现 **`txOk > 0`**；双向 `ping6` 丢包骤降、`ud` NoACK 大幅减少、AirDrop `:8770` TCP 连通并试测双向传文件。若固件对 `P2P_DEVICE` 仍不回硬 ACK，则转入方案 Phase 2.1（非 Monitor 锚定 VDEV + `peer_create(00:25:00:FF:94:73)`）。
-- 平板当前：`cd88al-awdl-uctx-on`（`DAE7DCA5…`，Wi-Fi 已重连正常，抓取脚本已停，rxcfg 已随开关 Wi-Fi 清零）。
+  - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88am-awdl-p2pmac-on.img`（`210,915,328` B，SHA-256 `43e47c5b5b90b3e1a08a45028c476c3a0264922cff10d9ff5e38ac336cc870e4`）；payload `payload.cd88am-awdl-p2pmac-on.img`（SHA-256 `289273e355bc72cb498f53115ad1df86219527248f7eb59eeb716b54a968896b`）；内核 `kernel.macho`（SHA-256 `fb9855709a28943f0876fc8dc397b1dcd8a032c68540c3d2b8887e7a984f8d5c`）。构建日志 `out/build-logs/cd88am-awdl-p2pmac.log`，exit 0，0 警告 0 错误；`com.apple.kernel` 非代码 `__TEXT` 余量 `9,642 B`；来源记录 `out/provenance/cd88am-awdl-p2pmac-on.json`。
+- **cd88am 上机结果（2026-12-06 12:09，用户当次同意；槽位 a、`slot-retry-count:a = 7`、`3984 mV`，`bootsessionuuid = 17CE52F1…`；详见 issue 文档"cd88am 上机结果"一节）**：
+  - **重大突破：硬件 16 µs SIFS ACK、全 MTU TCP 传输与不断网 `en0 + awdl0` 共存一次全通**：
+    - `awdl: p2p up slot=1 mac=72:5f:11:e1:57:65` 生效（已与 `en0` MAC 分离）；
+    - 在 **`en0` 正常连着 Wi-Fi、`rxcfg=0`（未开 monitor vdev、未断网）** 状态下：
+      - 入站单播重传从 `cd88al` 的 95% 骤降至 0%–7.7%（`sf=0/0` → `1/0` → 128 KB TCP 压测后 `21/8` / 271 帧，且 8 帧重复被去重逻辑挡下）；
+      - Mac 内核 `Cached:<72:5F:11…>` 首次出现 **`txOk = 49 / 57`（单窗最高 `6/6 = 100%`）**、**`RxPkts = 35`**；
+      - 平板出站单播 100% 命中对端在槽（`txd=260/8/260`），`ud=206/38/9/0`（仅 3.5% NoACK；38 帧槽尾 discard 由突发灌满固件队列引起）；
+      - Mac ↔ 平板经 `awdl0` 双向 `ping6` 最低延迟 **`13.744 ms`**；带 `SO_RECV_ANYIF` 的双向 IPv6 TCP 满载 1500 B MTU **128 KB 随机二进制往返（256 KB）仅用 `2.0 s`，SHA-256 逐字节一致**；`en0` Wi-Fi 全程无断流（`md4 ri=1948/0`、0 stalls）。
+  - **随后暴露的休眠唤醒缺陷（根因六）**：平板休眠约 51 min 唤醒后，`awdl0` 永久停在 `status: inactive`，导致隔空投送只能看到平板自己；实测即使手动开关 Wi-Fi（`wifi: radio off/on applied`）也无法恢复。根因：`sheng_awdl_handle_sleep()` 清零 `st->power_on = 0u`，`sheng_awdl_handle_wake()` 未恢复 `power_on`，且 macOS `airportd` 的 `kPower(1)` 只发给 `en0` 不发给 `awdl0`。
+- **cd88an：修复休眠唤醒自愈 + `en0` 电源联动 + 6 帧 WMI TX 流控 + Apple `COUNTRY_CODE` 槽位（已构建打包，Not run on hardware）**：
+  - `Ath12kWifi @ caf0bfa`：`nw_awdl_bridge.c` 在硬件完成回调激活后将 WMI 离信道数据 TX 在途上限钳在 6 帧（含 80 ms 陈旧保护，完成回调释放槽位后立即重arm `tx_kick`），消除 TCP 突发导致的槽尾 `DISCARD`；先红后绿通过主机测试。
+  - `UniXNU-sheng @ be70ffe`：`WifiAwdlCore.h` 增加 `power_before_sleep`（防双次休眠回调覆盖），系统唤醒自动恢复 `power_on` 并同步硬件，显式关 Wi-Fi 保持关闭；`WifiNet.cpp` `kPower(0/1)` 经弱符号 `sheng_wifi_awdl_radio_power()` 联动 `WifiAwdl.cpp`；`sheng_awdl_country_defaults()` 对齐 Apple 槽位（`0/2/10 = 5 GHz`、`8 = ch 6`）；更新 `Ath12kWifi` 子模块至 `caf0bfa`。查重记在 issue 文档里：查过，没有。
+  - 宿主机验证（当回合）：`check-wifi-awdl-host` 1625 项（含双次休眠→唤醒自愈与显式关电源断言，`sleep-ack=0 ms`）、`check-ath12k-exports` 35/35、`check-log-formats` 119/119、`test-awdl-proto` 795、`test-p2p-awdl` 742、`test-mainline-runtime`（含 6 帧在途流控断言，`allocations=1767 frees=1767`）、`test-buffers`、`test-cfg80211-control` 全部 PASS。
+  - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88an-awdl-wake-on.img`（`210,915,328` B，SHA-256 `cc12838c81ab15d426226034666f04c2a374b6c7f8a48e3a6e810cc455381591`）；payload `payload.cd88an-awdl-wake-on.img`（SHA-256 `8e678fa7cfcb51cc8ff8c49f8d81d9b00703c7ccde6ecf21eaddf7227bf7a3e3`）；内核 `kernel.macho`（SHA-256 `df767d32d8cd07999d8472ea67695f71d2a8628af5d91598ddb30104d70815a0`）。构建日志 `out/build-logs/cd88an-awdl-wake.log`，exit 0，0 警告 0 错误；内核含 `_sheng_wifi_awdl_radio_power`；UEFI 内核 `472370e2…` 不变，启动参数与 `scripts/baselines/awdl-on.args` 逐字一致，NativeMetal CDHash `ab6399…` 在 trustcache 内，`com.apple.kernel` 非代码 `__TEXT` 为 `1,935,974 B`（余量 **`9,626 B`**）；来源记录 `out/provenance/cd88an-awdl-wake-on.json`；系统 DMG 已卸载。
+  - 上机要看（须用户当次同意 `fastboot boot`）：不断网（`rxcfg=0`）直接验证 Mac ↔ 平板（及 iPhone）隔空投送双向发现与传文件（1 MB / 大文件 SHA-256）、`ud discard` 骤降、以及息屏休眠唤醒后无需开关 Wi-Fi 直接恢复 `awdl0 active` 与隔空投送。
+- 平板当前：`cd88am-awdl-p2pmac-on`（`17CE52F1…`，因休眠触发根因六，`awdl0` 为 `inactive`，待征得同意启动 `cd88an`）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
