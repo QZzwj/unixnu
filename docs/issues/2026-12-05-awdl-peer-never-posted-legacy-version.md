@@ -411,7 +411,7 @@
 - **根因十（驱动侧 — `WifiAwdlCore.h:1065-1067` `0x02` `ServiceResponse` 白名单漏放行 macOS 27 Rapport 配对服务）**：
   - 实机平板 `wifip2pd` 日志显示持续注册 `_appsvcprepair._tcp.local`（TXT 103 B，约 265 B `0x02`）与 `_applicationservicepairing._tcp.local`（TXT 87 B，约 285 B `0x02`），但 `WifiAwdlCore.h` 此前仅允许 `airplay` / `raop` / `airdrop` 写入 `0x02` TLV，两项配对服务仅落入 `0x06` SSTH 哈希，拖慢 Mac 侧即时缓存与解析。合入后与 `_airdrop._tcp`（~124 B）及基础 MIF TLV（~287 B）合计 ~985 B < 1500 B，单帧 MIF 可完整容纳（超长时 `nw_awdl_proto.c` 亦支持 2048 B 轮转）。
 
-## 修复（cd88ar，已构建打包，Not run on hardware）
+## 修复（cd88ar，已上机，结果见下一节）
 
 - `UniXNU-sheng @ cdc323d`：
   - `package/WifiAwdlCore.h`：新增 `sheng_awdl_svc_allowed()`，采用 `__DATA_CONST` 常量表（`kAllow[][28] SHENG_AWDL_DC`）配合大小写无关 `sheng_awdl_contains_ci()` 匹配 `"airplay"`、`"raop"`、`"airdrop"`、`"appsvcprepair"`、`"applicationservicepairing"`（同步移出 3 个 `__TEXT,__cstring` 字面量，净节省 21 B `__TEXT`）；
@@ -420,6 +420,27 @@
 - 查重（2026-12-06）：`UniXNU-sheng` 与 `Ath12kWifi` `git log --all -S` 查 `appsvcprepair`、`applicationservicepairing`（仅本地 `d25457d`）；`gh search prs` 查 `UniXNU`（`appsvcprepair`、`service_tlvs`）、`CrossDarwin`（`awdl`）、`rponeawa`（`awdl`），无重复。查过，没有。
 - 宿主机验证（当回合）：8 套测试全量 PASS（`check-wifi-awdl-host` 1657 项 `sleep-ack=0 ms` + 静态不变式、`test-awdl-proto` 882 项 + cd88q 不变式、`test-p2p-awdl` 742 项、`test-mainline-runtime` `allocations=1893 frees=1893`、`test-buffers` `live DMA: 0`、`test-cfg80211-control`、`check-ath12k-exports` 35/35、`check-log-formats` 119/119）。
 - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ar-awdl-svc-on.img`（`210,915,328` B，SHA-256 `059163afead8b9edf7941f862e8831c808f2924954892b8ab490cc39760a0904`）；payload `payload.cd88ar-awdl-svc-on.img`（`209,715,200` B，SHA-256 `a8512244c3c12293c8f317a0115bd02a1175cb6732d3ebf66cbd01e9947151e0`）；内核 `kernel.macho`（`143,917,056` B，SHA-256 `08fa541d4631254922416f727a6fe7c24b9799501c8a1e5d446b8b99335c93b9`）；0 警告 0 错误，`__TEXT` 余量 `9,631 B`（较 `cd88aq` 节省 21 B），原生 `__DATA = 0x284000`，UEFI 内核 `472370e2…`（12 GiB）不变，启动参数与 `scripts/baselines/awdl-on.args` 逐字一致，NativeMetal CDHash `ab6399…` 在 trustcache 内；来源 `UniXNU/out/provenance/cd88ar-awdl-svc-on.json`；系统 DMG 已卸载。
+
+## cd88ar 上机结果（2026-12-06，启动会话 `A9F3BA49…`）
+
+- **根因十 100% 实机根治**：MacBook `dns-sd -i awdl0 -L` 直接解析出平板 `_applicationservicepairing._tcp` 与 `_appsvcprepair._tcp` 精确端口（`54140`/`54141`）及完整 TXT；息屏唤醒后 `awdl0` 自动恢复，非同 Apple ID 手机可见平板，**平板首次弹出真正的 macOS 27 AirDrop 6 位验证码通知**。
+- **锁定 4 处底层 `awdl0` 驱动缺陷**：
+  1. `ShengEthernet::outputPacket()` 将 `output()` 非零错误映射为 `kIOReturnOutputDropped (= 1)`，因未覆写 `createOutputQueue()`，`IONetworkInterface::if_output` 直接把 `1` 当 BSD `EPERM` 返回给 `sendmsg`，导致 10 次 `rapportd: sendmsg(fd, 1749 bytes) [1: Operation not permitted]` 与 6 次 `SSLV3_ALERT_BAD_RECORD_MAC`；
+  2. `NW_AWDL_TX_RING_SLOTS = 32` 被 16 路并发配对连接打满（`awdl0 Oerrs = 117 / 1004`）；
+  3. `nw_awdl_proto.c` 非 `0x04` 帧覆盖 `last_rx_ts_us`、同 Master 切换 `sync_addr` 触发 `parent_changed` 绕过最小延迟滤波、`delay_us` 允许高达 `100 ms` 且单帧负跳直接将 `aw_epoch_us` 拽早 70–100 ms，导致 `k[-1]=731 > k[0]=430`（提前 1 槽）与 `rs=594/85`、`dr=-70610/-99920/+181824`；
+  4. `nw_awdl_proto_note_tx_eth()` 未对持续 TCP 负载（TLS AppData / 动态端口 PAKE）与单播 UDP 负载（QUIC 短头）续期 5 GHz 升级，`NW_STA_ACTIVITY_THRESHOLD = 25`（100 pps）在轻载背景流量下误触发 `high_throughput`。
+
+## 修复（cd88as，已构建打包，Not run on hardware）
+
+- `Ath12kWifi @ e701754`：
+  - `include/nw_awdl_proto.h` & `src/nw_awdl_proto.c`：分离 `last_sync_*` 时间戳与单调 `sync_rx_seq`（仅 TLV `0x04` 推进）；同 Master `sync_addr` 切换走最小延迟滤波；`raw_delay_us > 8192 us` 钳位为 `0` 并统计 `last_sync_delay_us`/`max_sync_delay_us`/`sync_delay_clamped`；`diff < -1 AW` 需连续 2 帧确认；`nw_awdl_proto_note_tx_eth()` 对非空 IPv6 TCP 负载与单播 IPv6 UDP 负载续期 `escalate_until_ms`（0 负载 ACK 与非 mDNS 组播 UDP 保持不触发）；
+  - `src/nw_awdl_bridge.c`：`NW_AWDL_TX_RING_SLOTS` `32 → 128`、`NW_AWDL_DATA_RING_SLOTS` `32 → 64`、RX drain `16 → 32/step`、`awdl: al` 增加 `dl=%u/%u/%u`；
+  - `src/nw_mainline.c`：`NW_STA_ACTIVITY_THRESHOLD` `25 → 100`；
+  - `tests/{awdl_proto_test.c,mainline_runtime_test.c}`：新增全部 4 类缺陷的 TDD 回归用例（先红后绿）。
+- `UniXNU-sheng @ 6b07125`：`package/ShengEthernet.cpp` `outputPacket()` 透传 Darwin errno（未挂接返回 `ENOBUFS`），绝不返回 `kIOReturnOutputDropped (1 == EPERM)`；`package/tests/wifi_tx_host.cpp` 更新断言（先红后绿）；更新 `Ath12kWifi` 至 `e701754`。
+- 查重（2026-12-06）：`gh search prs` 查 `UniXNU` / `CrossDarwin` / `rponeawa` 的 `awdl` 与 `rapportd`，无重复（仅无关 `UniXNU#328`）。查过，没有。
+- 宿主机验证（当回合，9 套全 PASS）：`wifi_tx_host`（`SHENG_WIFI_ETHERNET=1` & `0`，ASan/UBSan）、`test-awdl-proto.py`（953 项 + freestanding 编译 + cd88q 不变式）、`test-mainline-runtime.py`（`allocations=1893 frees=1893` 零泄漏）、`test-p2p-awdl.py`（742 项）、`check-wifi-awdl-host.py`（1657 项 `sleep-ack=0 ms` + 静态不变式）、`check-wifi-rx.py`（`eth=1/0`）、`check-ath12k-exports.py`（35/35）、`check-log-formats.py`（119/119）。
+- 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88as-awdl-txsync-on.img`（`210,915,328` B，SHA-256 `ad2be8508957d9e5766065cf4ca7b123104a7b630c3321e21d81cdacbb1202d6`）；payload `payload.cd88as-awdl-txsync-on.img`（`209,715,200` B，SHA-256 `e75d5d18c85d947549cd26d8ec9d1bacf3ed36f8e3ed2faee3d6618f20fbe8da`）；内核 `kernel.macho`（`143,982,592` B，SHA-256 `aa56bca470aa9eab09c4f42358090e94c24cb7eae98c155e07315dfbc81834ae`）；0 警告 0 错误，`__TEXT` 余量 `10,163 B`，UEFI 内核 `472370e2…`（12 GiB）不变，启动参数与 `scripts/baselines/awdl-on.args` 逐字一致，NativeMetal CDHash `ab6399124fcfa57a8cebd5c60967ceee3f78eea0` 在 trustcache 内；来源 `UniXNU/out/provenance/cd88as-awdl-txsync-on.json`；系统 DMG 已卸载。
 
 ## 核对用的命令（Mac）
 
