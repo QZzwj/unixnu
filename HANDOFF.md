@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-06 16:0x
+更新时间：2026-12-06 17:0x
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -475,13 +475,25 @@
       - 平板出站单播 100% 命中对端在槽（`txd=260/8/260`），`ud=206/38/9/0`（仅 3.5% NoACK；38 帧槽尾 discard 由突发灌满固件队列引起）；
       - Mac ↔ 平板经 `awdl0` 双向 `ping6` 最低延迟 **`13.744 ms`**；带 `SO_RECV_ANYIF` 的双向 IPv6 TCP 满载 1500 B MTU **128 KB 随机二进制往返（256 KB）仅用 `2.0 s`，SHA-256 逐字节一致**；`en0` Wi-Fi 全程无断流（`md4 ri=1948/0`、0 stalls）。
   - **随后暴露的休眠唤醒缺陷（根因六）**：平板休眠约 51 min 唤醒后，`awdl0` 永久停在 `status: inactive`，导致隔空投送只能看到平板自己；实测即使手动开关 Wi-Fi（`wifi: radio off/on applied`）也无法恢复。根因：`sheng_awdl_handle_sleep()` 清零 `st->power_on = 0u`，`sheng_awdl_handle_wake()` 未恢复 `power_on`，且 macOS `airportd` 的 `kPower(1)` 只发给 `en0` 不发给 `awdl0`。
-- **cd88an：修复休眠唤醒自愈 + `en0` 电源联动 + 6 帧 WMI TX 流控 + Apple `COUNTRY_CODE` 槽位（已构建打包，Not run on hardware）**：
+- **cd88an：修复休眠唤醒自愈 + `en0` 电源联动 + 6 帧 WMI TX 流控 + Apple `COUNTRY_CODE` 槽位（2026-12-06 16:08 已上机，结果见下一条）**：
   - `Ath12kWifi @ caf0bfa`：`nw_awdl_bridge.c` 在硬件完成回调激活后将 WMI 离信道数据 TX 在途上限钳在 6 帧（含 80 ms 陈旧保护，完成回调释放槽位后立即重arm `tx_kick`），消除 TCP 突发导致的槽尾 `DISCARD`；先红后绿通过主机测试。
   - `UniXNU-sheng @ be70ffe`：`WifiAwdlCore.h` 增加 `power_before_sleep`（防双次休眠回调覆盖），系统唤醒自动恢复 `power_on` 并同步硬件，显式关 Wi-Fi 保持关闭；`WifiNet.cpp` `kPower(0/1)` 经弱符号 `sheng_wifi_awdl_radio_power()` 联动 `WifiAwdl.cpp`；`sheng_awdl_country_defaults()` 对齐 Apple 槽位（`0/2/10 = 5 GHz`、`8 = ch 6`）；更新 `Ath12kWifi` 子模块至 `caf0bfa`。查重记在 issue 文档里：查过，没有。
   - 宿主机验证（当回合）：`check-wifi-awdl-host` 1625 项（含双次休眠→唤醒自愈与显式关电源断言，`sleep-ack=0 ms`）、`check-ath12k-exports` 35/35、`check-log-formats` 119/119、`test-awdl-proto` 795、`test-p2p-awdl` 742、`test-mainline-runtime`（含 6 帧在途流控断言，`allocations=1767 frees=1767`）、`test-buffers`、`test-cfg80211-control` 全部 PASS。
   - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88an-awdl-wake-on.img`（`210,915,328` B，SHA-256 `cc12838c81ab15d426226034666f04c2a374b6c7f8a48e3a6e810cc455381591`）；payload `payload.cd88an-awdl-wake-on.img`（SHA-256 `8e678fa7cfcb51cc8ff8c49f8d81d9b00703c7ccde6ecf21eaddf7227bf7a3e3`）；内核 `kernel.macho`（SHA-256 `df767d32d8cd07999d8472ea67695f71d2a8628af5d91598ddb30104d70815a0`）。构建日志 `out/build-logs/cd88an-awdl-wake.log`，exit 0，0 警告 0 错误；内核含 `_sheng_wifi_awdl_radio_power`；UEFI 内核 `472370e2…` 不变，启动参数与 `scripts/baselines/awdl-on.args` 逐字一致，NativeMetal CDHash `ab6399…` 在 trustcache 内，`com.apple.kernel` 非代码 `__TEXT` 为 `1,935,974 B`（余量 **`9,626 B`**）；来源记录 `out/provenance/cd88an-awdl-wake-on.json`；系统 DMG 已卸载。
-  - 上机要看（须用户当次同意 `fastboot boot`）：不断网（`rxcfg=0`）直接验证 Mac ↔ 平板（及 iPhone）隔空投送双向发现与传文件（1 MB / 大文件 SHA-256）、`ud discard` 骤降、以及息屏休眠唤醒后无需开关 Wi-Fi 直接恢复 `awdl0 active` 与隔空投送。
-- 平板当前：`cd88am-awdl-p2pmac-on`（`17CE52F1…`，因休眠触发根因六，`awdl0` 为 `inactive`，待征得同意启动 `cd88an`）。
+- **cd88an 上机结果（2026-12-06 16:08–16:47，用户当次同意；槽位 a、`slot-retry-count:a = 7`、`4160 mV`，`bootsessionuuid = 3EE24897…`；详见 issue 文档"cd88an 上机结果"一节）**：
+  - **重大里程碑——真机访达隔空投送首次双向交互（`en0` 全程在线、`rxcfg=0` 无 monitor vdev）**：
+    - 平板访达隔空投送弹出本机 MacBook Air，点击发送后本机 MacBook Air 实机收到请求并弹出 macOS 27 的「Use AirDrop Code」（`User accepted AirDrop notification`、`txQ=12 / txOk=11 / RxPkts=10 / txNoAck=0`），平板随后弹出 6 位验证码输入框；应用层 `sharingd` / TLS / AirDrop Code 链路本身无阻塞。
+    - 配合临时 `rxcfg=0` 刷新完成双向 256 KB 随机二进制 TCP（共 512 KB）：连接 `732 ms`、Mac → 平板 `2.08 s`（`126 KB/s`）、双向 SHA-256 逐字节一致；Mac 内核 `Cached:<72:5F:11…>` 累计 **`txQ=2578, txOk=2449 (95.0%), txFail=5%, txNoAck=0, RxPkts=2196`**，`wifip2pd` 零解析报错。
+  - **锁定根因七（解释了 10 分钟 `dv` 冻结、AirDrop Code 转圈卡在 `No PIN info found in TXT record`，以及过去所有 `p=0` 后收不到帧的现象）**：
+    - WCN7850 在每次 ROC 扫频切换后会清掉 `HAL_RXDMA_BUF` 的 MO 过滤；`awdl_hw_set_rx_filter()` 缓存 `rx_filter_mode == mode`，一旦 `p=0` 或连续留在家信道（ch 44）使 `want_rx_mode` 停在 `1`，不再重发 `HTT_RX_RING_SELECTION_CFG`，`rxdma_err_dst_ring` 永久停止写入（`dv` 冻在 `660` 长达 10 分钟，而状态环 `ss` 涨到 `14,083`）。在 `cd88an` 实机上反复写 `rxcfg=0`（零 monitor vdev）1 秒内即解冻 `dv` 并拉回 4 个苹果对端（`p=4, is_master=0`，Mac 立即 `Posted peer presence`、`en0` 零卡顿 `md4 ri=404/0`）。
+  - **连带定位两项优化（7b/7c）**：(7b) 关联 ch 44 的苹果设备当 Master 时 `adopted_idle` 四槽全填 ch 44，丢掉中国区主信道 149 和 ch 6（Mac 出现 `no overlap slots`）；(7c) 6 帧 1500 B 在 6 Mbps 空口约 `13 ms` > `6 ms` 槽尾保护，256 KB 返程仍产生 `+38` 次槽尾 `DISCARD`。
+- **cd88ao：根治根因七（ROC 自动重下 HTT RX 过滤）+ 社交信道保底 + 3 帧/8 ms WMI TX 流控（已构建打包，Not run on hardware）**：
+  - `Ath12kWifi @ 944ace2`：`nw_awdl_bridge.c` 在 `nw_awdl_bridge_drain_scan_events()` 每次 `ev_foreign` 时失效 `rt->rx_filter_mode = -1`（同步 drain 后当拍重下），确保每次 ROC 就绪自动重发 `HTT_RX_RING_SELECTION_CFG`；`nw_awdl_proto.c` 在采纳 Master 信道序列时于 `adopted_active` / `adopted_idle` 始终保底法规 5 GHz 主信道（如 `CN`/`US` 的 ch 149）与 ch 6；收紧 `NW_AWDL_TX_INFLIGHT_CAP` 至 `3` 帧、`nw_awdl_proto_peer_ready_on_chan()` 槽尾保护至 `8 ms`；零新增日志串。查重记在 issue 文档里：查过，没有。
+  - `UniXNU-sheng @ ae5c87a`：更新 `Ath12kWifi` 子模块至 `944ace2`。
+  - 宿主机验证（当回合）：8 套测试全量 PASS（`test-awdl-proto` 805 项 + cd88q 不变式、`test-p2p-awdl` 742 项、`test-mainline-runtime` 含 `p=0` ROC 过滤重下与 3 帧流控断言 `allocations=1788 frees=1788`、`test-buffers`、`test-cfg80211-control`、`check-wifi-awdl-host` 1625 项 `sleep-ack=0 ms`、`check-ath12k-exports` 35/35、`check-log-formats` 119/119）。
+  - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ao-awdl-rxfresh-on.img`（`210,915,328` B，SHA-256 `98294c4261a1f32be5f6539de4e1027bc6f696f744bd28aeeced19d9aef486da`）；payload `payload.cd88ao-awdl-rxfresh-on.img`（SHA-256 `cde4464122f325da14e124f016745009b792e2353f56e5c8768048fa17e78a40`）；内核 `kernel.macho`（SHA-256 `76cf14ba63bf3581c12639d3567bbff1b95d2c49b75da272cd40536c665de309`）。构建日志 `out/build-logs/cd88ao-awdl-rxfresh-on-{kernel,payload}-build.log`，0 警告 0 错误；UEFI 内核 `472370e2…` 不变，启动参数（891 B）与 `scripts/baselines/awdl-on.args` 逐字一致，NativeMetal CDHash `ab6399…` 在 trustcache 内，`com.apple.kernel` 非代码 `__TEXT` 为 `1,935,974 B`（余量 **`9,626 B`**，0 B 增量）；来源记录 `out/provenance/cd88ao-awdl-rxfresh-on.json`；系统 DMG 已卸载。
+  - 上机要看（须用户当次同意 `fastboot boot`）：`p` 持续保活不掉 0、`dv` 不再冻结、不断网直接完成双向隔空投送传文件（AirDrop Code + 所有人模式，1 MB 及大文件 SHA-256）、`ud discard` 接近 0，以及息屏休眠唤醒自动恢复与 Wi-Fi 开关联动（T4）。
+- 平板当前：`cd88an-awdl-wake-on`（`3EE24897…`，在线运行中，待征得同意启动 `cd88ao`）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：

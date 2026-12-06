@@ -332,6 +332,31 @@
 - 宿主机验证（当回合）：8 套测试全量 PASS（`check-wifi-awdl-host` 1625 项 `sleep-ack=0 ms`、`test-mainline-runtime` `allocations=1767 frees=1767`、`test-awdl-proto` 795 项、`test-p2p-awdl` 742 项等）。
 - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88an-awdl-wake-on.img`（`210,915,328` B，SHA-256 `cc12838c81ab15d426226034666f04c2a374b6c7f8a48e3a6e810cc455381591`），0 警告 0 错误，`__TEXT` 余量 `9,626 B`，UEFI 内核 `472370e2…` 不变，启动参数与 `scripts/baselines/awdl-on.args` 一致，NativeMetal CDHash `ab6399…` 在 trustcache 内；来源 `UniXNU/out/provenance/cd88an-awdl-wake-on.json`。
 
+## cd88an 上机结果（2026-12-06 16:08–16:47，启动会话 `3EE24897…`）
+
+- **真机访达隔空投送首次完成双向交互（`en0` 全程在线、`rxcfg=0` 未开 monitor vdev）**：
+  - 平板访达隔空投送界面首次出现本机 MacBook Air；用户点击发送后，MacBook Air 实时收到请求并弹出 macOS 27「Use AirDrop Code」通知（`User accepted AirDrop notification`、`txQ=12, txOk=11, RxPkts=10, txNoAck=0`），平板随后弹出 6 位隔空投送验证码输入框。
+  - 输入验证码后转圈卡在 `No PIN info found in TXT record` / `Pin Pairing resolve callback -- no endpoints returned`——因为此时平板处于下述根因七的 `p=0` 失聪状态，收不到 Mac 更新后携带 PIN 信息的 MIF/TXT 广播。
+  - 配合临时 `rxcfg=0` 刷新完成双向 256 KB 随机二进制 TCP（512 KB 总量）：建连 `732 ms`、Mac → 平板 `2.08 s`（`126 KB/s`）、往返 SHA-256 逐字节一致；Mac 内核 `Cached:<72:5F:11…>` 累计 **`txQ=2578, txOk=2449 (95.0%), txFail=5%, txNoAck=0, RxPkts=2196`**，`wifip2pd` 零解析错误。
+- **根因七（WCN7850 ROC 扫频清掉 `HTT_RX_RING_SELECTION_CFG` MO 过滤）**：
+  - `t=109s` 起 `md2 dv=660`（`hp=tp=5280`）冻结长达 10 分钟，而状态环 `ss` 持续涨到 `14,083`；期间对端全部超时（`p=0`）后永久不再恢复。
+  - 对照实验：在 `rxcfg=0`（`monvdev=OFF`）下仅重发一次 `mode 1` 过滤命令（`sysctl -w kern.unixnu_awdl_rxcfg=0`），1.0 s 内 `dv` 立即解冻并收到苹果 PSF（`660 → 668`），随后在下一次 ROC 又冻住；连续 10 s 每 `0.5 s` 刷新一次后，4 个苹果对端瞬间全部恢复（`p=4, is_master=0`、`dv: 670 → 1356`、`a: +164`、`md4 ri=404/0`、`en0` 零卡顿），Mac 立即 `Posted peer presence`。
+  - 代码根因：`nw_awdl_bridge.c` 的 `awdl_hw_set_rx_filter()` 缓存 `rt->rx_filter_mode == mode`，当 `p=0` 或连续留在 `en0` 同信道（ch 44）使 `want_rx_mode` 保持 `1` 时不再重发 `HTT_RX_RING_SELECTION_CFG`，ROC 扫频清掉过滤后芯片即对 MO 动作帧永久失聪。
+- **连带定位（7b / 7c）**：
+  - 7b：附近关联 ch 44 的苹果设备当 Master 时，`nw_awdl_proto.c` 的 `adopted_idle` 四槽全填 ch 44，丢掉了中国区主信道 ch 149 和 ch 6，Mac 日志报 `no overlap slots`。
+  - 7c：`NW_AWDL_TX_INFLIGHT_CAP = 6` 在 6 Mbps 下 1500 B 突发约 `13 ms` > `6 ms` 槽尾保护，256 KB 回程仍有 `+38` 次 `DISCARD` 拖慢至 `29 s`。
+
+## 修复（cd88ao，已构建打包，Not run on hardware）
+
+- `Ath12kWifi @ 944ace2`：
+  - `nw_awdl_bridge.c`：在 `nw_awdl_bridge_drain_scan_events()` 每次 `ev_foreign` 置 `rt->rx_filter_mode = -1`（并在 `nw_roc_request()` 同步 drain 后立即重下），保证每次 ROC 就绪自动重发 `HTT_RX_RING_SELECTION_CFG`，彻底消除 `p=0` / 同信道失聪（零 monitor vdev、零新增日志串）；
+  - `nw_awdl_proto.c`：采纳 Master 信道序列时在 `adopted_active` / `adopted_idle` 始终保底法规 5 GHz 主信道（如 `CN`/`US` 的 ch 149）与 ch 6；
+  - 收紧 `NW_AWDL_TX_INFLIGHT_CAP` 至 `3` 帧、`nw_awdl_proto_peer_ready_on_chan()` 槽尾保护至 `8 ms`。
+- `UniXNU-sheng @ ae5c87a`：更新 `Ath12kWifi` 至 `944ace2`。
+- 查重（2026-12-06）：`git log --all -S` 查 `rx_filter_mode = -1`、`NW_AWDL_TX_INFLIGHT_CAP`、`NW_AWDL_TX_MIN_REMAIN_MS`，`gh search prs --owner UniXNU` 查 `rx_filter_mode`、`rxdma_ring_sel_config`、`adopted_idle`，无重复。查过，没有。
+- 宿主机验证（当回合）：8 套测试全量 PASS（`test-awdl-proto` 805 项 + cd88q 不变式、`test-p2p-awdl` 742 项、`test-mainline-runtime` `allocations=1788 frees=1788`、`test-buffers`、`test-cfg80211-control`、`check-wifi-awdl-host` 1625 项 `sleep-ack=0 ms`、`check-ath12k-exports` 35/35、`check-log-formats` 119/119）。
+- 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ao-awdl-rxfresh-on.img`（`210,915,328` B，SHA-256 `98294c4261a1f32be5f6539de4e1027bc6f696f744bd28aeeced19d9aef486da`），0 警告 0 错误，`__TEXT` 余量 `9,626 B`（0 B 增量），UEFI 内核 `472370e2…` 不变，启动参数（891 B）与 `scripts/baselines/awdl-on.args` 逐字一致，NativeMetal CDHash `ab6399…` 在 trustcache 内；来源 `UniXNU/out/provenance/cd88ao-awdl-rxfresh-on.json`。
+
 ## 核对用的命令（Mac）
 
 zsh 有一个内建的 `log`，要写全路径 `/usr/bin/log`。
