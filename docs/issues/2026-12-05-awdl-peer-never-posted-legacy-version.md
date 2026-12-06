@@ -357,6 +357,28 @@
 - 宿主机验证（当回合）：8 套测试全量 PASS（`test-awdl-proto` 805 项 + cd88q 不变式、`test-p2p-awdl` 742 项、`test-mainline-runtime` `allocations=1788 frees=1788`、`test-buffers`、`test-cfg80211-control`、`check-wifi-awdl-host` 1625 项 `sleep-ack=0 ms`、`check-ath12k-exports` 35/35、`check-log-formats` 119/119）。
 - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ao-awdl-rxfresh-on.img`（`210,915,328` B，SHA-256 `98294c4261a1f32be5f6539de4e1027bc6f696f744bd28aeeced19d9aef486da`），0 警告 0 错误，`__TEXT` 余量 `9,626 B`（0 B 增量），UEFI 内核 `472370e2…` 不变，启动参数（891 B）与 `scripts/baselines/awdl-on.args` 逐字一致，NativeMetal CDHash `ab6399…` 在 trustcache 内；来源 `UniXNU/out/provenance/cd88ao-awdl-rxfresh-on.json`。
 
+## cd88ao 上机结果（2026-12-06 17:04–17:41，启动会话 `ACA0F856…`）
+
+- **根因七 100% 实机根治，MacBook 访达首次发现平板（`en0` 866.7 Mbps 全程在线、`rxcfg=0` 零 monitor vdev）**：
+  - 连续运行 37 分钟期间，`md2 dv` 持续增至 `2,181+`（再未冻结），苹果动作帧 `a = 1,202+`，对端长期维持 `p = 3..4`，平板 `wifip2pd` 累计 `received=4615 dropped=0`，`en0` 零卡顿（`md4 ri=642/0`），`ub sf=4/0`（0 重复帧）。
+  - 本机 MacBook 访达隔空投送首次发现平板（`"MacBook Pro"`），双端 `wifip2pd` 均完成 `_airdrop._tcp.local` PTR+SRV+TXT `resolve ready`；在 MacBook 点击平板后成功弹出「AirDrop Code Required」对话框。
+- **根因八（CN 社交信道误纳 AP 家信道 ch 44，引发 `no overlap slots` / 1 秒 `Posted Peer Absence` 抖动与验证码推送丢包）**：
+  - 在 `CN` 地区，Apple AWDL 社交信道仅含 **ch 6 与 ch 149**（`(6/149/149)`），不含 ch 44；因当前 Wi-Fi AP 在 ch 44，附近当选 Master 的苹果设备在其 `infra(44)` 槽位中通告了 ch 44（类似 Mac 的 `[44 0 149 0 0 0 0 0 6 0 149 0 0 0 0 0]`）。
+  - `nw_awdl_proto.c` 原逻辑用非分国别的 `nw_awdl_is_social_channel(5220)` 判断，导致：① 第 1 帧将 `preferred_5g_freq_mhz` 覆写为 `5220`（`ch 44`）；② 第 2 帧起 `nw_awdl_proto_master_channel()` 返回 `44`（Mac 侧报 `CC:44`），使 `cd88ao` 的 ch 149 保底失效；③ `idle_chanseq` 按 `{0, 4, 8, 12}` 仅在槽 12 放置 `149`（与 Mac 的槽 `2, 10` 零交汇）；④ 因 `home_freq_mhz == 5220` 时离信道间隔为 `0 ms`，**90% 的 ROC 消耗在 ch 44（`c=18/773/68`）**。
+  - 结果：Mac 每帧打印 `no overlap slots with [ 72:5F:11:E1:57:65 ]`、每 `1.000 s` 报 `Posted Peer Absence` 并清空 `awdl0` QUIC 路径（`current_path_event: 3`），在槽 `2, 8, 10` 上 `txFailOther` 丢弃了全部 Mac → 平板 AirDrop Code 推送包，同时平板因 90% 时间停在 ch 44 而未在访达列出 MacBook。
+  - 期间 `UURemote` 持有 `PreventUserIdleSystemSleep`，T4（休眠唤醒与 Wi-Fi 开关联动）尚未实测。
+
+## 修复（cd88ap，已构建打包，Not run on hardware）
+
+- `Ath12kWifi @ 6a51d36`：
+  - `nw_awdl_proto.c`：新增 `country_primary_5g_channel()`（始终按国家码返回法规 5 GHz 主信道，不受 `preferred_5g_freq_mhz` 污染）与 `is_country_social_channel()`（`CN` 仅允许 `6/149`、`EU/JP` 仅允许 `6/44`、`US/CA/XX` 允许 `6/44/149`）；
+  - `nw_awdl_proto_recompute_election()` 严格以 `is_country_social_channel()` 过滤 Master `chanseq`（彻底剔除 CN 下的 `infra(44)`），构造 `idle_chanseq` 时优先采纳 Apple 规范发现槽位 `{0, 2, 8, 10}` 并保底 `slot 8 = ch 6`（4 槽已满时替换非规范槽位）与 `slots 0/2/10 = reg_5g`；零新增日志格式串；
+  - `tests/awdl_proto_test.c`：新增 2 帧 `mix44`（`infra(44)` 混 `2/4/10/12=149` 且无 ch 6）与 `all44` CN 回归测试（验证 `master_channel == 149`、零 ch 44 且 `0/2/10=149, 8=6`，先红后绿），更新 `cn_dense` 空闲槽断言对齐 `{0, 2, 8, 10}`。
+- `UniXNU-sheng @ d384088`：更新 `Ath12kWifi` 至 `6a51d36`。
+- 查重（2026-12-06）：`git log --all -S 'is_country_social_channel'`、`gh search prs --owner UniXNU 'country social channel'`，无重复。查过，没有。
+- 宿主机验证（当回合）：8 套测试全量 PASS（`test-awdl-proto` 882 项 + cd88q 不变式、`test-p2p-awdl` 742 项、`test-mainline-runtime` `allocations=1788 frees=1788`、`test-buffers`、`test-cfg80211-control`、`check-wifi-awdl-host` 1625 项 `sleep-ack=0 ms`、`check-ath12k-exports` 35/35、`check-log-formats` 119/119）。
+- 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ap-awdl-cnsocial-on.img`（`210,915,328` B，SHA-256 `a0fbf9363b93b9f2e9fd547dbfe2f3aed2160d52c0fa3e98a7a62ccaae5ba019`）；payload `payload.cd88ap-awdl-cnsocial-on.img`（SHA-256 `82c964758104b436ef4bbf843c109952751664add85e98fa4fd4804338a67d32`）；内核 `kernel.macho`（SHA-256 `b51b89572c8a735e69c2f63da3732b822ea3a42c28ac62c3f15221ec09c66e65`）；0 警告 0 错误，`__TEXT` 余量 `9,610 B`，UEFI 内核 `472370e2…` 不变，启动参数与 `scripts/baselines/awdl-on.args` 逐字一致，NativeMetal CDHash `ab6399…` 在 trustcache 内；来源 `UniXNU/out/provenance/cd88ap-awdl-cnsocial-on.json`。
+
 ## 核对用的命令（Mac）
 
 zsh 有一个内建的 `log`，要写全路径 `/usr/bin/log`。

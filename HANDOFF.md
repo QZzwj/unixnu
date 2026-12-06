@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-06 17:0x
+更新时间：2026-12-06 17:5x
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -487,13 +487,27 @@
   - **锁定根因七（解释了 10 分钟 `dv` 冻结、AirDrop Code 转圈卡在 `No PIN info found in TXT record`，以及过去所有 `p=0` 后收不到帧的现象）**：
     - WCN7850 在每次 ROC 扫频切换后会清掉 `HAL_RXDMA_BUF` 的 MO 过滤；`awdl_hw_set_rx_filter()` 缓存 `rx_filter_mode == mode`，一旦 `p=0` 或连续留在家信道（ch 44）使 `want_rx_mode` 停在 `1`，不再重发 `HTT_RX_RING_SELECTION_CFG`，`rxdma_err_dst_ring` 永久停止写入（`dv` 冻在 `660` 长达 10 分钟，而状态环 `ss` 涨到 `14,083`）。在 `cd88an` 实机上反复写 `rxcfg=0`（零 monitor vdev）1 秒内即解冻 `dv` 并拉回 4 个苹果对端（`p=4, is_master=0`，Mac 立即 `Posted peer presence`、`en0` 零卡顿 `md4 ri=404/0`）。
   - **连带定位两项优化（7b/7c）**：(7b) 关联 ch 44 的苹果设备当 Master 时 `adopted_idle` 四槽全填 ch 44，丢掉中国区主信道 149 和 ch 6（Mac 出现 `no overlap slots`）；(7c) 6 帧 1500 B 在 6 Mbps 空口约 `13 ms` > `6 ms` 槽尾保护，256 KB 返程仍产生 `+38` 次槽尾 `DISCARD`。
-- **cd88ao：根治根因七（ROC 自动重下 HTT RX 过滤）+ 社交信道保底 + 3 帧/8 ms WMI TX 流控（已构建打包，Not run on hardware）**：
+- **cd88ao：根治根因七（ROC 自动重下 HTT RX 过滤）+ 社交信道保底 + 3 帧/8 ms WMI TX 流控（2026-12-06 17:04 已上机，结果见下一条）**：
   - `Ath12kWifi @ 944ace2`：`nw_awdl_bridge.c` 在 `nw_awdl_bridge_drain_scan_events()` 每次 `ev_foreign` 时失效 `rt->rx_filter_mode = -1`（同步 drain 后当拍重下），确保每次 ROC 就绪自动重发 `HTT_RX_RING_SELECTION_CFG`；`nw_awdl_proto.c` 在采纳 Master 信道序列时于 `adopted_active` / `adopted_idle` 始终保底法规 5 GHz 主信道（如 `CN`/`US` 的 ch 149）与 ch 6；收紧 `NW_AWDL_TX_INFLIGHT_CAP` 至 `3` 帧、`nw_awdl_proto_peer_ready_on_chan()` 槽尾保护至 `8 ms`；零新增日志串。查重记在 issue 文档里：查过，没有。
   - `UniXNU-sheng @ ae5c87a`：更新 `Ath12kWifi` 子模块至 `944ace2`。
   - 宿主机验证（当回合）：8 套测试全量 PASS（`test-awdl-proto` 805 项 + cd88q 不变式、`test-p2p-awdl` 742 项、`test-mainline-runtime` 含 `p=0` ROC 过滤重下与 3 帧流控断言 `allocations=1788 frees=1788`、`test-buffers`、`test-cfg80211-control`、`check-wifi-awdl-host` 1625 项 `sleep-ack=0 ms`、`check-ath12k-exports` 35/35、`check-log-formats` 119/119）。
   - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ao-awdl-rxfresh-on.img`（`210,915,328` B，SHA-256 `98294c4261a1f32be5f6539de4e1027bc6f696f744bd28aeeced19d9aef486da`）；payload `payload.cd88ao-awdl-rxfresh-on.img`（SHA-256 `cde4464122f325da14e124f016745009b792e2353f56e5c8768048fa17e78a40`）；内核 `kernel.macho`（SHA-256 `76cf14ba63bf3581c12639d3567bbff1b95d2c49b75da272cd40536c665de309`）。构建日志 `out/build-logs/cd88ao-awdl-rxfresh-on-{kernel,payload}-build.log`，0 警告 0 错误；UEFI 内核 `472370e2…` 不变，启动参数（891 B）与 `scripts/baselines/awdl-on.args` 逐字一致，NativeMetal CDHash `ab6399…` 在 trustcache 内，`com.apple.kernel` 非代码 `__TEXT` 为 `1,935,974 B`（余量 **`9,626 B`**，0 B 增量）；来源记录 `out/provenance/cd88ao-awdl-rxfresh-on.json`；系统 DMG 已卸载。
-  - 上机要看（须用户当次同意 `fastboot boot`）：`p` 持续保活不掉 0、`dv` 不再冻结、不断网直接完成双向隔空投送传文件（AirDrop Code + 所有人模式，1 MB 及大文件 SHA-256）、`ud discard` 接近 0，以及息屏休眠唤醒自动恢复与 Wi-Fi 开关联动（T4）。
-- 平板当前：`cd88an-awdl-wake-on`（`3EE24897…`，在线运行中，待征得同意启动 `cd88ao`）。
+- **cd88ao 上机结果（2026-12-06 17:04–17:41，用户当次同意，`bootsessionuuid = ACA0F856…`；详见 issue 文档"cd88ao 上机结果"一节）**：
+  - **根因七 100% 实机根治 + 重大里程碑——MacBook 访达首次发现平板并弹出 AirDrop 验证码框（`en0` 866.7 Mbps 全程在线、`rxcfg=0` 零 monitor vdev）**：
+    - 连续运行 37 分钟，`md2 dv` 持续涨至 `2,181+`（全程零冻结），苹果动作帧 `a = 1,202+`，对端长期维持 `p = 3..4`，平板 `wifip2pd` 累计 `received=4615 dropped=0`，`en0` 零卡顿（`md4 ri=642/0`），`ub sf=4/0`（0 重复帧）；
+    - 本机 MacBook 访达隔空投送首次稳定发现平板（`"MacBook Pro"`），双端 `wifip2pd` 均完成 `_airdrop._tcp.local` PTR+SRV+TXT `resolve ready`；在 MacBook 点击平板图标后成功弹出「AirDrop Code Required」。
+  - **锁定根因八（CN 社交信道误把 AP 家信道 ch 44 当作 AWDL 社交信道，导致 Mac `no overlap slots` / 每 1 秒 `Posted Peer Absence` 抖动、平板看不到 MacBook、AirDrop 验证码推送发不到平板）**：
+    - 在 `CN` 地区，Apple AWDL 社交信道只有 **ch 6 与 ch 149**（`(6/149/149)`），不含 ch 44；但当前 Wi-Fi AP 在 ch 44，附近当选 Master 的苹果设备在其 `infra(44)` 槽位里通告了 ch 44。
+    - `nw_awdl_proto.c` 此前把 ch 44 判定为全局社交信道，导致：① 第 1 帧把 `preferred_5g_freq_mhz` 覆写为 `5220`（`ch 44`），第 2 帧起 `nw_awdl_proto_master_channel()` 返回 `44`（Mac 日志报 `CC:44`），令 ch 149 保底失效；② `idle_chanseq` 沿用 `{0, 4, 8, 12}` 仅在槽 12 放 `149`，与 Mac 的 `[44 0 149 ... 6 0 149 ...]` 在槽 `2/10` 零交汇；③ 因家信道即 ch 44（ROC 间隔 0 ms），**90% 的 ROC 浪费在 ch 44（`c=18/773/68`）**。
+    - 后果：Mac 每帧报 `no overlap slots`、每 `1.000 s` 触发 `Posted Peer Absence` 清掉 `awdl0` QUIC 路径，且在槽 `2, 8, 10` 上 `txFailOther` 丢弃了全部 AirDrop Code 推送包。
+    - 注：本次 37 分钟期间 `UURemote` 持有 `PreventUserIdleSystemSleep`，**T4（休眠唤醒自愈 + Wi-Fi 开关）尚未实测**，留待 `cd88ap` 一并验证。
+- **cd88ap：根治根因八（国家感知 AWDL 社交信道过滤 + Apple 规范发现槽位 `0/2/8/10` 对齐）（已构建打包，Not run on hardware）**：
+  - `Ath12kWifi @ 6a51d36`：`nw_awdl_proto.c` 新增 `country_primary_5g_channel()`（不受 `preferred_5g_freq_mhz` 污染）与 `is_country_social_channel()`（`CN` 仅 `6/149`、`EU/JP` 仅 `6/44`、`US/CA/XX` `6/44/149`）；`nw_awdl_proto_recompute_election()` 严格按国家社交信道过滤 Master `chanseq`（彻底丢弃 CN 下的 `infra(44)`），`idle_chanseq` 优先按 Apple 规范发现槽位 `{0, 2, 8, 10}` 构造并保底 `slot 8 = ch 6`（必要时替换非规范槽位）与 `slots 0/2/10 = 149`；`tests/awdl_proto_test.c` 新增多帧 `mix44`（`infra(44)` 混 `2/4/10/12=149` 无 ch 6）与 `all44` CN 回归测试（先红后绿）。查重记在 issue 文档里：查过，没有。
+  - `UniXNU-sheng @ d384088`：更新 `Ath12kWifi` 子模块至 `6a51d36`。
+  - 宿主机验证（当回合）：8 套测试全量 PASS（`test-awdl-proto` 882 项 + cd88q 不变式、`test-p2p-awdl` 742 项、`test-mainline-runtime` `allocations=1788 frees=1788`、`test-buffers`、`test-cfg80211-control`、`check-wifi-awdl-host` 1625 项 `sleep-ack=0 ms`、`check-ath12k-exports` 35/35、`check-log-formats` 119/119）。
+  - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ap-awdl-cnsocial-on.img`（`210,915,328` B，SHA-256 `a0fbf9363b93b9f2e9fd547dbfe2f3aed2160d52c0fa3e98a7a62ccaae5ba019`）；payload `payload.cd88ap-awdl-cnsocial-on.img`（SHA-256 `82c964758104b436ef4bbf843c109952751664add85e98fa4fd4804338a67d32`）；内核 `kernel.macho`（SHA-256 `b51b89572c8a735e69c2f63da3732b822ea3a42c28ac62c3f15221ec09c66e65`）。构建日志 `out/build-logs/cd88ap-awdl-cnsocial-on-{kernel,payload}-build.log`，0 警告 0 错误；UEFI 内核 `472370e2…` 不变，启动参数与 `scripts/baselines/awdl-on.args` 逐字一致，NativeMetal CDHash `ab6399…` 在 trustcache 内，`com.apple.kernel` 非代码 `__TEXT` 为 `1,935,990 B`（余量 **`9,610 B`**）；来源记录 `out/provenance/cd88ap-awdl-cnsocial-on.json`；系统 DMG 已卸载。
+  - 上机要看（须用户当次同意 `fastboot boot`）：Mac 日志 `CC:149`（零 `CC:44`）、零 `no overlap slots`、零 1 秒 `Posted Peer Absence` 抖动、平板 `c44 == 0`（全部 ROC 落在 ch 149 与 ch 6）、`dv` 持续增长、`en0` 零卡顿；双向访达隔空投送互相可见并完整完成收发文件（AirDrop Code 弹窗拉起并验证通过 + 所有人模式，SHA-256 校验）；以及 T4（息屏休眠 ~20 s 唤醒自动恢复 + Wi-Fi 开关联动）。
+- 平板当前：`cd88ao-awdl-rxfresh-on`（`ACA0F856…`，在线运行中，待征得同意启动 `cd88ap`）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
