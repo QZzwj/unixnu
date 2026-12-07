@@ -1131,48 +1131,135 @@ def run_live_smoke(args: argparse.Namespace) -> int:
                 return 1
             print(f"  KD_PROCESS_CKC OK! ckc_len={len(ckc_bytes)} decrypt_sid={dec_sid}")
 
-            print("[6/6] Decrypting fMP4 samples via KD_DECRYPT_BATCH (src -> dst, flags=1) and verifying PCM via afconvert...", flush=True)
+            print("[6/6] Decrypting fMP4 samples via KD_DECRYPT_BATCH and verifying PCM via afconvert...", flush=True)
             raw_samples = [s["data"] for s in seg_parsed["samples"]]
-            print(f"  sample[0] len={len(raw_samples[0])} enc[:24]={raw_samples[0][:24].hex()}", flush=True)
+            # Print non-sensitive container/header diagnostics (esds + first few sample headers)
+            for btype, _p, ds, pe in iter_boxes(init_bytes):
+                if btype == b"moov":
+                    idx_esds = init_bytes.find(b"esds", ds, pe)
+                    if idx_esds >= 4:
+                        esds_sz = struct.unpack_from(">I", init_bytes, idx_esds - 4)[0]
+                        print(f"  esds ({esds_sz}B): {init_bytes[idx_esds + 4 : idx_esds - 4 + esds_sz].hex()}", flush=True)
+            for si in range(min(10, len(raw_samples))):
+                if si < 3 or len(raw_samples[si]) > 32:
+                    print(f"  raw sample[{si}] len={len(raw_samples[si])} hex[:24]={raw_samples[si][:24].hex()}", flush=True)
+                    if si >= 3:
+                        break
+
+            # Quick single-sample flags bit probe (powers of 2 + small ints)
+            accepted_flags: list[int] = []
+            probe_s = raw_samples[0]
+            for fcand in [0, 1, 2, 3, 4, 5, 6, 7, 8, 16, 32, 64, 128, 256, 512, 1024]:
+                st_p, body_p = cli.kd_decrypt_sample(dec_sid, fcand, probe_s)
+                if st_p == ST_OK:
+                    accepted_flags.append(fcand)
+                else:
+                    rc_p = struct.unpack("<i", body_p)[0] if len(body_p) == 4 else st_p
+                    if rc_p != -42650:
+                        print(f"  probe flags={fcand}: rc={rc_p}", flush=True)
+            print(f"  accepted flags on sample[0]: {accepted_flags}", flush=True)
+
+            # Check whether src[0..15] is ignored clear leader or used as IV for src[16..]
+            if 1 in accepted_flags:
+                st_a, out_a = cli.kd_decrypt_sample(dec_sid, 1, (b"\x00" * 16) + probe_s)
+                st_b, out_b = cli.kd_decrypt_sample(dec_sid, 1, (b"\xff" * 16) + probe_s)
+                if st_a == ST_OK and st_b == ST_OK:
+                    da, db = out_a[16:32], out_b[16:32]
+                    xor_ab = bytes(x ^ y for x, y in zip(da, db))
+                    print(f"  prepend16 probe: out(00)[16:32]={da.hex()} out(ff)[16:32]={db.hex()} xor={xor_ab.hex()}", flush=True)
 
             total_sample_bytes = sum(len(d) for d in raw_samples)
-            chosen_flags: int | None = None
+            chosen_mode: str | None = None
             clear_samples: list[bytes] = []
-            for flags in (1, 2, 4, 0):
+
+            # Candidate modes for each accepted flag:
+            # 1) direct: pass sample directly (16B clear leader handled by KD)
+            # 2) prepend16_zero: prepend 16 zero bytes so KD decrypts from byte 0 of sample (CKC IV)
+            # 3) concat_direct / concat_prepend16: decrypt entire mdat as one buffer
+            mode_specs: list[tuple[str, int, str]] = []
+            for f in (accepted_flags or [1]):
+                mode_specs.append((f"f{f}_direct", f, "direct"))
+                mode_specs.append((f"f{f}_prepend16", f, "prepend16"))
+                mode_specs.append((f"f{f}_concat_direct", f, "concat_direct"))
+                mode_specs.append((f"f{f}_concat_prepend16", f, "concat_prepend16"))
+
+            clear_init = rewrite_init_clear(init_bytes, init_info["orig_format"] or b"mp4a")
+            for mname, flags, kind in mode_specs:
                 t0 = time.monotonic()
-                st_b, dec_list, err_b = cli.kd_decrypt_batch(dec_sid, flags, raw_samples)
+                if kind == "direct":
+                    st_b, dec_list, err_b = cli.kd_decrypt_batch(dec_sid, flags, raw_samples)
+                elif kind == "prepend16":
+                    # Only prepend16 for samples >= 16 bytes (samples < 16 bytes cannot hold a full AES block)
+                    padded = [((b"\x00" * 16) + s) if len(s) >= 16 else s for s in raw_samples]
+                    st_b, dec_padded, err_b = cli.kd_decrypt_batch(dec_sid, flags, padded)
+                    dec_list = [d[16:] if len(s) >= 16 else d for d, s in zip(dec_padded, raw_samples)] if st_b == ST_OK else []
+                elif kind == "concat_direct":
+                    blob = b"".join(raw_samples)
+                    st_b, dec_blob = cli.kd_decrypt_sample(dec_sid, flags, blob)
+                    err_b = dec_blob
+                    dec_list = []
+                    if st_b == ST_OK:
+                        off = 0
+                        for s in raw_samples:
+                            dec_list.append(dec_blob[off : off + len(s)])
+                            off += len(s)
+                else:  # concat_prepend16
+                    blob = (b"\x00" * 16) + b"".join(raw_samples)
+                    st_b, dec_blob = cli.kd_decrypt_sample(dec_sid, flags, blob)
+                    err_b = dec_blob
+                    dec_list = []
+                    if st_b == ST_OK:
+                        dec_blob = dec_blob[16:]
+                        off = 0
+                        for s in raw_samples:
+                            dec_list.append(dec_blob[off : off + len(s)])
+                            off += len(s)
                 dt_ms = (time.monotonic() - t0) * 1000.0
                 if st_b != ST_OK:
-                    rc, idx = struct.unpack("<iI", err_b) if len(err_b) == 8 else (st_b, 0)
-                    print(f"  [flags={flags}] KD_DECRYPT_BATCH failed rc={rc} at sample {idx}", flush=True)
+                    rc = struct.unpack("<i", err_b[:4])[0] if len(err_b) >= 4 else st_b
+                    print(f"  [{mname}] decrypt failed rc={rc}", flush=True)
                     continue
                 mbps = (total_sample_bytes / (1024 * 1024)) / max(dt_ms / 1000.0, 1e-6)
-                clear_init = rewrite_init_clear(init_bytes, init_info["orig_format"] or b"mp4a")
                 clear_seg = rewrite_media_segment_clear(seg0_bytes, seg_parsed, dec_list)
-                m4a_path = base / f"gate0_flags_{flags}.m4a"
-                wav_path = base / f"gate0_flags_{flags}.wav"
+                m4a_path = base / f"gate0_{mname}.m4a"
+                wav_path = base / f"gate0_{mname}.wav"
                 m4a_path.write_bytes(clear_init + clear_seg)
+                first_big = next((i for i, s in enumerate(dec_list) if i > 0 and len(s) > 32), 0)
                 try:
                     stats = verify_clear_m4a_with_afconvert(m4a_path, wav_path)
-                    print(f"  [flags={flags}] ({dt_ms:.1f} ms, {mbps:.1f} MiB/s) sample0[:24]={dec_list[0][:24].hex()} decoded PCM: {stats}", flush=True)
+                    print(
+                        f"  [{mname}] ({dt_ms:.1f} ms, {mbps:.1f} MiB/s) s0[:16]={dec_list[0][:16].hex()} "
+                        f"s{first_big}[:16]={dec_list[first_big][:16].hex()} decoded PCM: {stats}",
+                        flush=True,
+                    )
                     if stats["frames"] > 0 and stats["peak_i16"] > 0:
-                        chosen_flags = flags
+                        chosen_mode = mname
                         clear_samples = dec_list
                         if args.save_preview:
                             Path(args.save_preview).write_bytes(clear_init + clear_seg)
                             print(f"  Saved preview .m4a to {args.save_preview}", flush=True)
                         break
                 except subprocess.CalledProcessError as ce:
-                    print(f"  [flags={flags}] ({dt_ms:.1f} ms) sample0[:24]={dec_list[0][:24].hex()} afconvert failed: {ce.stderr.strip()[:160]}", flush=True)
+                    af_out = ""
+                    try:
+                        af_out = subprocess.check_output(["afinfo", str(m4a_path)], text=True, stderr=subprocess.STDOUT)
+                        af_out = " | ".join(l.strip() for l in af_out.splitlines() if "Data format:" in l or "estimated duration:" in l)
+                    except Exception:
+                        pass
+                    print(
+                        f"  [{mname}] ({dt_ms:.1f} ms) s0[:16]={dec_list[0][:16].hex()} s{first_big}[:16]={dec_list[first_big][:16].hex()} "
+                        f"afinfo=[{af_out}] afconvert failed: {ce.stderr.strip()[:120]}",
+                        flush=True,
+                    )
 
             cli.call(OP_KD_DESTROY_DECRYPT, session_id=dec_sid)
             cli.call(OP_KD_DESTROY_EXCHANGE, session_id=ex_sid_ok)
             cli.call(OP_KD_DESTROY_MOVIE_ID, session_id=mid_sid)
 
-            if chosen_flags is None or not clear_samples:
-                print("FAIL: could not decode valid non-silent PCM with any flags value", file=sys.stderr)
+            if chosen_mode is None or not clear_samples:
+                print("FAIL: could not decode valid non-silent PCM with any mode", file=sys.stderr)
                 return 1
-            print(f"PASS: Gate 0 END-TO-END FairPlay Streaming decryption SUCCEEDED (flags={chosen_flags}, samples={len(clear_samples)})!")
+            print(f"PASS: Gate 0 END-TO-END FairPlay Streaming decryption SUCCEEDED (mode={chosen_mode}, samples={len(clear_samples)})!")
             return 0
         finally:
             proc.terminate()
