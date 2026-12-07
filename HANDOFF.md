@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-08 00:04
+更新时间：2026-12-08 01:24
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,47 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0-cd88ba. `Music.app` FairPlay `-7101` 修复 + Adreno 740 `SINGLE_SAMPLE` 芯片感知默认 + AIR 预编译种子缓存对齐 + 测试镜像 `cd88ba-music-seed-on` 离线审计 PASS（2026-12-08 01:24；Not run on hardware）
+
+- **实机故障根因定位（`cd88az-mc120-music-on` 上机现象）**：
+  1. **`Music.app` Phase B FairPlay KSM 失败（`ICError Code=-7101`: `"Missing certificate URL or key server URL"`）及失败后 20 s 进度条/歌词弹跳**：
+     - `MusicFairPlayController.mm` 中 `resolveFpsCertUrl()` 在 `req.certUrl` 非空时提前返回（导致 `cachedBagKsmUrl` 保持空），且在 `req.storeRequestContext == nil` 时跳过 `ICURLBagProvider` 查询；而在 macOS 27.3 实机上 `ICURLBag` 同时提供 `fps-cert` 与 `fps-request`（`https://play-edge.itunes.apple.com/WebObjects/MZPlayLocal.woa/wa/fpsRequest`）。
+     - 当 FairPlay 处于 `state=error` 时，`MusicBridge.mm` 的 `bufferHoldStep()` 未立即释放 `bufferHold`，继续长达 20 s 将静默 WAV 回拉至 `targetStart` 造成歌词反复弹跳，并错误打印 `"EME engine reports another track"`。
+  2. **0% AIR 预编译种子缓存命中（`seed=0`）引起登录黑屏（~20 s `WindowServer` 卡顿）与会话恢复缓慢**：
+     - 上游 `NativeMetal` PR #69 在 `NativeAdrenoMetalV2.mm` 中默认返回 `MTLArgumentBuffersTier2`（恒置 `NM_AIR_FLAG_TIER2_ARGBUF`）并将 `nm_v2_single_sample_enabled()` 全局翻转为 `NO`，但未同步更新离线预编译器 `cpp/air-to-nir/tools/nm_air_precompile.cpp`（仍默认 `TIER2_ARGBUF=false`、`SINGLE_SAMPLE=true`）。
+     - 导致打包进 `Contents/Resources/air-cache` 的 308 个 `.nmir3` 缓存键与运行时请求全数失配（`seed=0`），各进程被迫现场冷编 shader（`WindowServer` 280 个、`iconservicesagent` 255 个、`Notes` 75 个）。
+  3. **Adreno 740 恢复 `Notes` 瞬态异常渲染**：
+     - PR #69 为 OPD2404 / Adreno 750 将 `nm_v2_single_sample_enabled()` 全局改为 `NO`，使 Adreno 740（`0x43050a01`）桌面与 WebKit.GPU（`Notes`）走入未充分验证的原生 2x/4x MSAA GMEM（`msaa_gmem=13`），偏离 A740 已验证稳定的单采样默认路径。
+- **已合入本地的修复提交（零 AI 署名；保留 Widevine 回退）**：
+  - **`UniXNU`（`main @ 4f87c5293580ca262f0b1517100967b7e8983b3d`）**：`fix(music-bridge): resolve FairPlay KSM URL from ICURLBag and release buffer hold on error`（改动 `scripts/music-bridge/{MusicFairPlayController.mm,MusicBridge.mm}` 与 `tests/macos/test_music_bridge.py`；保留 `MusicEmeController` / Widevine 回退）：
+    - 新增共享 `resolveStoreRequestContext(req)`（优先 `req.storeRequestContext`，为空时回退 `[[ICStoreRequestContext alloc] initWithIdentity:[ICUserIdentity activeAccount]]`，全链路 selector + `@try/@catch` 保护）与 `populateFpsBagUrlsIfNeeded(req, myGen)`，只要 `certUrl` 或 `ksmUrl` 任一缺失即查 `ICURLBagProvider`（`fps-cert` / `fps-request`）；
+    - 新增最终兜底 `kDefaultAppleFpsKsmUrl = "https://play-edge.itunes.apple.com/WebObjects/MZPlayLocal.woa/wa/fpsRequest"`，保证 Path 2 `[kdReq setCertificateURL:]` 与 `[kdReq setKeyServerURL:]` 恒为非空 `NSURL`；补齐 KSM 失败 `domain`/`code`/`NSDebugDescription`/`NSUnderlyingError` 及 URL host/存在性日志；
+    - `MusicBridge.mm` 在后端报 `state == "error"` 时立即释放 `bufferHold`，并将重发日志修正为动态区分 `FairPlay` / `EME`。
+  - **`NativeMetal`（`local/integration-20261202-2077 @ 185f18d4df4d9c11e138055fb1b59cc089aedf0b`）**：`fix(objc,air-to-nir): make single-sample default chip-aware and align precompile AIR flags`（改动 `objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm`、`cpp/air-to-nir/tools/nm_air_precompile.cpp`、`objc/NativeAdrenoMetalV2/tests/nmv2_objc_runtime_test.mm`）：
+    - `nm_v2_single_sample_enabled(uint32_t chipId)` 与 `nm_v2_effective_sample_count()` 改为芯片感知：显式非空 `NATIVE_METAL_SINGLE_SAMPLE` 优先（`"0"` → `NO`，否则 `YES`），未设置时 A740（`0x43050a01`）/未知芯片默认 `YES`，A750（`0x43051401`）默认 `NO`，并同步全部 8 处调用点；
+    - 运行时 `nm_v2_air_compile_flags()` 与 `nm_air_precompile.cpp` `precompile_default_flags()` 均默认启用 `TIER2_ARGBUF`（支持 `NATIVE_METAL_TIER2_ARGBUF=0/1` 覆盖）与相同芯片感知 `SINGLE_SAMPLE`，确保 A740 默认 `NmAirCompileRequest.flags` 逐位一致（`0x303` VS/CS、`0x323` FS：`ALLOW_FP16 | BINDLESS | SINGLE_SAMPLE | TIER2_ARGBUF | FS_DESC_SET_1`），A750 默认 `0x203` / `0x223`；零 C++ `try`/`catch`/`throw`、零 `@synchronized`。
+  - **`UniXNU/scripts/build-native-metal-plugin.py` 缓存失效核验**：第 460/467–471 行 `compiler_hash` 已包含 `cpp/air-to-nir/tools/nm_air_precompile.cpp`，载荷构建自动淘汰旧包 `d0050b26…` 并重新预编译新种子包 `air-cache-969b0e50927e6d63.tar.gz`（零需额外改动）。
+- **主机单测结果（全部 PASS；Not run on hardware）**：
+  - `UniXNU`：`python3 -m unittest UniXNU/tests/macos/test_music_bridge.py UniXNU/tests/macos/test_corefp_helper.py UniXNU/tests/macos/test_ids_compat.py -v` **15/15 OK**（含 ASan/UBSan `ICURLBagProvider` / `-7101` / `bufferHoldStep` 回归及 `arm64e` 4K 签名打包校验）；`python3 UniXNU/scripts/test-runtime-inputs.py` **7/7 OK**；
+  - `NativeMetal`：`python3 NativeMetal/tools/verify_schemas.py` **PASS**；`cargo test --manifest-path NativeMetal/Cargo.toml -p backend-xnu-adreno -p metal-plan --lib` **PASS**（20 + 46）；`tools/run_objc_tests.py` 定向用例（含 `test_chip_aware_single_sample_and_air_flags`、`test_r7_single_sample_and_staging_pool`、`test_argument_encoder`、`test_r5`、`test_iosurface` 等）全部 **PASS**；真 macOS metallib 端到端 `nm_air_precompile` ↔ `nm_air_cache_load` 8 组标志位组合验证全部 HIT/MISS 准确。
+- **测试启动镜像 `cd88ba-music-seed-on` 已构建并通过全量离线审计（2026-12-08 01:24；Not run on hardware）**：
+  - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ba-music-seed-on.img`（`210,907,136` B，SHA-256 **`500a337b23a8a2f1556963182c548c4bf5e3066771b023827cc04e5490b482e4`**，`v4`，UEFI kernel `1,185,465` B SHA-256 `e8c690a19beefe64a09f11e636be65fcdf4b59122b2f8472f5c70c00cdf1a1dc`，`signature 0`）；
+  - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88ba-music-seed-on.img`（`209,715,200` B，SHA-256 **`7c4b888303125153d2c9af03ec272dbe2869d693844dbf2209b72ad0a7ad6a60`**；只读基线 `payload.cd88ba-music-seed-on-base.img` SHA-256 `0fdf2a28173deed096d27a75a1e6e49b4ae3fbde2257c299d28b79a0ab47b2d5`）；
+  - **XNU 内核（直接复用 `cd88az` 未重编）**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/kernel/kernel.macho`（`143,933,440` B，未封签 SHA-256 `42b84b36f2063deb7d55426f0c485f991cc04c32f24c28621aadc4784348eaa4`，载荷内封签后 SHA-256 `4d49697f55ab3a740e1ad202a92888b6e2029321e0e00d7d2e8bace46e912d3b`）；
+  - **构建日志与溯源**：`UniXNU/out/build-logs/cd88ba-music-seed-on-payload-build.log`（`exit=0`）；`UniXNU/out/provenance/cd88ba-music-seed-on{,-images}.json`；
+  - **离线审计 ALL PASS**：
+    - `bootimg-contents.py` PASS（ramdisk 与 `payload.cd88ba-music-seed-on.img` 逐字节一致）；
+    - `unixnu.toml`：`[ui].theme="oc-like"`，`args`（`890 B`，配置行 `899 B <= 994 B`，含 `audio=4` 与 `awdl=1`，无 `audio=12`）与 `scripts/baselines/awdl-on.args` **逐字节一致**；
+    - `kernel.macho.trustcache` 通过 `valid_like_the_loader` 结构校验（`451,820` B，SHA-256 `ece88af249f807e7ee772025dddfc3cd051cdd33743b8dde66889aaf3dacc74e`，4 个 v2 模块 `[18568, 144, 87, 22]`，18,818 条唯一 hash，严格升序）；
+    - `NGPUADD2`（`412` 项，`17,663,536` B，SHA-256 `414f4f97c4537ad5b515c1463ddd53ffbc1cdf3100ced23d37b934401579aa6a`）全部 **22/22 Mach-O `codesign --verify --strict` PASS 且 22/22 命中 `trustcache`（`missing=0`）**：
+      - `NativeAdrenoMetal`：`driver_rev=185f18d4df4d`，`cdhash=86ffc3059795c361a3836ad39863b8ae9b459cd5`，`signed_executable_sha256=39897ec5fa2e3a640048d8c3b1545f7b2dc65af6305fa64b89506ab030ed6969`（与 `bundle-receipt.json` 严格一致，`cxx_objc_personality_imports=0`、`objc_sync_imports=0`、`objc_msgsend_stubs=0`）；
+      - `air-cache` 预编译种子：`308/308` 个 `.nmir3`（`magic=0x43414d4e`、`fmt=11`、`cabi=5`、`chip=0x43050a01`，全部头+载荷 SHA-256 校验通过），与新包 `air-cache-969b0e50927e6d63.tar.gz`（`air_cache_tar_sha256=e7689d28f570cb9d94b7cb5b2fd12b6d9c78946074376aa3dfc6b9cafa316823`，较旧 `d0050b26…` 已更新且 `key_overlap=0`）逐字节一致；
+      - `lib/libunixnu_music_bridge.dylib`：`cdhash=29e782c9c2c7f76f24f680b2f0f94f2469dd4243`（二进制核验含 `setITunesStoreRequest:`、`play-edge.itunes.apple.com`、`fps-request`、`fps-cert`，零 `setIsITunesStoreRequest:`）；
+      - `bin/unixnu-corefp-helper`：`cdhash=7efdb99905143ccf75bd8fef31dead198ffcfe87`；
+      - `bin/sheng-session-restorer`：`cdhash=203d1df3e321e0212fee0a8dbde67fa068c07247`；
+    - OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载（`mount | grep -i unixnu-os` 为空）。
+- **下一步**：待用户让平板进入 fastboot 并明确同意后，执行 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88ba-music-seed-on.img` 上机验证：① `Music.app` Phase B FairPlay 成功解析 `fps-request` 并完成 CKC 换取与原生出声（不再触发 `-7101` 或 20 s 歌词弹跳）；② 登录后 AIR 预编译种子缓存命中（`seed > 0`），消除 ~20 s `WindowServer` 黑屏冷编停顿；③ Adreno 740 恢复默认单采样后 `Notes` 恢复渲染正常。
 
 ### 0-mc120. 上游 CPU/GPU MC120（R1–R12）PR 合入 + `Music.app` Phase B 闪退修复 + `audio=4` 基线更新 + 测试镜像 `cd88az-mc120-music-on` 离线审计 PASS（2026-12-08 00:04；Not run on hardware）
 
