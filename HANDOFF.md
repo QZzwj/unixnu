@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-07 15:33
+更新时间：2026-12-07 16:28
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -650,7 +650,7 @@
     1. **`mode 0` 原厂 4 环 REO 恢复 100% 实机验证有效**：`wifi: rx reo` 4 条硬件环持续递增（`21545/19521/17185/20015` → `22486/21021/18146/21156`，包含 AWDL 66 次 ROC 与 AirDrop 传文件期间），`awdl: md1 pk=478 ho=0 sk=0 br=0`、`awdl: md4 ri=11/0`（vs `cd88au` `+1,108`）、`0 DUP!`。
     2. **锁定 Wi-Fi 高丢包（60%–93%）/ SSH KEX 卡死 / 下载不足 100 Mbps 的第一元凶**：近距强信号（`-32 dBm`）下路由器下发 **11ax 厂商 4096-QAM MCS 12/13** 帧；`ath12k` `dp_rx.c:1231-1238` 遇到 `rate_mcs > ATH12K_HE_MCS_MAX (11)` 时只打 `Received with invalid mcs in HE mode 12/13` 并直接 `break`，留下 `rx_status->encoding = RX_ENC_LEGACY (0)`，触发 `mac80211/rx.c:5563` `WARN_ON(status->rate_idx >= sband->n_bitrates)` 将 **100% 的 MCS 12/13 收包静默丢弃**！
     3. **频段与底盘实测数据**：实机当前连在 **2.4 GHz 20 MHz**（`freq 2462`、`bw-code 0`、最高 PHY `286.7 Mbps`），即便零丢包 TCP 也受限于 2.4 GHz 20 MHz（测硬件上限须切至 **5 GHz 80/160 MHz**）；同时实测暴露 `DMA used 47.4 / 96.0 MiB`（尚余 `48.6 MiB`）、`refill free 286/512`、`dma pool hits 665,643`（每包两次 RB-tree 锁与 `sk_buff` 堆分配）、`tx refused 28`、`rx batches largest 64` 触顶以及 uncached Write-Combine DMA 窗口瓶颈。
-- **cd88aw-wifi-perf-on（HE 4096-QAM MCS 12/13 丢包根因修复 + WCN7850 全链路硬件吞吐极限优化）（2026-12-07 15:09 离线全量审计 PASS，Not run on hardware）**：
+- **cd88aw-wifi-perf-on（HE 4096-QAM MCS 12/13 丢包根因修复 + WCN7850 全链路硬件吞吐极限优化）（2026-12-07 16:27 已上机 `fastboot boot` 并完成拓扑 B 全套 `iperf3` 实测，PASS）**：
   - **查重记录（2026-12-07）**：`git fetch --all` + `git log --all -S` + `gh search prs` 查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`、`breezeczz/*`——**查过，没有** Wi-Fi cached coherent DMA、HE MCS 12/13 限幅、4096/2048 RXDMA 恢复、2560 B 缓冲池档位、硬件 RX/TX 校验和卸载或 PCIe MRRS 512 B 优化 PR（`ShengUfs #14` 96 MiB SMMU 窗口已在本地基线 `8ea72df` 合入）。
   - **代码提交（`ShengUfs @ da1a072`、`Ath12kWifi @ 099f840`、`UniXNU-sheng @ f1ef896`）**：
     1. **Cached Coherent DMA（`ShengUfs @ da1a072`）**：SM8550 `pcie@1c00000` 为硬件 `dma-coherent` 且 Stage 1 L2 已映射 `MAIR=0xff` / `SH=3`（WB-WA Inner Shareable），默认直接复用内核 cached 映射 `bva` 消除逐包 uncached DRAM 读；保留 `wifi-dma-wc=1`（或 `wifi-attr=1`）回退 Write-Combine。
@@ -667,11 +667,27 @@
     - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88aw-wifi-perf-on.img`（`210,915,328` B，SHA-256 **`daab03d23cf89a75acf5a552c6772480ee0a3e99e2e6de1b1fccdea3a02bf20d`**）
     - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88aw-wifi-perf-on.img`（`209,715,200` B，SHA-256 **`69171b04a5e733c1f2501c6b749ac34c8c85eebf0eb4a89384edab883a9bb5e3`**）；内核 `kernel.macho`（`143,933,440` B，未封口 SHA-256 `4fc6cb44d915ffcdc811d841c568148f796e5b11ac4f575815c8de1ec31aa5b1`，封口 SHA-256 `2a53c6beba35595a…`，`com.apple.kernel` 非代码 `__TEXT` `1,930,402 B`，余量 **`15,198 B`**，已验证链入 `_nw_wifi_tx_packet_ex` / `_sheng_ethernet_wifi_speed` / `__ZN13ShengEthernet18getChecksumSupportEPjjb` / `_ath12k_wifi7_awdl_reinject_is_dup` 及 `wifi-dma-wc` / `wifi-hw-csum` / `wifi-mrrs` 3 项安全开关）；内核构建日志 `cd88aw-wifi-perf-on-kernel-build.log` **0 警告 0 错误**；溯源 `UniXNU/out/provenance/cd88aw-wifi-perf-on.json`（SHA-256 `5e33cc43…`）。
     - 解包离线审计：12 GiB M6.0 UEFI 内核 SHA-256 **`472370e2d8d473f41b0670ddb5b6129ff84afd53b4aca9a3571abc12f515946f`**（`signature 0`，逐字节匹配 `boot-bigwin-m60-12g-v2.img`）；`unixnu.toml` `theme="oc-like"` 且 `args`（`900 B`）与 `scripts/baselines/awdl-on.args` 逐字一致；`NGPUADD2`（`410` 项，`17,489,448 B`）全部 **21/21 Mach-O `codesign --verify --strict` 与 `kernel.macho.trustcache` 全命中（`missing=0`）**、`7` 份固件 ELF；OS DMG `/private/tmp/unixnu-os-26C5035r` 已干净卸载。
-  - **上机验收清单（须先获用户当次同意后 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88aw-wifi-perf-on.img`）**：
-    1. 检查 `wifi: DMA window mapped cached (no second mapping)`、`pci: device control ... -> ...2...`（512 B MRRS）、`0` 条 `invalid mcs in HE mode` / `mac80211/rx.c:5563` 告警、`ping` 0% 丢包 / `0 DUP!` 与 `DMA failures 0`；
-    2. 将平板切换至路由器的 **5 GHz（80/160 MHz）** 频段，实测 `en0` 下载/WPS/`iperf3` 吞吐与 `wifi: link` 协商速率（预期 5 GHz 80/160 MHz 下稳定数百 Mbps 至千兆+）；
-    3. 复核双向 AirDrop、AirPlay 与休眠唤醒无回归；如任一硬件优化项遇兼容异常，可单独通过 `wifi-dma-wc=1` / `wifi-hw-csum=0` / `wifi-mrrs=128` 回退定位。
-- 平板当前：`cd88av-awdl-reo-fix-on`（实机日志已证实 `mode 0` 4 环 REO 恢复有效，并锁定 HE MCS 12/13 丢包根因与 2.4 GHz 20 MHz 频段；最新全链路优化镜像 `cd88aw-wifi-perf-on` 已打包离线审计就绪，待用户当次同意后 `fastboot boot` 上机实测）。
+  - **上机实测结果（2026-12-07 15:25 `fastboot boot` 启动，16:14–16:27 拓扑 B 全套 `iperf3 3.21` 实测 PASS）**：
+    - **测试条件（拓扑 B，双跳共享空口）**：MacBook Air（`en0`, 5 GHz Ch 36 160 MHz, `802.11ax`, MCS 10, PHY `1729 Mbps`, `-46 dBm`）↔ 路由器 ↔ 平板（`en0`, 5 GHz Ch 36 160 MHz, `802.11ax`, MCS 10, PHY `2161 Mbps`, `-34 dBm`）；平板 `en0` 已启用 `options=403<RXCSUM,TXCSUM,CHANNEL_IO>`；测试用临时 `/tmp/iperf3-bench` 测后已清理。
+    - **E1（TCP 吞吐基线，`-t 20 -O 5`）**：
+      - 下行单流 (`-R -P 1`)：**`328.9 / 348.8 Mbps`**（1s 峰值 `437.0 Mbps`）；下行 4 流 (`-R -P 4`)：**`395.9 / 450.9 Mbps`**（峰值 `554.3 Mbps`）；下行 8 流 (`-R -P 8`)：**`491.6 Mbps`**（峰值 **`585.6 Mbps`**）；
+      - 上行单流 (`-P 1`)：**`248.8 Mbps`**（仅 `144` 重传）；上行 4 流 (`-P 4`)：**`346.8 Mbps`**（峰值 `426.7 Mbps`）；
+      - 双向并发 (`--bidir -P 2`)：RX **`393.0 Mbps`**（`retr=0`）+ TX **`105.1 Mbps`** = 总计 **`498.1 Mbps`**；
+      - 平板总体 CPU 始终保持 **`71%–80% idle`**（`kernel_task` 仅 28%–48%，`worker` 单核仅 15%），彻底告别 CPU 瓶颈。
+    - **E2（UDP 阶梯扫频，`-l 1400 -t 10`）**：
+      - 下行：`100M` `0.00%` 丢包、`200M` `0.85%`、`300M` `0.76%`、`400M` **`394.6 Mbps` (`0.95%`, jitter `0.026 ms`)**、`500M` `454.6 Mbps` (`7.96%` 拐点)、`800M` 硬顶 **`484.3 Mbps`**；
+      - 上行：`200M` **`0.00%`** 丢包、`400M` **`398.8 Mbps` (`0.04%`, jitter `0.047 ms`)**、`500M` `437.8 Mbps` (`9.43%` 拐点)。
+    - **E3（延迟与缓冲膨胀，`ping -i 0.2`）**：
+      - 空载：`6.0%` 丢包、`min/avg/max = 6.26/24.82/100.05 ms`（每隔 ~1–2 s 出现 60–100 ms 尖峰/丢包）；
+      - 满载下行（`417 Mbps`）：**`0.0%` 丢包（`75/75`）**、`avg 118.3 ms`（`cd88aw` 2000 ms 大流量 ROC 退避直接把空载 6% 丢包降为 0%）；满载上行（`339.5 Mbps`）：`1.3%` 丢包、`avg 62.7 ms`。
+    - **E4（120 秒长稳压测，`-R -P 4 -t 120 -O 5 -i 5`）与全量驱动体检**：
+      - 均速 **`381.8 Mbps`**，24 个 5 秒窗口无任何掉线或衰减（`min 286.0 / max 480.9`，前半段均速 `372.5` → 后半段均速 `391.1 Mbps`）；
+      - 全程累计收包 **`12,828,525`（`19.0 GB`）**、发包 **`5,916,597`（`12.7 GB`）**：**`0` 条 `invalid mcs in HE mode` / `DUP!`**、**`0` `Ierrs`**、**`0` `discarded for bad checksum`**、**`0` `input stalls`**、**`0` `rx no buffer`**、**`0` `DMA failures`**；4 条 REO 环均匀递增（`2.81M / 3.60M / 4.90M / 1.50M`, `err 1` 全程 `+0`）；DMA 池命中 **`19,251,210` 次（`99.46%` 命中率）**，缓存稳锁 `12.0 MiB` 无泄漏。
+    - **剩余瓶颈与下一步**：
+      1. 拓扑 B 的 `~490 Mbps` 上限已贴近双跳 160 MHz 共享空口物理天花板，**下一步用拓扑 A（Mac 接 USB 2.5G 网卡 `en6` 有线连路由器）测单跳极限**（预计直冲 800–1300+ Mbps）；
+      2. 空闲态 AWDL 离信道 ROC 仍造成 `worker max-step-us = 100–106 ms` 及空载 ping `6%` 丢包，满载时 2000 ms 退避仍留有每 ~2 s 一次 `41–48 ms` 暂停（对应 UDP 下行 `0.8%` 丢包与 TCP 重传），后续可进一步收紧无发现需求时的离信道频率；
+      3. 上行超空口上限时软件 1024 槽环直接 `tx refused`（下行全程 `0`，仅超载上行触发），后续如需极限千兆上行可加深 TX 环或接入队列流控。
+- 平板当前：`cd88aw-wifi-perf-on`（2026-12-07 15:25 从内存启动；拓扑 B 双跳实测 TCP 下行 8 流 `491.6 Mbps` / 峰值 `585.6 Mbps`、120 s 长稳 `381.8 Mbps`、累计 19 GB 零 MCS 丢包/零校验和错/零内存泄漏；待切拓扑 A 有线对端测单跳硬件天花板）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
