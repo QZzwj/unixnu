@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-07 21:00
+更新时间：2026-12-07 21:33
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,7 +14,7 @@
 
 ## 当前状态与最近里程碑
 
-### 0-new. Apple Music Phase B 原生 FairPlay 流媒体（`libCoreLSKD.so` + `AVSampleBufferAudioRenderer`）：Gate 0 真 KSM 端到端解码 PASS + Phase 2 已合入 `UniXNU`（2026-12-07 20:50；Host 全量 PASS，尚未打新启动镜像 / Not run on hardware）
+### 0-new. Apple Music Phase B 原生 FairPlay 流媒体（`libCoreLSKD.so` + `AVSampleBufferAudioRenderer`）：Gate 0 真 KSM 端到端解码 PASS + Phase 2 已合入 `UniXNU` + 测试镜像 `cd88ay-music-fairplay-on` 离线审计 PASS（2026-12-07 21:33；Not run on hardware）
 
 - **查重记录（2026-12-07）**：`UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`、`LLM-Docs` 均无 Phase B / `libCoreLSKD.so` Apple Music FairPlay Streaming 实现——**查过，没有**。
 - **架构与设计计划**：[`docs/superpowers/plans/2026-12-07-apple-music-phase-b-fairplay-streaming.md`](docs/superpowers/plans/2026-12-07-apple-music-phase-b-fairplay-streaming.md)。
@@ -32,7 +32,11 @@
   - `python3 -m unittest UniXNU/tests/macos/test_music_bridge.py UniXNU/tests/macos/test_corefp_helper.py UniXNU/tests/macos/test_ids_compat.py -v`：**14/14 OK**（含 ASan/UBSan 下的 M3U8/fMP4 AAC+ALAC 解析、双后端切换、Mock KSM+CoreFP 端到端与零会话泄漏验证、`arm64e` + pure-`arm64` 打包、真 `.so` 测试）；
   - `python3 UniXNU/scripts/test-runtime-inputs.py`：**7/7 OK**；
   - 二进制合规：`libunixnu_music_bridge.dylib`（`arm64e`，0 `__mod_init_func`，4K 签名 CDHash `8c0b4c40965b4e7bd7b67d069d267f9c2ade4ecb`）；`unixnu-corefp-helper`（pure `arm64` 0 PAC，`allow-jit`，4K 签名 CDHash `7efdb99905143ccf75bd8fef31dead198ffcfe87`）。
-- **下一步**：征得用户同意后，用 `./unixnu --os macos-27 build payload` 打出含新版 `NGPUADD2`（带新 CDHash 写入 `trustcache`）的测试启动镜像并 `fastboot boot` 上机实测 `Music.app` 原生 FairPlay 播放（以及确认 `~/Library/Logs/UniXNU/music-fairplay.log` 日志和 `Lossless ALAC`）。
+- **测试启动镜像 `cd88ay-music-fairplay-on` 已构建并通过完整离线审计（2026-12-07 21:32，Not run on hardware）**：
+  - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ay-music-fairplay-on.img`（`210,915,328` B，SHA-256 **`0c81f1a6a9234ed8653189fd5b17056e09e06fcb53992aec26eea0c8d6520a85`**）；
+  - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88ay-music-fairplay-on.img`（`209,715,200` B，SHA-256 **`4ae5257bad34cf365355110637afbf3b719e52fe32dff5949d69e95621fe22f9`**；基线 `payload.cd88ay-music-fairplay-base.img` SHA-256 `47cff6ca…`）；复用已验证 `cd88ax` 内核（`143,933,440` B，`com.apple.kernel` 非代码 `__TEXT` 余量 `15,198 B`）与 12 GiB M6.0 UEFI 内核（SHA-256 `472370e2d8d473f41b0670ddb5b6129ff84afd53b4aca9a3571abc12f515946f`，`signature 0`）；构建日志 `UniXNU/out/build-logs/cd88ay-music-fairplay-on-payload-build.log` 退出码 `0`；溯源 `UniXNU/out/provenance/cd88ay-music-fairplay-on{,-images}.json`；
+  - 离线审计 ALL PASS：`bootimg-contents.py` PASS；`unixnu.toml` `theme="oc-like"` 且 `args`（`900 B`）与 `scripts/baselines/awdl-on.args` 逐字一致；`NGPUADD2`（`412` 项，`17,603,928 B`，含 `7` 份固件 ELF）全部 **22/22 Mach-O `codesign --verify --strict` PASS 且 `kernel.macho.trustcache` 22/22 全命中（`missing=0`）**，明确包含新版 `libunixnu_music_bridge.dylib`（`arm64e`, `8c0b4c40…`）、`unixnu-corefp-helper`（`arm64`, `7efdb999…`）、`sheng-session-restorer`（`arm64e`, `203d1df3…`）与 `NativeAdrenoMetal`（`arm64e`, `37ad140d…`）；OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载。
+- **下一步**：等待用户明确同意后用 `fastboot boot` 从内存启动 `boot-v4-payload.bigwin-cd88ay-music-fairplay-on.img` 上机实测 `Music.app` 原生 FairPlay 播放（以及确认 `~/Library/Logs/UniXNU/music-fairplay.log` 日志、Lossless ALAC 与 Phase 2 系统级有序会话恢复）。
 
 ### 0. 开机有序会话恢复（壁纸优先 + 轻量优先 1→2→3 串行前台恢复）：Phase 1 实机两轮 PASS + Phase 2 已合入 `UniXNU` `NGPUADD2` 镜像构建（2026-12-07 18:12）
 
