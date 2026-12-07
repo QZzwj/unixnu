@@ -151,10 +151,6 @@ NATIVE_METAL_DIR="$PWD/../NativeMetal" ./unixnu build kernel payload \
 
 ## 赞赏支持
 
-<p align="center">
-  如果本项目或回馈上游的 PR 对你有所帮助，欢迎扫码请我喝杯咖啡。
-</p>
+如果本项目或回馈上游的 PR 对你有所帮助，欢迎扫码请我喝杯咖啡。
 
-<p align="center">
-  <img src="assets/sponsor-wechat.jpg" alt="微信赞赏码 — huanmeng" width="260">
-</p>
+<img src="assets/sponsor-wechat.jpg" alt="微信赞赏码 — huanmeng" width="260">

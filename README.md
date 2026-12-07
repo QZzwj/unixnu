@@ -149,10 +149,6 @@ Built on top of and inspired by:
 
 ## Support
 
-<p align="center">
-  If this project or its upstream contributions helped you, feel free to buy me a coffee via WeChat.
-</p>
+If this project or its upstream contributions helped you, feel free to buy me a coffee via WeChat.
 
-<p align="center">
-  <img src="assets/sponsor-wechat.jpg" alt="WeChat Sponsor QR Code — huanmeng" width="260">
-</p>
+<img src="assets/sponsor-wechat.jpg" alt="WeChat Sponsor QR Code — huanmeng" width="260">
