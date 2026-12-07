@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
- * SessionRestoreCore.h - Freestanding C11 policy and state machine for
- * macOS ordered session restoration (Wallpaper-first Gate 0 + strict serial
- * 1->2->3 foreground app restoration with memory-pressure circuit breaker).
+ * SessionRestoreCore.h - Freestanding C11 policy, dynamic lightweight-first
+ * router, and state machine for macOS ordered session restoration
+ * (Wallpaper-first Gate 0 + strict serial 1->2->3 foreground app restoration
+ * with memory-pressure circuit breaker).
  */
 #ifndef UNIXNU_SESSION_RESTORE_CORE_H
 #define UNIXNU_SESSION_RESTORE_CORE_H
@@ -26,6 +27,26 @@ typedef enum SrMemPressure {
     SR_MEM_CRITICAL = 2,
 } SrMemPressure;
 
+typedef enum SrRoutingMode {
+    SR_ROUTE_LIGHTWEIGHT_FIRST = 0,
+    SR_ROUTE_MRU_ONLY = 1,
+} SrRoutingMode;
+
+typedef enum SrAppTier {
+    SR_TIER_PINNED = 0,
+    SR_TIER_LIGHT = 1,
+    SR_TIER_MEDIUM = 2,
+    SR_TIER_HEAVY = 3,
+} SrAppTier;
+
+/* Static/bundle weight hint (0=none, 1=light, 2=medium, 3=heavy) */
+typedef enum SrStaticHint {
+    SR_HINT_NONE = 0,
+    SR_HINT_LIGHT = 1,
+    SR_HINT_MEDIUM = 2,
+    SR_HINT_HEAVY = 3,
+} SrStaticHint;
+
 typedef struct SrConfig {
     uint32_t max_apps;
     uint32_t wallpaper_timeout_ms;
@@ -40,6 +61,12 @@ typedef struct SrConfig {
     uint32_t wallpaper_min_px;
     uint32_t terminate_grace_ms;
     uint32_t terminate_burst_grace_ms;
+    uint32_t light_max_settle_ms;
+    uint32_t heavy_min_settle_ms;
+    uint32_t light_max_rss_mb;
+    uint32_t heavy_min_rss_mb;
+    uint32_t heavy_min_tree_pids;
+    SrRoutingMode routing_mode;
     bool activate_each;
     bool stop_on_mem_warn;
     bool enabled;
@@ -48,7 +75,8 @@ typedef struct SrConfig {
 static inline SrConfig sr_config_default(void) {
     SrConfig cfg;
     cfg.max_apps = 6u;
-    cfg.wallpaper_timeout_ms = 8000u;
+    /* Real hardware logout->login measured 7.04 s; 15 s gives cold-boot headroom */
+    cfg.wallpaper_timeout_ms = 15000u;
     cfg.finder_grace_ms = 3000u;
     cfg.app_window_timeout_ms = 20000u;
     cfg.app_settle_timeout_ms = 25000u;
@@ -60,6 +88,12 @@ static inline SrConfig sr_config_default(void) {
     cfg.wallpaper_min_px = 200u;
     cfg.terminate_grace_ms = 8000u;
     cfg.terminate_burst_grace_ms = 20000u;
+    cfg.light_max_settle_ms = 10500u;
+    cfg.heavy_min_settle_ms = 18000u;
+    cfg.light_max_rss_mb = 140u;
+    cfg.heavy_min_rss_mb = 350u;
+    cfg.heavy_min_tree_pids = 4u;
+    cfg.routing_mode = SR_ROUTE_LIGHTWEIGHT_FIRST;
     cfg.activate_each = true;
     cfg.stop_on_mem_warn = true;
     cfg.enabled = true;
@@ -120,6 +154,51 @@ static inline void sr_config_sanitize(SrConfig *cfg) {
     }
     if (cfg->terminate_burst_grace_ms < cfg->terminate_grace_ms) {
         cfg->terminate_burst_grace_ms = cfg->terminate_grace_ms;
+    }
+    if (cfg->light_max_settle_ms < 2000u) {
+        cfg->light_max_settle_ms = 2000u;
+    }
+    if (cfg->heavy_min_settle_ms < cfg->light_max_settle_ms + 1000u) {
+        cfg->heavy_min_settle_ms = cfg->light_max_settle_ms + 1000u;
+    }
+    if (cfg->light_max_rss_mb < 32u) {
+        cfg->light_max_rss_mb = 32u;
+    }
+    if (cfg->heavy_min_rss_mb < cfg->light_max_rss_mb + 64u) {
+        cfg->heavy_min_rss_mb = cfg->light_max_rss_mb + 64u;
+    }
+    if (cfg->heavy_min_tree_pids < 2u) {
+        cfg->heavy_min_tree_pids = 2u;
+    }
+    if (cfg->routing_mode != SR_ROUTE_LIGHTWEIGHT_FIRST &&
+        cfg->routing_mode != SR_ROUTE_MRU_ONLY) {
+        cfg->routing_mode = SR_ROUTE_LIGHTWEIGHT_FIRST;
+    }
+}
+
+static inline const char *sr_routing_mode_name(SrRoutingMode mode) {
+    switch (mode) {
+    case SR_ROUTE_LIGHTWEIGHT_FIRST:
+        return "lightweight-first";
+    case SR_ROUTE_MRU_ONLY:
+        return "mru";
+    default:
+        return "unknown";
+    }
+}
+
+static inline const char *sr_app_tier_name(SrAppTier tier) {
+    switch (tier) {
+    case SR_TIER_PINNED:
+        return "PINNED";
+    case SR_TIER_LIGHT:
+        return "LIGHT";
+    case SR_TIER_MEDIUM:
+        return "MEDIUM";
+    case SR_TIER_HEAVY:
+        return "HEAVY";
+    default:
+        return "UNKNOWN";
     }
 }
 
@@ -426,7 +505,7 @@ static inline SrAppResult sr_app_step(SrAppState *st,
     return SR_APP_WAIT_SETTLE;
 }
 
-/* ---- Bundle Exclusion & MRU Queue Management ---- */
+/* ---- Bundle Exclusion, Static Hints & MRU Queue Management ---- */
 
 static inline bool sr_str_has_prefix(const char *s, const char *prefix) {
     if (!s || !prefix) {
@@ -434,6 +513,30 @@ static inline bool sr_str_has_prefix(const char *s, const char *prefix) {
     }
     size_t plen = strlen(prefix);
     return strncmp(s, prefix, plen) == 0;
+}
+
+static inline bool sr_list_contains(const char *const *arr, size_t count, const char *needle) {
+    if (!arr || !needle) {
+        return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        if (arr[i] && strcmp(arr[i], needle) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static inline int sr_list_index_of(const char *const *arr, size_t count, const char *needle) {
+    if (!arr || !needle) {
+        return -1;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        if (arr[i] && strcmp(arr[i], needle) == 0) {
+            return (int)i;
+        }
+    }
+    return -1;
 }
 
 static inline bool sr_is_excluded_bundle(const char *bundle_id,
@@ -470,25 +573,117 @@ static inline bool sr_is_excluded_bundle(const char *bundle_id,
             return true;
         }
     }
-    for (size_t i = 0; i < extra_count; ++i) {
-        if (extra_blacklist && extra_blacklist[i] &&
-            strcmp(bundle_id, extra_blacklist[i]) == 0) {
-            return true;
-        }
+    if (sr_list_contains(extra_blacklist, extra_count, bundle_id)) {
+        return true;
     }
     return false;
+}
+
+/*
+ * Baseline bundle classification used when live RSS/history is absent or to
+ * immediately identify known heavy runtimes (browsers, Electron/CEF, office,
+ * game launchers) vs lightweight native Apple utilities.
+ */
+static inline SrStaticHint sr_builtin_static_hint(const char *bundle_id,
+                                                  const char *app_path,
+                                                  bool has_heavy_framework) {
+    static const char *const kKnownLight[] = {
+        "com.apple.Terminal",
+        "com.apple.ActivityMonitor",
+        "com.apple.TextEdit",
+        "com.apple.Notes",
+        "com.apple.calculator",
+        "com.apple.Calculator",
+        "com.apple.Stickies",
+        "com.apple.Dictionary",
+        "com.apple.Preview",
+        "com.apple.clock",
+        "com.apple.Clock",
+        "com.apple.Console",
+        "com.apple.DiskUtility",
+        "com.apple.reminders",
+        "com.apple.iCal",
+        "com.apple.AddressBook",
+        "com.googlecode.iterm2",
+    };
+    static const char *const kKnownHeavy[] = {
+        "com.kingsoft.wpsoffice.mac",
+        "com.valvesoftware.steam",
+        "com.google.Chrome",
+        "com.microsoft.edgemac",
+        "org.mozilla.firefox",
+        "com.brave.Browser",
+        "com.microsoft.VSCode",
+        "com.todesktop.230313mzl4w4u92",
+        "com.anthropic.claudefordesktop",
+        "com.google.antigravity",
+        "com.tencent.xinWeChat",
+        "com.tencent.WeWorkMac",
+        "com.tencent.qq",
+        "com.electron.app",
+        "com.tinyspeck.slackmacgap",
+        "com.hnc.Discord",
+        "com.spotify.client",
+        "com.jetbrains.intellij",
+        "com.apple.dt.Xcode",
+    };
+
+    if (has_heavy_framework) {
+        return SR_HINT_HEAVY;
+    }
+    if (!bundle_id || bundle_id[0] == '\0') {
+        return SR_HINT_NONE;
+    }
+    for (size_t i = 0; i < sizeof(kKnownHeavy) / sizeof(kKnownHeavy[0]); ++i) {
+        if (strcmp(bundle_id, kKnownHeavy[i]) == 0) {
+            return SR_HINT_HEAVY;
+        }
+    }
+    for (size_t i = 0; i < sizeof(kKnownLight) / sizeof(kKnownLight[0]); ++i) {
+        if (strcmp(bundle_id, kKnownLight[i]) == 0) {
+            return SR_HINT_LIGHT;
+        }
+    }
+    if (app_path && sr_str_has_prefix(app_path, "/System/Applications/Utilities/")) {
+        return SR_HINT_LIGHT;
+    }
+    if (sr_str_has_prefix(bundle_id, "com.apple.")) {
+        return SR_HINT_MEDIUM;
+    }
+    return SR_HINT_NONE;
 }
 
 typedef struct SrAppEntry {
     char bundle_id[SR_BUNDLE_ID_MAX];
     char app_path[SR_PATH_MAX];
     int64_t last_active_epoch;
+    /* Dynamic routing telemetry (persisted across sessions) */
+    uint32_t avg_settle_ms;   /* EMA of measured launch->settle ms (0 = unmeasured) */
+    uint32_t last_rss_mb;     /* Last observed process-tree physical footprint MiB */
+    uint16_t last_tree_pids;  /* Last observed process-tree PID count */
+    uint8_t static_hint;      /* SrStaticHint */
 } SrAppEntry;
 
 typedef struct SrMruList {
     SrAppEntry items[SR_MAX_ENTRIES];
     size_t count;
 } SrMruList;
+
+typedef struct SrRoutingPolicy {
+    const char *const *pinned_bundles;
+    size_t pinned_count;
+    const char *const *light_override_bundles;
+    size_t light_override_count;
+    const char *const *heavy_override_bundles;
+    size_t heavy_override_count;
+} SrRoutingPolicy;
+
+typedef struct SrRoutedItem {
+    SrAppEntry entry;
+    SrAppTier tier;
+    size_t mru_rank;
+    int pinned_rank;
+} SrRoutedItem;
 
 static inline void sr_copy_str(char *dst, size_t cap, const char *src) {
     if (!dst || cap == 0) {
@@ -538,10 +733,9 @@ static inline void sr_mru_touch(SrMruList *list,
 
     int idx = sr_mru_find(list, bundle_id);
     if (idx >= 0) {
+        updated = list->items[idx];
         if (app_path && app_path[0] != '\0') {
             sr_copy_str(updated.app_path, sizeof(updated.app_path), app_path);
-        } else {
-            sr_copy_str(updated.app_path, sizeof(updated.app_path), list->items[idx].app_path);
         }
         updated.last_active_epoch = epoch;
         for (size_t i = (size_t)idx; i > 0; --i) {
@@ -587,6 +781,36 @@ static inline void sr_mru_append_if_missing(SrMruList *list,
     dst->last_active_epoch = epoch;
 }
 
+static inline void sr_mru_update_telemetry(SrMruList *list,
+                                           const char *bundle_id,
+                                           uint32_t measured_settle_ms,
+                                           uint32_t rss_mb,
+                                           uint16_t tree_pids,
+                                           uint8_t static_hint) {
+    int idx = sr_mru_find(list, bundle_id);
+    if (idx < 0) {
+        return;
+    }
+    SrAppEntry *e = &list->items[idx];
+    if (measured_settle_ms > 0u) {
+        if (e->avg_settle_ms == 0u) {
+            e->avg_settle_ms = measured_settle_ms;
+        } else {
+            /* Smooth EMA: 2/3 history + 1/3 latest measurement */
+            e->avg_settle_ms = (uint32_t)(((uint64_t)e->avg_settle_ms * 2ULL + measured_settle_ms) / 3ULL);
+        }
+    }
+    if (rss_mb > 0u) {
+        e->last_rss_mb = rss_mb;
+    }
+    if (tree_pids > 0u) {
+        e->last_tree_pids = tree_pids;
+    }
+    if (static_hint != SR_HINT_NONE) {
+        e->static_hint = static_hint;
+    }
+}
+
 static inline bool sr_mru_remove(SrMruList *list, const char *bundle_id) {
     int idx = sr_mru_find(list, bundle_id);
     if (idx < 0) {
@@ -600,16 +824,60 @@ static inline bool sr_mru_remove(SrMruList *list, const char *bundle_id) {
     return true;
 }
 
-static inline bool sr_list_contains(const char *const *arr, size_t count, const char *needle) {
-    if (!arr || !needle) {
-        return false;
+static inline SrAppTier sr_classify_app_tier(const SrAppEntry *e,
+                                             const SrConfig *cfg,
+                                             const SrRoutingPolicy *policy) {
+    if (!e || !cfg) {
+        return SR_TIER_MEDIUM;
     }
-    for (size_t i = 0; i < count; ++i) {
-        if (arr[i] && strcmp(arr[i], needle) == 0) {
-            return true;
+    if (policy && sr_list_contains(policy->pinned_bundles, policy->pinned_count, e->bundle_id)) {
+        return SR_TIER_PINNED;
+    }
+    if (policy && sr_list_contains(policy->heavy_override_bundles, policy->heavy_override_count, e->bundle_id)) {
+        return SR_TIER_HEAVY;
+    }
+    if (policy && sr_list_contains(policy->light_override_bundles, policy->light_override_count, e->bundle_id)) {
+        return SR_TIER_LIGHT;
+    }
+
+    uint8_t hint = e->static_hint;
+    if (hint == SR_HINT_NONE) {
+        hint = (uint8_t)sr_builtin_static_hint(e->bundle_id, e->app_path, false);
+    }
+
+    /* Dynamic Heavy signals take precedence (measured slowness, large RSS, multi-process, or heavy framework) */
+    if ((e->avg_settle_ms >= cfg->heavy_min_settle_ms) ||
+        (e->last_rss_mb >= cfg->heavy_min_rss_mb) ||
+        (e->last_tree_pids >= cfg->heavy_min_tree_pids) ||
+        (hint == SR_HINT_HEAVY)) {
+        return SR_TIER_HEAVY;
+    }
+
+    /* Dynamic Light signals: fast settle history OR small footprint + low process count, or light static hint */
+    bool rss_light_ok = (e->last_rss_mb == 0u) || (e->last_rss_mb <= cfg->light_max_rss_mb);
+    bool pids_light_ok = (e->last_tree_pids <= 2u);
+
+    if (e->avg_settle_ms > 0u) {
+        if (e->avg_settle_ms <= cfg->light_max_settle_ms && rss_light_ok && pids_light_ok) {
+            return SR_TIER_LIGHT;
         }
+        return SR_TIER_MEDIUM;
     }
-    return false;
+
+    if (e->last_rss_mb > 0u) {
+        if (e->last_rss_mb <= cfg->light_max_rss_mb && pids_light_ok && hint != SR_HINT_MEDIUM) {
+            return SR_TIER_LIGHT;
+        }
+        if (hint == SR_HINT_LIGHT && e->last_rss_mb <= cfg->light_max_rss_mb && pids_light_ok) {
+            return SR_TIER_LIGHT;
+        }
+        return SR_TIER_MEDIUM;
+    }
+
+    if (hint == SR_HINT_LIGHT) {
+        return SR_TIER_LIGHT;
+    }
+    return SR_TIER_MEDIUM;
 }
 
 static inline size_t sr_build_restore_queue(const SrMruList *mru,
@@ -647,6 +915,137 @@ static inline size_t sr_build_restore_queue(const SrMruList *mru,
         out_queue[out_n++] = *e;
     }
     return out_n;
+}
+
+/*
+ * Two-stage Dynamic Router:
+ *   Stage 1 (Relevance selection): Select up to `cfg->max_apps` eligible apps:
+ *     - First any PinnedApps present in MRU (in PinnedApps order),
+ *     - Then remaining top MRU apps (so recent workspace apps are never evicted
+ *       by stale low-MRU utilities).
+ *   Stage 2 (Launch routing):
+ *     - In SR_ROUTE_LIGHTWEIGHT_FIRST: stable-sort selected apps by
+ *       Tier (PINNED -> LIGHT -> MEDIUM -> HEAVY), breaking ties within
+ *       LIGHT/MEDIUM/HEAVY by MRU rank (and within PINNED by pinned order).
+ *     - In SR_ROUTE_MRU_ONLY: keep Pinned first, then strict MRU rank.
+ */
+static inline size_t sr_build_routed_queue(const SrMruList *mru,
+                                           const char *const *running_bundles,
+                                           size_t running_count,
+                                           const char *const *extra_blacklist,
+                                           size_t extra_count,
+                                           const SrConfig *cfg,
+                                           const SrRoutingPolicy *policy,
+                                           SrRoutedItem *out_items,
+                                           size_t out_cap) {
+    if (!mru || !cfg || !out_items || out_cap == 0 || cfg->max_apps == 0) {
+        return 0;
+    }
+    size_t limit = cfg->max_apps < out_cap ? (size_t)cfg->max_apps : out_cap;
+    size_t n = 0;
+
+    /* Stage 1a: Pull PinnedApps that exist in MRU first (in user's pinned order) */
+    if (policy && policy->pinned_bundles && policy->pinned_count > 0) {
+        for (size_t p = 0; p < policy->pinned_count && n < limit; ++p) {
+            const char *pbid = policy->pinned_bundles[p];
+            if (!pbid || pbid[0] == '\0') {
+                continue;
+            }
+            if (sr_is_excluded_bundle(pbid, extra_blacklist, extra_count) ||
+                sr_list_contains(running_bundles, running_count, pbid)) {
+                continue;
+            }
+            int midx = sr_mru_find(mru, pbid);
+            if (midx < 0) {
+                continue;
+            }
+            bool dup = false;
+            for (size_t j = 0; j < n; ++j) {
+                if (strcmp(out_items[j].entry.bundle_id, pbid) == 0) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (dup) {
+                continue;
+            }
+            out_items[n].entry = mru->items[midx];
+            out_items[n].tier = SR_TIER_PINNED;
+            out_items[n].mru_rank = (size_t)midx;
+            out_items[n].pinned_rank = (int)p;
+            n++;
+        }
+    }
+
+    /* Stage 1b: Fill remaining slots up to `limit` with top eligible MRU apps */
+    for (size_t i = 0; i < mru->count && i < SR_MAX_ENTRIES && n < limit; ++i) {
+        const SrAppEntry *e = &mru->items[i];
+        if (sr_is_excluded_bundle(e->bundle_id, extra_blacklist, extra_count)) {
+            continue;
+        }
+        if (sr_list_contains(running_bundles, running_count, e->bundle_id)) {
+            continue;
+        }
+        bool dup = false;
+        for (size_t j = 0; j < n; ++j) {
+            if (strcmp(out_items[j].entry.bundle_id, e->bundle_id) == 0) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup) {
+            continue;
+        }
+        out_items[n].entry = *e;
+        out_items[n].tier = sr_classify_app_tier(e, cfg, policy);
+        out_items[n].mru_rank = i;
+        out_items[n].pinned_rank = policy
+                                       ? sr_list_index_of(policy->pinned_bundles, policy->pinned_count, e->bundle_id)
+                                       : -1;
+        n++;
+    }
+
+    /* Stage 2: Stable insertion sort by route priority */
+    for (size_t i = 1; i < n; ++i) {
+        SrRoutedItem key = out_items[i];
+        size_t j = i;
+        while (j > 0) {
+            const SrRoutedItem *prev = &out_items[j - 1u];
+            bool key_before_prev = false;
+
+            if (cfg->routing_mode == SR_ROUTE_LIGHTWEIGHT_FIRST) {
+                if (key.tier < prev->tier) {
+                    key_before_prev = true;
+                } else if (key.tier == prev->tier) {
+                    if (key.tier == SR_TIER_PINNED) {
+                        key_before_prev = (key.pinned_rank < prev->pinned_rank);
+                    } else {
+                        key_before_prev = (key.mru_rank < prev->mru_rank);
+                    }
+                }
+            } else {
+                /* SR_ROUTE_MRU_ONLY: Pinned first, then strict MRU rank */
+                bool key_pin = (key.tier == SR_TIER_PINNED);
+                bool prev_pin = (prev->tier == SR_TIER_PINNED);
+                if (key_pin && !prev_pin) {
+                    key_before_prev = true;
+                } else if (key_pin && prev_pin) {
+                    key_before_prev = (key.pinned_rank < prev->pinned_rank);
+                } else if (!key_pin && !prev_pin) {
+                    key_before_prev = (key.mru_rank < prev->mru_rank);
+                }
+            }
+
+            if (!key_before_prev) {
+                break;
+            }
+            out_items[j] = out_items[j - 1u];
+            j--;
+        }
+        out_items[j] = key;
+    }
+
+    return n;
 }
 
 /*

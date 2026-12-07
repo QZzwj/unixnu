@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-07 16:56
+更新时间：2026-12-07 17:26
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -46,10 +46,13 @@
     5. `Terminal`：出窗 `4.564 s`，CPU 降至 `1%` → `DONE_READY`（总 `8.606 s`）
     6. `Activity Monitor`：出窗 `3.079 s`，CPU 降至 `28%` → `DONE_READY`（总 `8.126 s`）
   - **最终汇总**：`RESTORE_COMPLETE gate0=READY queued=6 restored=6 timed_out=0 skipped=0 mem_stop=0`，全程内存压力维持 `NORMAL (raw=1)`，随后 `+96.683s` 进入 `OBSERVER_ACTIVE mode=event_driven_zero_poll`；用户肉眼确认逐一恢复启动。
-- **实测发现的 2 项待微调细节（下一步可选优化 / Phase 2 集成前收口）**：
-  1. `GATE0_READY` 热重登实测 `7.040 s`，离默认 `8000 ms` 上限较近，建议把 `wallpaper_timeout_ms` 默认值放宽至 `15000 ms` 以给冷启动留足余量；
-  2. `startObserving` 初始同步运行中应用时目前传 `touchFront:app.isActive`，会把最后一个拉起的 #6 应用（`ActivityMonitor`）顶到 MRU #1 导致下次重登顺序轮转，改为 `touchFront:NO` 即可保持用户真实 MRU 排序不变。
-- **待测项**：按上述微调收口后，择机做一次完整 `fastboot boot` 冷重启复验，随后进入 Phase 2（封装至 `UniXNU/scripts/build-boot-runtime.py` `NGPUADD2` + trustcache）。
+- **轻量应用优先动态路由升级（2026-12-07 17:26，主机验证 PASS，新版尚未推送平板 / Not run on hardware）**：
+  - 在 `SessionRestoreCore.h` + `sheng-session-restorer.m` 新增两阶段动态路由引擎（默认 `RoutingMode = lightweight-first`，支持配置 `PinnedApps` / `LightApps` / `HeavyApps` / `RoutingMode = mru`）：
+    1. **选优阶段**：先保留 `PinnedApps` 及前 `6` 个最活跃 MRU 应用（避免低 MRU 轻应用挤掉刚用过的重应用）；
+    2. **动态重排阶段**：综合实时进程树物理内存 `ri_phys_footprint`（`<= 140 MiB` 轻 / `>= 350 MiB` 重）、子进程数（`>= 4` 重）、历史启动耗时 EMA（`<= 10.5 s` 轻 / `>= 18 s` 重）与 `.app/Contents/Frameworks` 框架检测（Electron/CEF/Chromium/Qt），按 **`PINNED → LIGHT → MEDIUM → HEAVY`** 稳定排序（同类内保持 MRU 顺序），重应用天然排到末尾与内存熔断协同。
+  - 同步收口实测发现的 2 项微调：`wallpaper_timeout_ms` 默认由 `8000 ms` 放宽至 `15000 ms`；`startObserving` 初始同步改为 `touchFront:NO` 消除第 6 个应用置顶导致的 MRU 轮转；`--status` 新增 `projected_next_login_route` 预览。
+  - **本回合主机验证**：`python3 scripts/session-restorer/check-session-restorer-host.py` 全部 PASS——ASan/UBSan **`184/184`** checks PASS、`arm64e` 零 `__mod_init_func` + 4 KiB 签名 PASS、`--capture-now` / `--status` / `projected_next_login_route` / `--dry-run` / 守护进程 `SIGTERM` 全部 PASS。
+- **待测项**：待用户当次同意后将新版动态路由二进制更新至平板，做一次退出登录重登或 `fastboot boot` 冷重启复验，随后进入 Phase 2（封装至 `UniXNU/scripts/build-boot-runtime.py` `NGPUADD2` + trustcache）。
 
 ### 0.0 AirDrop 双向发现不了：根因与 `cd88r-awdl-mon-diag-on`（2026-12-05 04:2x，Claude；镜像 Not run on hardware）
 

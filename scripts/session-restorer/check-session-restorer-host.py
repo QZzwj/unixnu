@@ -139,24 +139,53 @@ def main() -> None:
         if "memory_pressure   : NORMAL" not in st.stdout:
             print("NOTE: host memory_pressure is not NORMAL (expected on memory-loaded host)")
 
-        # Seed a synthetic MRU plist containing 8 non-running system/synthetic bundles to exercise --dry-run cap=6
+        # Seed a synthetic MRU plist mixing HEAVY, MEDIUM, and LIGHT apps to verify dynamic lightweight-first routing
         synthetic_mru = {
-            "Version": 1,
+            "Version": 2,
             "UpdatedAt": 1700000000,
             "Apps": [
-                {"BundleID": "com.apple.Calculator", "Path": "/System/Applications/Calculator.app", "LastActiveEpoch": 8},
-                {"BundleID": "com.apple.TextEdit", "Path": "/System/Applications/TextEdit.app", "LastActiveEpoch": 7},
-                {"BundleID": "com.apple.Chess", "Path": "/System/Applications/Chess.app", "LastActiveEpoch": 6},
-                {"BundleID": "com.apple.Stickies", "Path": "/System/Applications/Stickies.app", "LastActiveEpoch": 5},
-                {"BundleID": "com.apple.Dictionary", "Path": "/System/Applications/Dictionary.app", "LastActiveEpoch": 4},
-                {"BundleID": "com.apple.Preview", "Path": "/System/Applications/Preview.app", "LastActiveEpoch": 3},
-                {"BundleID": "com.apple.Notes", "Path": "/System/Applications/Notes.app", "LastActiveEpoch": 2},
-                {"BundleID": "com.apple.Clock", "Path": "/System/Applications/Clock.app", "LastActiveEpoch": 1},
+                {"BundleID": "com.example.FakeHeavy", "Path": "/Applications/FakeHeavy.app", "LastActiveEpoch": 8, "AvgSettleMs": 26000, "LastRssMb": 480, "LastTreePids": 4, "StaticHint": 3},
+                {"BundleID": "com.apple.Maps", "Path": "/System/Applications/Maps.app", "LastActiveEpoch": 7, "AvgSettleMs": 13000, "LastRssMb": 180, "LastTreePids": 1, "StaticHint": 2},
+                {"BundleID": "com.apple.Calculator", "Path": "/System/Applications/Calculator.app", "LastActiveEpoch": 6, "AvgSettleMs": 5500, "LastRssMb": 45, "LastTreePids": 1, "StaticHint": 1},
+                {"BundleID": "com.apple.Stickies", "Path": "/System/Applications/Stickies.app", "LastActiveEpoch": 5, "AvgSettleMs": 4200, "LastRssMb": 38, "LastTreePids": 1, "StaticHint": 1},
+                {"BundleID": "com.apple.Dictionary", "Path": "/System/Applications/Dictionary.app", "LastActiveEpoch": 4, "AvgSettleMs": 7200, "LastRssMb": 75, "LastTreePids": 1, "StaticHint": 1},
+                {"BundleID": "com.apple.Preview", "Path": "/System/Applications/Preview.app", "LastActiveEpoch": 3, "AvgSettleMs": 6000, "LastRssMb": 60, "LastTreePids": 1, "StaticHint": 1},
+                {"BundleID": "com.apple.Clock", "Path": "/System/Applications/Clock.app", "LastActiveEpoch": 2, "AvgSettleMs": 5000, "LastRssMb": 40, "LastTreePids": 1, "StaticHint": 1},
             ],
         }
         syn_mru_path = work / "synthetic-mru.plist"
         with syn_mru_path.open("wb") as fp:
             plistlib.dump(synthetic_mru, fp)
+
+        # Verify --status projected_next_login_route puts LIGHT apps ahead of MEDIUM and HEAVY
+        syn_st = run([
+            str(host_bin),
+            "--status",
+            "--config", str(tmp_cfg),
+            "--mru", str(syn_mru_path),
+            "--state", str(tmp_state),
+            "--log", str(tmp_log),
+        ], capture=True)
+        proj_lines = []
+        in_proj = False
+        for line in syn_st.stdout.splitlines():
+            if "projected_next_login_route" in line:
+                in_proj = True
+                continue
+            if in_proj:
+                if line.startswith("  next_restore_queue"):
+                    break
+                proj_lines.append(line.strip())
+        print("--- projected lightweight-first route ---")
+        print("\n".join(proj_lines))
+        if len(proj_lines) != 6:
+            raise SystemExit(f"expected 6 projected routed entries, got {len(proj_lines)}")
+        if "[LIGHT ]" not in proj_lines[0] or "com.apple.Calculator" not in proj_lines[0]:
+            raise SystemExit(f"expected LIGHT Calculator first, got: {proj_lines[0]}")
+        if "[MEDIUM]" not in proj_lines[4] or "com.apple.Maps" not in proj_lines[4]:
+            raise SystemExit(f"expected MEDIUM Maps at #5, got: {proj_lines[4]}")
+        if "[HEAVY ]" not in proj_lines[5] or "com.example.FakeHeavy" not in proj_lines[5]:
+            raise SystemExit(f"expected HEAVY FakeHeavy last at #6, got: {proj_lines[5]}")
 
         dr = run([
             str(host_bin),
