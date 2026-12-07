@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-07 20:50
+更新时间：2026-12-07 21:00
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -789,6 +789,12 @@
         2. **消除 `101–107 ms` 空载 `max-step-us` 与高频空转**：① 先在 `awdl: ua` 补轻量化计数（`sta_active` 命中/回落、`discovery_boost` 重触发次数、单次 ROC 实际耗时峰值），定位 `101–107 ms` 来自哪条路径（`ath12k_start_scan` / `ath12k_scan_stop` 还是 `!sta_active` 连续槽驻留）；② `nw_mainline.c` 将 `NW_STA_INTERACTIVE_THRESHOLD` 调至 `1u`、`NW_STA_ACTIVITY_HOLD_MS` 扩至 `3000 ms`（避免 `ping`/SSH/网页间隙回落 `56 ms`）；③ `nw_awdl_bridge.c` 评估将 `en0` 已关联且 `discovery_boost` 已过期的稳态 `!escalated && !has_pending_tx` 离信道间隔收紧至 `1500–2000 ms`（驻留统一封顶 `<= 36 ms`，确保仍留足 `2.5 s` Apple NDP 裕量），并在 `discovery_boost`（3000 ms）/ `has_pending_tx` / `escalated` 时立切回 `56 ms` / `32 ms`。
         3. **验收标准**：宿主机 TDD 回归（含纯空载 AirDrop 发现 + `2.5 s` NDP 不变式）全绿；上机实测 `ping -i 0.2 -c 100` 空载丢包 **`0.0%`（或 `<= 1%`）**、`max RTT <= 50 ms`、`worker max-step-us <= 45 ms`，且同 Apple ID 双向 AirDrop（MacBook ↔ 平板）发现与传文件零回归。
     - **另一项独立待测**：测破千兆单跳硬件天花板需将平板切至 **5 GHz 160 MHz Wi-Fi 6（`802.11ax`, `2161–2402 Mbps` PHY）**热点，并将 Mac `en6` 接入路由器 **2.5G LAN 口**。
+  - **上游合并 PR 收口（2026-12-07 20:06–20:59，用户逐项确认后推送并建 PR；均基于各仓最新 `upstream/main`，彻底剥离他人待审 PR `#16`/`#169` 与本机 12 GiB / 策略文件，零 AI 署名）**：
+    1. **`UniXNU/UniXNU#354`**（`zus12873:feat/macos-airdrop-airplay` → `main`，[PR #354](https://github.com/UniXNU/UniXNU/pull/354)）：`awdl=1` 豁免 `wifip2pd`、AirPlay 4:2:0/SW H.264 默认配置、独立 `macos-airdrop-compat-inject.patch` + `libunixnu_airdrop_compat.dylib` 及双语 `boot-arguments.md`（宿主机 5/5 + `--fuzz=0` 全绿）；
+    2. **`UniXNU/ShengUfs#15`**（`zus12873:perf/wifi-cached-coherent-dma` → `main`，[PR #15](https://github.com/UniXNU/ShengUfs/pull/15)）：WCN7850 96 MiB DMA 窗口 cached coherent CPU 映射（`check_root_path_host` 5/5 + `check-wifi-dma` PASS）；
+    3. **`UniXNU/Ath12kWifi#18`**（`zus12873:feat/awdl-airdrop-wifi-perf` → `main`，[PR #18](https://github.com/UniXNU/Ath12kWifi/pull/18)）：整合本地 57 个自有小提交（AWDL/AirDrop 引擎 + WMI/ROC/REO 桥 + HE MCS 12/13 限幅 + WCN7850 全链路性能，13 份补丁与 11/11 宿主机单测全绿）；
+    4. **`UniXNU/QcaBluetooth#7`**（`zus12873:feat/wifi-awdl-le-scan-coex` → `main`，[PR #7](https://github.com/UniXNU/QcaBluetooth/pull/7)）：2.4 GHz Wi-Fi/AWDL 共存期 LE 扫描限流（3/3 宿主机单测全绿）；
+    5. **`UniXNU/UniXNU-sheng#178`**（`zus12873:feat/wifi-awdl-perf` → `main`，[PR #178](https://github.com/UniXNU/UniXNU-sheng/pull/178)）：整合 `awdl0`/AirDrop 栈、HW 校验和卸载、512 B MRRS、MSI 唤醒 `pSleep`、BPF tap、Darwin errno 与 `kern.unixnu_wifi_log`（8/8 宿主机单测全绿），并已同步关闭被完全覆盖的旧 **`UniXNU/UniXNU-sheng#130`**。
 - 平板当前：`cd88ax-awdl-roc-coex-on`（2026-12-07 18:36 从内存启动；有线 `en6` `1000baseT` + 5 GHz 80 MHz 11ac `866.7 Mbps` 热点实测单跳冒烟 `528.3 Mbps`、单流 `443.0 Mbps`、`39.7 GB` 零错误/零内存泄漏，大流量 AWDL ROC 降 15×–30× 且 10 s 内自恢复 `p=4` 对端；待测 160 MHz Wi-Fi 6 + 2.5G 口单跳破千兆上限，或先下调 `sta_active` 门槛消除空载 `4%` ping 丢包）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
