@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-07 16:28
+更新时间：2026-12-07 16:56
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,7 +14,7 @@
 
 ## 当前状态与最近里程碑
 
-### 0. 开机有序会话恢复（壁纸优先 + 1→2→3 串行前台恢复）：Phase 1 已部署至平板并完成运行态核验，待重启实测冷启动（2026-12-07 15:33）
+### 0. 开机有序会话恢复（壁纸优先 + 1→2→3 串行前台恢复）：Phase 1 实机方式 A（退出登录→重登）全链路实测 PASS（2026-12-07 16:56）
 
 - **查重记录（2026-12-07）**：`gh search prs --owner UniXNU "loginwindow OR wallpaper OR TAL OR relaunch"` 与本地子仓检查均无现成实现——**查过，没有**。
 - **根因（反汇编本机 macOS `loginwindow` 实证）**：原生 TAL 默认 `TALAppStartCount = 2` 并发拉起、`TALAppReadyTimeout = 10.0 s`，且存在硬编码 60 s 全局签到定时器（`registerForPersistenceAllAppsNotificationAndSetTimer`）；在 SM8550 + 10.32 GiB RAM 冷启动时早期应用超时触发 `checkAllPersistenceAppsCheckedIn:` → `unstopApps(-1)`，一次性放行全部挂起应用，叠加 Electron/浏览器子进程提前上报 `NSApplicationDidFinishLaunching`，导致开机前 3–4 分钟桌面卡死。
@@ -35,7 +35,21 @@
     - `memory_pressure`: `NORMAL (raw_sysctl=1, stop_on_warn=1)`；
     - `TALBlockSavingAndLaunch = true`、`TALLogoutSavesState = false` 已写入用户域（原值已备份至 `~/Library/Application Support/UniXNU/tal-defaults-backup.txt`）；
     - LaunchAgent（`pid=1257`）实机验证：`SIGTERM` 触发 `SHUTDOWN_FLUSH preserved_apps=11`，重加载命中 `SKIP_RESTORE reason=already_restored_this_boot` 并于 `0.371 s` 进入 `OBSERVER_ACTIVE mode=event_driven_zero_poll`，实时捕获切换顺序（当前前 6 序：`Safari → Terminal → Steam → ActivityMonitor → AppStore → Maps`）。
-- **待测项**：重启平板执行真实冷启动验证，确认登录进入桌面后壁纸最先完整显示且应用严格 1→2→3 串行前台恢复，并读取 `/tmp/sheng-session-restore.log` 核对每一步耗时与 CPU 冷静曲线。
+- **平板实机方式 A（退出登录 → 重新登录）全链路实测 PASS（2026-12-07 16:52–16:54，`session=3A68A4DC-E3B8-459F-839B-C926F23642DB:lw=3096:1796633564`）**：
+  - **退出登录防清空保护实机命中**：退出时 `loginwindow` 在发送 `SIGTERM` 前先关闭了 10 个 GUI 应用，代理精准捕获并记录 `SHUTDOWN_FLUSH reason=SIGTERM preserved_apps=11 discarded_pending_removals=10`，工作区 11 个应用完整保留零丢失。
+  - **Gate 0 壁纸最先上屏**：重登后 `loginwindow` 切至 `pid=3096`（新会话键命中），`GATE0_READY elapsed_ms=7040 wallpaper=1(WallpaperAgent(pid=3186,layer=-2147483625,1524x1016)) dock=1 finder=1 login_overlay=0`；壁纸、Dock、Finder 全部就绪前未拉起任何用户应用。
+  - **严格 1→2→3→4→5→6 前台串行恢复实测时间线**（原生并发 TAL 全程被 `TALBlockSavingAndLaunch=1` 静默；Steam 由自身登录项先启动后被自动去重跳过，队列顺延补齐 6 个）：
+    1. `Maps`：出窗 `7.304 s`，CPU 降至 `0%` → `DONE_READY`（总 `13.015 s`）
+    2. `Safari`：出窗 `4.009 s`，CPU 降至 `4%` → `DONE_READY`（总 `11.818 s`）
+    3. `WPS Office`（`tree_pids=2`）：出窗 `7.926 s`，等待多进程初始化完成 CPU 降至 `29%` → `DONE_READY`（总 `26.815 s`）
+    4. `System Settings`（`tree_pids=2`）：出窗 `6.912 s`，CPU 降至 `1%` → `DONE_READY`（总 `12.613 s`）
+    5. `Terminal`：出窗 `4.564 s`，CPU 降至 `1%` → `DONE_READY`（总 `8.606 s`）
+    6. `Activity Monitor`：出窗 `3.079 s`，CPU 降至 `28%` → `DONE_READY`（总 `8.126 s`）
+  - **最终汇总**：`RESTORE_COMPLETE gate0=READY queued=6 restored=6 timed_out=0 skipped=0 mem_stop=0`，全程内存压力维持 `NORMAL (raw=1)`，随后 `+96.683s` 进入 `OBSERVER_ACTIVE mode=event_driven_zero_poll`；用户肉眼确认逐一恢复启动。
+- **实测发现的 2 项待微调细节（下一步可选优化 / Phase 2 集成前收口）**：
+  1. `GATE0_READY` 热重登实测 `7.040 s`，离默认 `8000 ms` 上限较近，建议把 `wallpaper_timeout_ms` 默认值放宽至 `15000 ms` 以给冷启动留足余量；
+  2. `startObserving` 初始同步运行中应用时目前传 `touchFront:app.isActive`，会把最后一个拉起的 #6 应用（`ActivityMonitor`）顶到 MRU #1 导致下次重登顺序轮转，改为 `touchFront:NO` 即可保持用户真实 MRU 排序不变。
+- **待测项**：按上述微调收口后，择机做一次完整 `fastboot boot` 冷重启复验，随后进入 Phase 2（封装至 `UniXNU/scripts/build-boot-runtime.py` `NGPUADD2` + trustcache）。
 
 ### 0.0 AirDrop 双向发现不了：根因与 `cd88r-awdl-mon-diag-on`（2026-12-05 04:2x，Claude；镜像 Not run on hardware）
 
