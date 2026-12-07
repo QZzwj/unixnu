@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-07 23:15
+更新时间：2026-12-08 00:04
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,27 +14,42 @@
 
 ## 当前状态与最近里程碑
 
-### 0-mc120. 上游 CPU/GPU MC120（R1–R12）PR 合入 + `Music.app` Phase B 闪退修复（2026-12-07 23:15；主机验证 PASS，新提交均 Not run on hardware）
+### 0-mc120. 上游 CPU/GPU MC120（R1–R12）PR 合入 + `Music.app` Phase B 闪退修复 + `audio=4` 基线更新 + 测试镜像 `cd88az-mc120-music-on` 离线审计 PASS（2026-12-08 00:04；Not run on hardware）
 
 - **实机故障根因定位（`cd88ay-music-fairplay-on` 上机现象）**：
   1. **`Music.app` 闪退**：`MusicFairPlayController.mm` Path 2 调用 `[ICSecureKeyDeliveryRequest setIsITunesStoreRequest:]` 触发 `NSInvalidArgumentException: unrecognized selector`。实机与主机 `iTunesCloud.framework` 运行时实证：属性 `ITunesStoreRequest` 的 getter 为 `isITunesStoreRequest`，setter 为 **`setITunesStoreRequest:`**（其余 18 个 selector 与签名 100% 匹配）。
-  2. **进桌面后约 150 s 黑屏→回锁屏→壁纸短暂全黑**：`scripts/baselines/awdl-on.args` 中 `audio=12`（`AudioProbe` 带 150 s 延迟合成电源键测试）于 ~150 s 注入一次合成电源键触发锁屏与壁纸重绘；改 `audio=4`（常规音频无合成按键）即可消除（尚未改基线，待用户确认是否随下个镜像一并调整）。
+  2. **进桌面后约 150 s 黑屏→回锁屏→壁纸短暂全黑**：`scripts/baselines/awdl-on.args` 与 `UniXNU-sheng/board.toml` 中 `audio=12`（`AudioProbe` bit 3 = 8 带 150 s 延迟合成电源键测试）于 ~150 s 注入一次合成电源键触发锁屏与壁纸重绘；已按用户确认改为 **`audio=4`**（`UniXNU-sheng @ 4520a2a` + `scripts/baselines/awdl-on.args @ 7c82e2b`），保留扬声器 + `micBringUp()` + `serve(0)` 并禁用合成电源键。
   3. **渲染延迟 / CPU-GPU 吞吐**：上游已于 2026-12-07 合入 MC120 R1–R12 系列 PR，覆盖 Prime X3 独占调度、ACK 热策略与 `0xBFu` 固定停靠 `cpu6`、Adreno740 WB-IS 一致导入与双阶段无锁 retire、NativeMetal R5–R7 coherent/WC 快速路径与 Metal3/ArgumentBuffers Tier 2。
-- **已合入本地的上游 CPU/GPU PR（各仓均已保留备份分支 `backup/pre-mc120-20261207`）**：
+- **已合入本地的上游 CPU/GPU PR 与修复（各仓均已保留备份分支 `backup/pre-mc120-20261207`）**：
   - **`LLM-Docs`（`main @ cc80d23`）**：快进对齐 `upstream/main`（PR #9：`reports/SHENG_MC120_OPTIMIZATION_REPORT.md`、`m2v/GPU_BOOT_ARGS_REFERENCE.md`、`native-metal/SHENG_120FPS_ROADMAP.md`；零本地提交）。
   - **`UniXNU/drivers/Adreno740`（`local/owned-map-on-18384cb @ 2e7fcc3`）**：完整 rebase 到 `origin/main`（`fabdf17`，PR #36/#37：`native_adreno_submit_count()`、GPU 调度挂钩 `sheng_sched_note_gpu_client_thread()`、`gpu-impw-seed-skip=2`、Ring 1 1.2 ms 最小时间片、WB-IS RW 导入 bit 128、`RequireUncached` WC 探针 bit 256、双阶段无锁 retire `dc civac` + `retire_in_flight`、R9 `phys_index_.findPage()`），同时完整保留 9 个本地提交（12 GiB 低窗口 `owned-map`、160-BO scoped submit + 无锁 retire 整合、Method 21 `NativeAdrenoAbiSubmitManifestFlex` 纳入 `native_adreno_submit_count()` 与调度挂钩、off-`g.lock` import/free、`native_adreno_ring_done_lockfree`、PR #34/#35、preempt rearm）；修复 `obs3AuditComplete` 门控位置与 `test_userclient.cpp` `[22][4]` 声明。
-  - **`NativeMetal`（`local/integration-20261202-2077 @ 3050ac0`）**：完整 rebase 到 `upstream/main`（`e6fc480`，PR #69 A750/AIR-to-NIR/ArgumentBuffers Tier 2/Metal3 + PR #70 R5–R7 coherent/WC IOSurface 快速路径、inline GL commit、64 槽 `ro_cache`、16 槽 `domain_cache`），丢弃已进上游的 5 个旧提交，保留 5 个本地提交（`air.abs_diff` + `quadgroup` + active-RO vs RW IOSurface aliasClass 回退）并提交 `3050ac0`（恢复 PR #69 误删的 host test 辅助符号与 BC1–BC7/UBWC4 校验，修复 `_releaseIoSurfaceRoot:` 在回收 `IOSurfaceID` 时未清理 `_rwSeenIoSurfaces` 的 bug）。
-  - **`UniXNU-sheng`（`main @ 4c40765`）**：合入上游 PR #177（`632d260`，R1–R12：`ThermalPolicy.h`、`ShengThermalBoostSnapshot` 扩展 `gpu_mc`/`mem_mc`/`pressure_level`、`CpuFreqProbe.cpp` ACK 域热曲线 + DDR mem-thermal 滞回 + R6/R11 d0/d1 LMh 保护 + R12 默认固定 Stage-1 `0xBFu` 停靠 `cpu6` + 100% d2 framing floor + `native_adreno_submit_count()`、`GpuPowerProbe.cpp` 平滑 DCVS 默认值 `active-min=3`/`span=3`/`display-wake=0` + `native_adreno_submit_count()`、`patches/xnu-12377/sheng-edge-prime-cpu.patch`），同时完整保留本地 Balanced LPM、熄屏策略、休眠静默、`ThermalLevel` 多源融合、per-VCD BCM、以及 `sheng-cpu-sched-ccidx.patch`（剥离被 `sheng-edge-prime-cpu.patch` 替代的旧 K3b `choose_processor` 片段，在 `sched_pick_idle_cpu` 之上保留 `sched_avoid_cpu0` 与 LPM A710 偏置）。
+  - **`NativeMetal`（`local/integration-20261202-2077 @ adcce30`）**：完整 rebase 到 `upstream/main`（`e6fc480`，PR #69 A750/AIR-to-NIR/ArgumentBuffers Tier 2/Metal3 + PR #70 R5–R7 coherent/WC IOSurface 快速路径、inline GL commit、64 槽 `ro_cache`、16 槽 `domain_cache`），丢弃已进上游的 5 个旧提交，保留 5 个本地提交（`air.abs_diff` + `quadgroup` + active-RO vs RW IOSurface aliasClass 回退），并新增 `3050ac0`（恢复 PR #69 误删的 host test 辅助符号与 BC1–BC7/UBWC4 校验，修复 `_releaseIoSurfaceRoot:` 未清理 `_rwSeenIoSurfaces`）与 `adcce30`（恢复 PR #69 `bd92010` 误删的 `cpp/pm4-a740/src/emitter.cpp` `#if defined(__EXCEPTIONS) && __EXCEPTIONS` 编译保护，确保 release `-fno-exceptions` 零 personality 符号构建通过）。
+  - **`UniXNU-sheng`（`main @ 4520a2a`）**：`4c40765` 合入上游 PR #177（`632d260`，R1–R12：`ThermalPolicy.h`、`ShengThermalBoostSnapshot` 扩展 `gpu_mc`/`mem_mc`/`pressure_level`、`CpuFreqProbe.cpp` ACK 域热曲线 + DDR mem-thermal 滞回 + R6/R11 d0/d1 LMh 保护 + R12 默认固定 Stage-1 `0xBFu` 停靠 `cpu6` + 100% d2 framing floor + `native_adreno_submit_count()`、`GpuPowerProbe.cpp` 平滑 DCVS 默认值 `active-min=3`/`span=3`/`display-wake=0` + `native_adreno_submit_count()`、`patches/xnu-12377/sheng-edge-prime-cpu.patch`），完整保留本地 Balanced LPM、熄屏策略、休眠静默、`ThermalLevel` 多源融合、per-VCD BCM 及 `sheng-cpu-sched-ccidx.patch`；`4520a2a` 将 `board.toml` macOS 27.3 `kernel_args` 的 `audio=12` 改为 `audio=4`。
   - **`UniXNU`（`main @ f9319898`）**：
     - `a63f9be`：cherry-pick 上游 PR #353（`0652072c`，Adreno740 / SM8550 调度与热策略 boot-args 及 NativeMetal 环境变量文档）；
     - `2e00201a`：更新 `drivers/Adreno740` 子模块指针至 `2e7fcc3`；
-    - `f9319898`：修复 `UniXNU/scripts/music-bridge/MusicFairPlayController.mm` 中 `setIsITunesStoreRequest:` → `setITunesStoreRequest:`，为 `resolveFpsCertUrl()` 与 `exchangeSpcForCkc()` 全部动态 `iTunesCloud` `objc_msgSend` 补齐 `respondsToSelector:`/`instancesRespondToSelector:` 检查及 `@try/@catch (NSException *)` 防闪退兜底，并在 `UniXNU/tests/macos/test_music_bridge.py` 新增 `test_fairplay_itunescloud_selector_and_exception_safety_asan` 回归测试（覆盖真实 setter 签名与异常兜底零会话泄漏）。
-- **本回合主机验证结果（全部在当前回合执行；新合入与修复均 Not run on hardware）**：
-  - `Adreno740`：全部 **14/14** 主机 ASan/UBSan 测试 PASS（`test_memory`、`test_system_memory`、`test_owned_below_window`、`test_vm_alias`、`test_vm`、`test_maintenance`、`test_ring`、`test_preempt`、`test_submit`、`test_userclient`、`test_obs3_manifest`、`test_client`、`test_gpu`、`test_timer`）。
-  - `NativeMetal`：`python3 tools/verify_schemas.py` **PASS**（4 schemas / 34 structs）；`cargo test -p backend-xnu-adreno -p metal-plan --lib` **PASS**（20/20 + 46/46）；`tools/run_objc_tests.py` 核心用例及 `test_r5_` / `test_depth_stencil` / `test_argument_encoder` / `test_r11..r15` / `test_occlusion_query` / `test_iosurface_active_ro` **PASS**（注：上游 PR #69 自身遗留 4 个旧 Rust `native-metal-v2-ffi` 预期断言与 2 个旧 ObjC 用例 `test_r4_purgeable` / `test_r7_single_sample` 未随 PR #69 同步，属上游既有状态而非本次回归）。
-  - `UniXNU-sheng`：5 套 ASan/UBSan 主机测试全部 **PASS**（`check-thermal-policy-host.py` 含 20k seqlock 压测、`check-thermal-level-host.py`、`check-cpufreq-snapshot-host.py` **18/18 场景**、`check-gpu-dcvs-policy-host.py`、`check-power-policy-host.py`）；`sheng-edge-prime-cpu.patch` + `sheng-cpu-sched-ccidx.patch` 对 XNU 12377 源码 `patch --batch --fuzz=0` **零 fuzz 干净应用**。
-  - `UniXNU`：`python3 -m unittest UniXNU/tests/macos/test_music_bridge.py UniXNU/tests/macos/test_corefp_helper.py UniXNU/tests/macos/test_ids_compat.py -v` **15/15 OK**（含新增 `test_fairplay_itunescloud_selector_and_exception_safety_asan` 与 `arm64e` 4K 签名打包）；`python3 UniXNU/scripts/test-runtime-inputs.py` **7/7 OK**。
-- **下一步**：等用户确认是否同时将 `scripts/baselines/awdl-on.args` 中 `audio=12` 改为 `audio=4`（消除开机 150 s 合成电源键锁屏），再构建下一个测试启动镜像（`cd88az`）并在用户同意后 `fastboot boot` 上机复验。
+    - `f9319898`：修复 `UniXNU/scripts/music-bridge/MusicFairPlayController.mm` 中 `setIsITunesStoreRequest:` → `setITunesStoreRequest:`，为 `resolveFpsCertUrl()` 与 `exchangeSpcForCkc()` 全部动态 `iTunesCloud` `objc_msgSend` 补齐 `respondsToSelector:`/`instancesRespondToSelector:` 检查及 `@try/@catch (NSException *)` 防闪退兜底，并在 `UniXNU/tests/macos/test_music_bridge.py` 新增 `test_fairplay_itunescloud_selector_and_exception_safety_asan` 回归测试。
+- **主机单测结果（全部 PASS；Not run on hardware）**：
+  - `Adreno740`：**14/14** 主机 ASan/UBSan 测试 PASS；
+  - `NativeMetal`：`tools/verify_schemas.py` **PASS**（4 schemas / 34 structs）；`cargo test -p backend-xnu-adreno -p metal-plan --lib` **PASS**（20/20 + 46/46）；`tools/run_objc_tests.py` 核心及定向用例 **PASS**；
+  - `UniXNU-sheng`：5 套 ASan/UBSan 主机测试全部 **PASS**（含 `check-cpufreq-snapshot-host.py` **18/18** 与 20k seqlock 压测）；两份 XNU 补丁 `patch --batch --fuzz=0` **零 fuzz 干净应用**；
+  - `UniXNU`：`test_music_bridge.py` + `test_corefp_helper.py` + `test_ids_compat.py` **15/15 OK**；`test-runtime-inputs.py` **7/7 OK**。
+- **测试启动镜像 `cd88az-mc120-music-on` 已构建并通过全量离线审计（2026-12-08 00:02；Not run on hardware）**：
+  - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88az-mc120-music-on.img`（`210,907,136` B，SHA-256 **`96a6a2baee9344b01a37d9495bafe713b21ce6e46c379ca2c2c093f23e827c09`**，`v4`，UEFI kernel `1,185,465` B SHA-256 `e8c690a1…`，`signature 0`）；
+  - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88az-mc120-music-on.img`（`209,715,200` B，SHA-256 **`80301131acd8953f069746810ad20c5789c95c100f4e8c20c1be4706a8e6ba7f`**；只读基线 `payload.cd88az-mc120-music-on-base.img` SHA-256 `67da8ef578a8840fafd66e0f96275f6e88d51337ed16d928ccd49b14b2f58de6`）；
+  - **XNU 内核**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/kernel/kernel.macho`（`143,933,440` B，未封签 SHA-256 `42b84b36f2063deb7d55426f0c485f991cc04c32f24c28621aadc4784348eaa4`，载荷内封签后 SHA-256 `4d49697f55ab3a740e1ad202a92888b6e2029321e0e00d7d2e8bace46e912d3b`）；`com.apple.kernel` 非代码 `__TEXT` = `1,930,548` B，余量 **`+15,052 B`**；`nm` 核验 `_native_adreno_submit_count` / `_sheng_cpufreq_snapshot_text` / `_sheng_edge_prime_cpu` / `_sheng_sched_low_power` / `_sheng_sched_note_gpu_client_thread` 全部就位；
+  - **构建日志与溯源**：`UniXNU/out/build-logs/cd88az-mc120-music-on-{kernel,payload}-build.log`（均 `exit=0`）；`UniXNU/out/provenance/cd88az-mc120-music-on{,-images}.json`；
+  - **离线审计 ALL PASS**：
+    - `bootimg-contents.py` PASS；
+    - `unixnu.toml` `theme="oc-like"` 且 `args`（`890 B`，配置行 `899 B`，含 `audio=4` 与 `awdl=1`，无 `audio=12`）与 `scripts/baselines/awdl-on.args` **逐字节一致**；
+    - `kernel.macho.trustcache` 通过 `valid_like_the_loader` 结构校验（4 modules `[18568, 144, 87, 22]`，18,818 条唯一 hash，SHA-256 `355a736c…`）；
+    - `NGPUADD2`（`412` 项，`17,657,856` B，SHA-256 `afea1134…`）全部 **22/22 Mach-O `codesign --verify --strict` PASS 且 22/22 命中 `trustcache`（`missing=0`）**：
+      - `NativeAdrenoMetal`：`driver_rev=adcce30c6cad`，`cdhash=3e1d64100845a339dd689ba359f2afcba8a4fe58`（与 `bundle-receipt.json` 严格一致，`cxx_objc_personality_imports=0`，`objc_sync_imports=0`，`objc_msgsend_stubs=0`，`air_cache_entries=308`）；
+      - `lib/libunixnu_music_bridge.dylib`：`cdhash=ebdcc6d421999eee78ff6d7274a846c4b8811f0e`（二进制字节核验含 `setITunesStoreRequest:`、零 `setIsITunesStoreRequest:`）；
+      - `bin/unixnu-corefp-helper`：`cdhash=7efdb99905143ccf75bd8fef31dead198ffcfe87`；
+      - `bin/sheng-session-restorer`：`cdhash=203d1df3e321e0212fee0a8dbde67fa068c07247`；
+    - OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载。
+- **下一步**：待用户让平板进入 fastboot 并明确同意后，执行 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88az-mc120-music-on.img` 上机验证：① `Music.app` 原生 FairPlay 播放不再闪退；② 进桌面后 150 s 不再触发黑屏/锁屏；③ MC120 R1–R12 CPU/GPU 调度与 `NativeMetal` 渲染延迟改善。
 
 ### 0-new. Apple Music Phase B 原生 FairPlay 流媒体（`libCoreLSKD.so` + `AVSampleBufferAudioRenderer`）：Gate 0 真 KSM 端到端解码 PASS + Phase 2 已合入 `UniXNU` + 测试镜像 `cd88ay-music-fairplay-on` 离线审计 PASS（2026-12-07 21:33；已上机暴露 `setIsITunesStoreRequest:` 闪退并见 `0-mc120` 修复）
 
