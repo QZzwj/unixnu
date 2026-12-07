@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-07 21:44
+更新时间：2026-12-07 23:15
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,7 +14,29 @@
 
 ## 当前状态与最近里程碑
 
-### 0-new. Apple Music Phase B 原生 FairPlay 流媒体（`libCoreLSKD.so` + `AVSampleBufferAudioRenderer`）：Gate 0 真 KSM 端到端解码 PASS + Phase 2 已合入 `UniXNU` + 测试镜像 `cd88ay-music-fairplay-on` 离线审计 PASS（2026-12-07 21:33；Not run on hardware）
+### 0-mc120. 上游 CPU/GPU MC120（R1–R12）PR 合入 + `Music.app` Phase B 闪退修复（2026-12-07 23:15；主机验证 PASS，新提交均 Not run on hardware）
+
+- **实机故障根因定位（`cd88ay-music-fairplay-on` 上机现象）**：
+  1. **`Music.app` 闪退**：`MusicFairPlayController.mm` Path 2 调用 `[ICSecureKeyDeliveryRequest setIsITunesStoreRequest:]` 触发 `NSInvalidArgumentException: unrecognized selector`。实机与主机 `iTunesCloud.framework` 运行时实证：属性 `ITunesStoreRequest` 的 getter 为 `isITunesStoreRequest`，setter 为 **`setITunesStoreRequest:`**（其余 18 个 selector 与签名 100% 匹配）。
+  2. **进桌面后约 150 s 黑屏→回锁屏→壁纸短暂全黑**：`scripts/baselines/awdl-on.args` 中 `audio=12`（`AudioProbe` 带 150 s 延迟合成电源键测试）于 ~150 s 注入一次合成电源键触发锁屏与壁纸重绘；改 `audio=4`（常规音频无合成按键）即可消除（尚未改基线，待用户确认是否随下个镜像一并调整）。
+  3. **渲染延迟 / CPU-GPU 吞吐**：上游已于 2026-12-07 合入 MC120 R1–R12 系列 PR，覆盖 Prime X3 独占调度、ACK 热策略与 `0xBFu` 固定停靠 `cpu6`、Adreno740 WB-IS 一致导入与双阶段无锁 retire、NativeMetal R5–R7 coherent/WC 快速路径与 Metal3/ArgumentBuffers Tier 2。
+- **已合入本地的上游 CPU/GPU PR（各仓均已保留备份分支 `backup/pre-mc120-20261207`）**：
+  - **`LLM-Docs`（`main @ cc80d23`）**：快进对齐 `upstream/main`（PR #9：`reports/SHENG_MC120_OPTIMIZATION_REPORT.md`、`m2v/GPU_BOOT_ARGS_REFERENCE.md`、`native-metal/SHENG_120FPS_ROADMAP.md`；零本地提交）。
+  - **`UniXNU/drivers/Adreno740`（`local/owned-map-on-18384cb @ 2e7fcc3`）**：完整 rebase 到 `origin/main`（`fabdf17`，PR #36/#37：`native_adreno_submit_count()`、GPU 调度挂钩 `sheng_sched_note_gpu_client_thread()`、`gpu-impw-seed-skip=2`、Ring 1 1.2 ms 最小时间片、WB-IS RW 导入 bit 128、`RequireUncached` WC 探针 bit 256、双阶段无锁 retire `dc civac` + `retire_in_flight`、R9 `phys_index_.findPage()`），同时完整保留 9 个本地提交（12 GiB 低窗口 `owned-map`、160-BO scoped submit + 无锁 retire 整合、Method 21 `NativeAdrenoAbiSubmitManifestFlex` 纳入 `native_adreno_submit_count()` 与调度挂钩、off-`g.lock` import/free、`native_adreno_ring_done_lockfree`、PR #34/#35、preempt rearm）；修复 `obs3AuditComplete` 门控位置与 `test_userclient.cpp` `[22][4]` 声明。
+  - **`NativeMetal`（`local/integration-20261202-2077 @ 3050ac0`）**：完整 rebase 到 `upstream/main`（`e6fc480`，PR #69 A750/AIR-to-NIR/ArgumentBuffers Tier 2/Metal3 + PR #70 R5–R7 coherent/WC IOSurface 快速路径、inline GL commit、64 槽 `ro_cache`、16 槽 `domain_cache`），丢弃已进上游的 5 个旧提交，保留 5 个本地提交（`air.abs_diff` + `quadgroup` + active-RO vs RW IOSurface aliasClass 回退）并提交 `3050ac0`（恢复 PR #69 误删的 host test 辅助符号与 BC1–BC7/UBWC4 校验，修复 `_releaseIoSurfaceRoot:` 在回收 `IOSurfaceID` 时未清理 `_rwSeenIoSurfaces` 的 bug）。
+  - **`UniXNU-sheng`（`main @ 4c40765`）**：合入上游 PR #177（`632d260`，R1–R12：`ThermalPolicy.h`、`ShengThermalBoostSnapshot` 扩展 `gpu_mc`/`mem_mc`/`pressure_level`、`CpuFreqProbe.cpp` ACK 域热曲线 + DDR mem-thermal 滞回 + R6/R11 d0/d1 LMh 保护 + R12 默认固定 Stage-1 `0xBFu` 停靠 `cpu6` + 100% d2 framing floor + `native_adreno_submit_count()`、`GpuPowerProbe.cpp` 平滑 DCVS 默认值 `active-min=3`/`span=3`/`display-wake=0` + `native_adreno_submit_count()`、`patches/xnu-12377/sheng-edge-prime-cpu.patch`），同时完整保留本地 Balanced LPM、熄屏策略、休眠静默、`ThermalLevel` 多源融合、per-VCD BCM、以及 `sheng-cpu-sched-ccidx.patch`（剥离被 `sheng-edge-prime-cpu.patch` 替代的旧 K3b `choose_processor` 片段，在 `sched_pick_idle_cpu` 之上保留 `sched_avoid_cpu0` 与 LPM A710 偏置）。
+  - **`UniXNU`（`main @ f9319898`）**：
+    - `a63f9be`：cherry-pick 上游 PR #353（`0652072c`，Adreno740 / SM8550 调度与热策略 boot-args 及 NativeMetal 环境变量文档）；
+    - `2e00201a`：更新 `drivers/Adreno740` 子模块指针至 `2e7fcc3`；
+    - `f9319898`：修复 `UniXNU/scripts/music-bridge/MusicFairPlayController.mm` 中 `setIsITunesStoreRequest:` → `setITunesStoreRequest:`，为 `resolveFpsCertUrl()` 与 `exchangeSpcForCkc()` 全部动态 `iTunesCloud` `objc_msgSend` 补齐 `respondsToSelector:`/`instancesRespondToSelector:` 检查及 `@try/@catch (NSException *)` 防闪退兜底，并在 `UniXNU/tests/macos/test_music_bridge.py` 新增 `test_fairplay_itunescloud_selector_and_exception_safety_asan` 回归测试（覆盖真实 setter 签名与异常兜底零会话泄漏）。
+- **本回合主机验证结果（全部在当前回合执行；新合入与修复均 Not run on hardware）**：
+  - `Adreno740`：全部 **14/14** 主机 ASan/UBSan 测试 PASS（`test_memory`、`test_system_memory`、`test_owned_below_window`、`test_vm_alias`、`test_vm`、`test_maintenance`、`test_ring`、`test_preempt`、`test_submit`、`test_userclient`、`test_obs3_manifest`、`test_client`、`test_gpu`、`test_timer`）。
+  - `NativeMetal`：`python3 tools/verify_schemas.py` **PASS**（4 schemas / 34 structs）；`cargo test -p backend-xnu-adreno -p metal-plan --lib` **PASS**（20/20 + 46/46）；`tools/run_objc_tests.py` 核心用例及 `test_r5_` / `test_depth_stencil` / `test_argument_encoder` / `test_r11..r15` / `test_occlusion_query` / `test_iosurface_active_ro` **PASS**（注：上游 PR #69 自身遗留 4 个旧 Rust `native-metal-v2-ffi` 预期断言与 2 个旧 ObjC 用例 `test_r4_purgeable` / `test_r7_single_sample` 未随 PR #69 同步，属上游既有状态而非本次回归）。
+  - `UniXNU-sheng`：5 套 ASan/UBSan 主机测试全部 **PASS**（`check-thermal-policy-host.py` 含 20k seqlock 压测、`check-thermal-level-host.py`、`check-cpufreq-snapshot-host.py` **18/18 场景**、`check-gpu-dcvs-policy-host.py`、`check-power-policy-host.py`）；`sheng-edge-prime-cpu.patch` + `sheng-cpu-sched-ccidx.patch` 对 XNU 12377 源码 `patch --batch --fuzz=0` **零 fuzz 干净应用**。
+  - `UniXNU`：`python3 -m unittest UniXNU/tests/macos/test_music_bridge.py UniXNU/tests/macos/test_corefp_helper.py UniXNU/tests/macos/test_ids_compat.py -v` **15/15 OK**（含新增 `test_fairplay_itunescloud_selector_and_exception_safety_asan` 与 `arm64e` 4K 签名打包）；`python3 UniXNU/scripts/test-runtime-inputs.py` **7/7 OK**。
+- **下一步**：等用户确认是否同时将 `scripts/baselines/awdl-on.args` 中 `audio=12` 改为 `audio=4`（消除开机 150 s 合成电源键锁屏），再构建下一个测试启动镜像（`cd88az`）并在用户同意后 `fastboot boot` 上机复验。
+
+### 0-new. Apple Music Phase B 原生 FairPlay 流媒体（`libCoreLSKD.so` + `AVSampleBufferAudioRenderer`）：Gate 0 真 KSM 端到端解码 PASS + Phase 2 已合入 `UniXNU` + 测试镜像 `cd88ay-music-fairplay-on` 离线审计 PASS（2026-12-07 21:33；已上机暴露 `setIsITunesStoreRequest:` 闪退并见 `0-mc120` 修复）
 
 - **查重记录（2026-12-07）**：`UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`、`LLM-Docs` 均无 Phase B / `libCoreLSKD.so` Apple Music FairPlay Streaming 实现——**查过，没有**。
 - **架构与设计计划**：[`docs/superpowers/plans/2026-12-07-apple-music-phase-b-fairplay-streaming.md`](docs/superpowers/plans/2026-12-07-apple-music-phase-b-fairplay-streaming.md)。
