@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-07 21:33
+更新时间：2026-12-07 21:44
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -799,6 +799,10 @@
     3. **`UniXNU/Ath12kWifi#18`**（`zus12873:feat/awdl-airdrop-wifi-perf` → `main`，[PR #18](https://github.com/UniXNU/Ath12kWifi/pull/18)）：整合本地 57 个自有小提交（AWDL/AirDrop 引擎 + WMI/ROC/REO 桥 + HE MCS 12/13 限幅 + WCN7850 全链路性能，13 份补丁与 11/11 宿主机单测全绿）；
     4. **`UniXNU/QcaBluetooth#7`**（`zus12873:feat/wifi-awdl-le-scan-coex` → `main`，[PR #7](https://github.com/UniXNU/QcaBluetooth/pull/7)）：2.4 GHz Wi-Fi/AWDL 共存期 LE 扫描限流（3/3 宿主机单测全绿）；
     5. **`UniXNU/UniXNU-sheng#178`**（`zus12873:feat/wifi-awdl-perf` → `main`，[PR #178](https://github.com/UniXNU/UniXNU-sheng/pull/178)）：整合 `awdl0`/AirDrop 栈、HW 校验和卸载、512 B MRRS、MSI 唤醒 `pSleep`、BPF tap、Darwin errno 与 `kern.unixnu_wifi_log`（8/8 宿主机单测全绿），并已同步关闭被完全覆盖的旧 **`UniXNU/UniXNU-sheng#130`**。
+  - **补提原生多指触控板 3 仓联动上游 PR（2026-12-07 21:42–21:44，用户确认后按依赖顺序推送并建 PR；均基于各仓最新 `upstream/main`，保留上游 `QcomDevAuth` 代码、零硬编码本地路径、零 AI 署名；独立 PR 分支为宿主机验证 `Not run on hardware`，对应集成栈已自 2026-11-25 在 `sheng` macOS 27.3 实机运行）**：
+    1. **`UniXNU/XnuPrelink#10`**（`zus12873:feat/prune-unprelinked-personalities` → `main`，[PR #10](https://github.com/UniXNU/XnuPrelink/pull/10)，`cece654`）：`fileset_emit.py` 裁剪指向 prelink closure 之外 bundle 的 `IOKitPersonalities`（`unittest discover` 67/67 PASS）；
+    2. **`UniXNU/UniXNU#355`**（`zus12873:feat/macos-native-multitouch-trackpad` → `main`，[PR #355](https://github.com/UniXNU/UniXNU/pull/355)，`38027c3f` + `f9dd2ea2`）：更新 `kits/XnuPrelink` 指针、`profile.toml` 增列 `com.apple.driver.AppleTopCaseDriverV2` 与 `tests/macos/test_macos27_trackpad.py`（实测真实 `26C5035r` kernelcache 裁剪 `185 -> 128`、精确丢弃 57 条悬空目标）；
+    3. **`UniXNU/UniXNU-sheng#179`**（`zus12873:feat/macos-native-multitouch-trackpad` → `main`，[PR #179](https://github.com/UniXNU/UniXNU-sheng/pull/179)，`f8e027f`）：`MTCompactV7`（`0x31`）打包、`ShengTrackpadCover` 原生内置 Apple 触控板 + 6 项 Feature Reports + 抬手 slot 留一帧/无偏角/键盘独立兜底与 `porting.toml`（7 套键盘/触控板/I2C/TEE/合盖 ASan/UBSan 宿主机单测全绿：`check-wn8030-host` 2655、`check-keyboard-cover-host` iPadOS 5200 / macOS 8187 等）。
 - 平板当前：`cd88ax-awdl-roc-coex-on`（2026-12-07 18:36 从内存启动；有线 `en6` `1000baseT` + 5 GHz 80 MHz 11ac `866.7 Mbps` 热点实测单跳冒烟 `528.3 Mbps`、单流 `443.0 Mbps`、`39.7 GB` 零错误/零内存泄漏，大流量 AWDL ROC 降 15×–30× 且 10 s 内自恢复 `p=4` 对端；待测 160 MHz Wi-Fi 6 + 2.5G 口单跳破千兆上限，或先下调 `sta_active` 门槛消除空载 `4%` ping 丢包）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
