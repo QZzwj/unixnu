@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-07 17:56
+更新时间：2026-12-07 18:03
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -46,14 +46,24 @@
     5. `Terminal`：出窗 `4.564 s`，CPU 降至 `1%` → `DONE_READY`（总 `8.606 s`）
     6. `Activity Monitor`：出窗 `3.079 s`，CPU 降至 `28%` → `DONE_READY`（总 `8.126 s`）
   - **最终汇总**：`RESTORE_COMPLETE gate0=READY queued=6 restored=6 timed_out=0 skipped=0 mem_stop=0`，全程内存压力维持 `NORMAL (raw=1)`，随后 `+96.683s` 进入 `OBSERVER_ACTIVE mode=event_driven_zero_poll`；用户肉眼确认逐一恢复启动。
-- **轻量应用优先动态路由升级（2026-12-07 17:55 已部署至平板并完成运行态核验，待重登/冷启实测新排序）**：
+- **轻量应用优先动态路由升级与实机复验 PASS（2026-12-07 17:55 部署，18:00–18:02 退出登录→重登全链路实测 PASS，`session=3A68A4DC-E3B8-459F-839B-C926F23642DB:lw=4443:1796637644`）**：
   - 在 `SessionRestoreCore.h` + `sheng-session-restorer.m` 新增两阶段动态路由引擎（默认 `RoutingMode = lightweight-first`，支持配置 `PinnedApps` / `LightApps` / `HeavyApps` / `RoutingMode = mru`）：
     1. **选优阶段**：先保留 `PinnedApps` 及前 `6` 个最活跃 MRU 应用（避免低 MRU 轻应用挤掉刚用过的重应用）；
     2. **动态重排阶段**：综合实时进程树物理内存 `ri_phys_footprint`（`<= 140 MiB` 轻 / `>= 350 MiB` 重）、子进程数（`>= 4` 重）、历史启动耗时 EMA（`<= 10.5 s` 轻 / `>= 18 s` 重）与 `.app/Contents/Frameworks` 框架检测（Electron/CEF/Chromium/Qt），按 **`PINNED → LIGHT → MEDIUM → HEAVY`** 稳定排序（同类内保持 MRU 顺序），重应用天然排到末尾与内存熔断协同。
-  - 同步收口实测发现的 2 项微调：`wallpaper_timeout_ms` 默认由 `8000 ms` 放宽至 `15000 ms`；`startObserving` 初始同步改为 `touchFront:NO` 消除第 6 个应用置顶导致的 MRU 轮转；`--status` 新增 `projected_next_login_route` 预览；`deploy-to-tablet.sh` 调整为先 `bootout` 再 `--capture-now` 避免旧进程退出回写覆盖。
-  - **主机验证**：`python3 scripts/session-restorer/check-session-restorer-host.py` 全部 PASS——ASan/UBSan **`184/184`** checks PASS、`arm64e` 零 `__mod_init_func` + 4 KiB 签名 PASS、`projected_next_login_route` / `--dry-run` / `SIGTERM` 全部 PASS。
-  - **平板运行态实测（`pid=4172`，`mode=lightweight-first`，`wall_cap=15000ms`）**：已自动采集实时内存与进程树（`Steam 629MB/10pids [HEAVY]`、`WPS 229MB/2pids [HEAVY]`、`Maps 309MB/1pid [MEDIUM]`、`Safari 60MB/1pid [MEDIUM]`、`SystemSettings 77MB/1pid [MEDIUM]`、`ActivityMonitor 108MB/1pid [LIGHT]`），将 MRU #1 的 `Steam` 与 #5 的 `WPS` 动态后置至队尾，下次登录预览路由：`1. ActivityMonitor [LIGHT] → 2. Safari [MEDIUM] → 3. Maps [MEDIUM] → 4. SystemSettings [MEDIUM] → 5. Steam [HEAVY] → 6. WPS [HEAVY]`。
-- **待测项**：待用户再次退出登录重登（或冷启动）实测轻量优先路由及 EMA 自学习落盘；确认满意后推进 Phase 2（集成进 `UniXNU/scripts/build-boot-runtime.py` `NGPUADD2` + trustcache 写入启动镜像）。
+  - 同步收口 2 项微调：`wallpaper_timeout_ms` 放宽至 `15000 ms`；`startObserving` 初始同步改为 `touchFront:NO` 消除 MRU 轮转；`--status` 新增 `projected_next_login_route`；`deploy-to-tablet.sh` 先 `bootout` 再 `--capture-now`。
+  - **主机验证**：`python3 scripts/session-restorer/check-session-restorer-host.py` 全部 PASS（ASan/UBSan **`184/184`**、`arm64e` 零 `__mod_init_func` + 4 KiB 签名、`projected_next_login_route` / `--dry-run` / `SIGTERM`）。
+  - **平板实机复验数据（退出登录 → 重登，`pid=4566`）**：
+    - 退出防清空保护命中：`SHUTDOWN_FLUSH reason=SIGTERM preserved_apps=11 discarded_pending_removals=6`；
+    - Gate 0 独占 15 s 窗口让壁纸先初始化（`GATE0_TIMEOUT elapsed_ms=15031`，登录完成后 `WallpaperAgent pid=4527` 确认 `1524x1016` 在屏）；
+    - **原 MRU #1 为重型 `WPS Office`，动态路由成功把前 5 个轻中量原生应用前置、把 `WPS Office` 推到最后 #6**：
+      1. `Activity Monitor [LIGHT]`（原 MRU #3）：出窗 `3.054 s` → `DONE_READY` **`5.007 s`**（CPU `0%`，`78 MB`）
+      2. `System Settings [MEDIUM→学习升为 LIGHT]`（原 MRU #2）：出窗 `4.830 s` → `DONE_READY` **`9.349 s`**（CPU `1%`，`102 MB`）
+      3. `Maps [MEDIUM]`（原 MRU #4）：出窗 `2.501 s` → `DONE_READY` **`7.759 s`**（CPU `1%`，`307 MB`）
+      4. `Safari [MEDIUM]`（原 MRU #6）：出窗 `5.538 s` → `DONE_READY` **`10.853 s`**（CPU `0%`，`52 MB`）
+      5. `Terminal [MEDIUM]`（原 MRU #7）：出窗 `3.918 s` → `DONE_READY` **`7.871 s`**（CPU `1%`，`270 MB`）
+      6. `WPS Office [HEAVY]`（原 MRU #1）：出窗 `8.633 s` → `DONE_READY` **`23.513 s`**（CPU `3%`，`309 MB`，`tree_pids=2`）
+    - **最终汇总**：`RESTORE_COMPLETE mode=lightweight-first queued=6 restored=6 timed_out=0 skipped=0 mem_stop=0`，全程内存压力 `NORMAL (raw=1)`；前 5 个常用轻量/原生应用在 45 s 内全部就绪，且恢复完成后 `WPS Office` 仍保持 MRU #1（零轮转漂移），全部 6 个应用的真实 `avg_settle_ms` EMA 与 `rss` 已落盘。
+- **下一步**：Phase 1 实机闭环验证完成；如用户确认，推进 **Phase 2**（将 `sheng-session-restorer` 封装接入 `UniXNU/scripts/build-boot-runtime.py` `NGPUADD2` + trustcache 写入启动镜像，开箱自带且零占内核 `__TEXT`）。
 
 ### 0.0 AirDrop 双向发现不了：根因与 `cd88r-awdl-mon-diag-on`（2026-12-05 04:2x，Claude；镜像 Not run on hardware）
 
