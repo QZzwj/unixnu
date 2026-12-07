@@ -192,6 +192,10 @@ run_ssh < "$PLIST_RENDERED"
 echo "==> Activating LaunchAgent and switching TAL to ordered Phase 1 handoff..."
 REMOTE_CMD="
     set -eu
+    UID_NUM=\$(id -u)
+    # Stop any prior instance first so its SIGTERM flush does not overwrite --capture-now
+    launchctl bootout \"gui/\${UID_NUM}/${LABEL}\" 2>/dev/null || true
+
     # Verify binary runs cleanly and capture currently open GUI apps BEFORE changing TAL defaults
     \"\$HOME/${REMOTE_BIN_REL}\" --capture-now
 
@@ -209,8 +213,6 @@ REMOTE_CMD="
     defaults write com.apple.loginwindow TALBlockSavingAndLaunch -bool true
     defaults write com.apple.loginwindow TALLogoutSavesState -bool false
 
-    UID_NUM=\$(id -u)
-    launchctl bootout \"gui/\${UID_NUM}/${LABEL}\" 2>/dev/null || true
     launchctl bootstrap \"gui/\${UID_NUM}\" \"\$HOME/${REMOTE_PLIST_REL}\"
 
     # Wait briefly for agent startup log and print live status
