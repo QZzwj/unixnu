@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-07 18:20
+更新时间：2026-12-07 19:12
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -728,7 +728,7 @@
       1. 拓扑 B 的 `~490 Mbps` 上限已贴近双跳 160 MHz 共享空口物理天花板，**下一步用拓扑 A（Mac 接 USB 2.5G 网卡 `en6` 有线连路由器）测单跳极限**（预计直冲 800–1300+ Mbps）；
       2. 空闲态 AWDL 离信道 ROC 仍造成 `worker max-step-us = 100–106 ms` 及空载 ping `6%` 丢包，满载时 2000 ms 退避仍留有每 ~2 s 一次 `41–48 ms` 暂停（对应 UDP 下行 `0.8%` 丢包与 TCP 重传），后续可进一步收紧无发现需求时的离信道频率；
       3. 上行超空口上限时软件 1024 槽环直接 `tx refused`（下行全程 `0`，仅超载上行触发），后续如需极限千兆上行可加深 TX 环或接入队列流控。
-- **cd88ax-awdl-roc-coex-on（AWDL 离信道 ROC 精细退避 + WMI MSI 唤醒 + 2048 槽 TX 环）（2026-12-07 17:35 构建与离线全量审计 PASS；Not run on hardware）**：
+- **cd88ax-awdl-roc-coex-on（AWDL 离信道 ROC 精细退避 + WMI MSI 唤醒 + 2048 槽 TX 环）（2026-12-07 18:36 已上机 `fastboot boot` 并完成拓扑 A 全套 `iperf3` 实测，PASS）**：
   - **查重记录（2026-12-07）**：`gh search prs --owner UniXNU "awdl roc OR offchan OR remain_on_channel OR tx_ring"` 与本地子仓检索——**查过，没有**。
   - **代码提交（`Ath12kWifi @ 9f32a5e`、`UniXNU-sheng @ c59b0a2`）**：
     1. **AWDL 发现加速窗与分层离信道退避（`Ath12kWifi @ 9f32a5e`，`src/nw_awdl_bridge.c`）**：
@@ -742,7 +742,25 @@
     - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ax-awdl-roc-coex-on.img`（`210,915,328` B，SHA-256 **`2de604839c45c11be97025fe7d68e547b47a76c161b958e81eb0fe6d9397d77f`**）
     - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88ax-awdl-roc-coex-on.img`（`209,715,200` B，SHA-256 **`01026b0c956d335eace3a5c8603a910c73bd1ad16018d1038ec755b51c612a9c`**）；内核 `kernel.macho`（`143,933,440` B，未封口 SHA-256 `2811764644a73c5091f4a8044f6c5a2e0389c422c4694b6660dc77a78add7327`，封口 SHA-256 `bf56dee1dd14abab…`，`com.apple.kernel` 非代码 `__TEXT` `1,930,402 B`，余量 **`15,198 B`**，零字节增长）；构建日志 `cd88ax-awdl-roc-coex-on-kernel-build.log` **0 警告 0 错误**；溯源 `UniXNU/out/provenance/cd88ax-awdl-roc-coex-on.json`（SHA-256 `9b6f80f1…`）。
     - 解包离线审计：`bootimg-contents.py` PASS；12 GiB M6.0 UEFI 内核 SHA-256 **`472370e2d8d473f41b0670ddb5b6129ff84afd53b4aca9a3571abc12f515946f`**（`signature 0`，逐字节匹配 `boot-bigwin-m60-12g-v2.img`）；`unixnu.toml` `theme="oc-like"` 且 `args`（`900 B`）与 `scripts/baselines/awdl-on.args` 逐字一致；`NGPUADD2`（`410` 项，`17,489,448 B`）全部 **21/21 Mach-O `codesign --verify --strict` PASS 且 `kernel.macho.trustcache` 21/21 全命中（`missing=0`）**；OS DMG `/private/tmp/unixnu-os-26C5035r` 已干净卸载。
-- 平板当前：`cd88aw-wifi-perf-on`（2026-12-07 15:25 从内存启动；拓扑 B 双跳实测 TCP 下行 8 流 `491.6 Mbps` / 峰值 `585.6 Mbps`、120 s 长稳 `381.8 Mbps`、累计 19 GB 零 MCS 丢包/零校验和错/零内存泄漏；`cd88ax-awdl-roc-coex-on` 已就绪待用户同意 `fastboot boot` 做拓扑 B A/B 复测，随后再测拓扑 A 有线单跳天花板）。
+  - **上机实测结果（2026-12-07 18:36 `fastboot boot` 启动，槽位 `a` / `retry=6` / `4377 mV`，`bootsessionuuid=075AA30C…`；18:57–19:10 拓扑 A 有线 `en6` 全套 `iperf3 3.21` 实测 PASS）**：
+    - **测试条件（拓扑 A，单跳有线对端）**：MacBook Air `USB 10/100/1G/2.5G LAN`（`en6`, `1000baseT <full-duplex>`，DHCP 同网段，`netstat` 核验 `en6` 承担 >99.5% 流量）↔ 路由器 ↔ 平板（`en0`, **5 GHz Ch 44 / 80 MHz / `802.11ac` VHT MCS 9, PHY `866.7 Mbps`**, `-28 dBm`, `options=403<RXCSUM,TXCSUM,CHANNEL_IO>`；测试用 `/tmp/iperf3-bench` 测后已删除 `REMOVED_OK`）。
+    - **3 秒冒烟 (`-R -P 4`)**：**`528.3 Mbps`**（达到 `866.7 Mbps` 80 MHz 11ac 理论 MAC 上限 ~61%）。
+    - **E1（TCP 吞吐，`-t 20 -O 5`）**：
+      - 下行单流 (`-R -P 1`)：**`443.0 Mbps`**（1s 峰值 **`525.3 Mbps`**；第 2 轮 **`406.9 Mbps`, `retr=0`**）；4 流 `409.2 / 380.6 Mbps`；8 流 `390.8 Mbps`；CPU **`84%–89% idle`**；
+      - 上行单流 (`-P 1`)：**`288.8 Mbps`**（**`retr=0`、`tx refused +0`**）；4 流 `294.8 Mbps`；8 流 **`300.5 Mbps`**；双向 `--bidir -P 4` **`346.9 Mbps`**（TX `252.1` + RX `94.8`）。
+    - **E2（UDP 阶梯扫频，`-l 1400 -t 10`）**：
+      - 上行：`100M` `0.00%`（`1/89,288`）、`200M` **`0.00%`（`0/178,583`, jitter `0.063 ms`）**、`300M–950M` 稳在 `283–294 Mbps`（80 MHz 11ac 上行上限），**全程 `100M → 950M` 上行压测 `tx refused +0`**（2048 槽 / 4 MiB TX 环实机见效）；
+      - 下行：`100M` `0.16%`（前 5s `0/44,672`）、`300M` `1.01%`、`400M` `388.0 Mbps`（`2.97%`）、`500M` 触达 80 MHz 11ac 物理拐点 `394.8 Mbps`。
+    - **E3（延迟与缓冲膨胀，`ping -i 0.2 -> en6`）**：
+      - 满载下行：**`0.0%` 丢包（`75/75`）**，`min/avg/max = 12.3 / 78.6 / 166.6 ms`；
+      - 满载上行：**`0.0%` 丢包（`75/75`）**（较 `cd88aw` 的 `1.3%` 降至 `0%`）；
+      - 空载：`4.0%` 丢包（`48/50`），`min/avg/max = 2.83 / 9.40 / 90.10 ms`（定位：`ping -i 0.2` 仅 ~10 fps，低于 `NW_STA_ACTIVITY_THRESHOLD = 25 帧 / 250 ms`［100 fps］，未触发 `sta_active`）。
+    - **E4（120 秒长稳压测 `-R -P 4`）与全量驱动体检（累计 `16.7 GB` RX / `23.0 GB` TX = `39.7 GB`）**：
+      - 前 25 s 跑在 `366–436.7 Mbps`，`t=30..120 s` 4 条流同步平稳回落至 `211–248 Mbps`（120 s 均速 `271.5 Mbps`，单流均衡 `62.7–78.4 Mbps`，系 AP / Ch 44 同频邻区空口协商而非平板驱动瓶颈；平板 CPU 全程 `83%–87% idle`）；
+      - 全程累计 **`12,184,969` RX / `9,963,813` TX**：**`0` `Ierrs` / `0` `discarded for bad checksum` / `0` `out-of-order` / `0` `dropped due to low memory` / `0` `input stalls` / `0` `rx no buffer` / `0` `DMA failures` / `0` `invalid mcs` / `0` `DUP!`**；`rx rings refill free 4095/4096`；DMA 池命中 **`22,154,919` 次（`99.12%`）**稳锁 `12.0 MiB`；
+      - **`cd88ax` 核心优化实机闭环**：大流量期间 AWDL ROC 降至 **`2–5 次 / 30 s`**（较空载 `61 次 / 30 s` 下降 **15×–30×**），`worker max-step-us` 从 `101–116 ms` 降至 **`38–46 ms`**（下行 `yields 3–5`），E4 停流后 10 s 内 `awdl: st` 立即重同步 **`p=4`** 个 Apple 对端（AirDrop 发现零回归）。
+    - **剩余两项清晰下一步**：① 降低 `sta_active` 门槛（或在关联后稳态静默期也启用轻量级安全退避）以消除 `ping -i 0.2` 剩余 `4%` 空载丢包；② 测破千兆单跳天花板需将平板切至 **5 GHz 160 MHz Wi-Fi 6（`802.11ax`, `2161–2402 Mbps` PHY）**热点，并将 Mac `en6` 接入路由器 **2.5G LAN 口**。
+- 平板当前：`cd88ax-awdl-roc-coex-on`（2026-12-07 18:36 从内存启动；有线 `en6` `1000baseT` + 5 GHz 80 MHz 11ac `866.7 Mbps` 热点实测单跳冒烟 `528.3 Mbps`、单流 `443.0 Mbps`、`39.7 GB` 零错误/零内存泄漏，大流量 AWDL ROC 降 15×–30× 且 10 s 内自恢复 `p=4` 对端；待测 160 MHz Wi-Fi 6 + 2.5G 口单跳破千兆上限，或先下调 `sta_active` 门槛消除空载 `4%` ping 丢包）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
