@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-07 19:24
+更新时间：2026-12-07 20:50
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,26 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0-new. Apple Music Phase B 原生 FairPlay 流媒体（`libCoreLSKD.so` + `AVSampleBufferAudioRenderer`）：Gate 0 真 KSM 端到端解码 PASS + Phase 2 已合入 `UniXNU`（2026-12-07 20:50；Host 全量 PASS，尚未打新启动镜像 / Not run on hardware）
+
+- **查重记录（2026-12-07）**：`UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`、`LLM-Docs` 均无 Phase B / `libCoreLSKD.so` Apple Music FairPlay Streaming 实现——**查过，没有**。
+- **架构与设计计划**：[`docs/superpowers/plans/2026-12-07-apple-music-phase-b-fairplay-streaming.md`](docs/superpowers/plans/2026-12-07-apple-music-phase-b-fairplay-streaming.md)。
+- **Gate 0 主机真 KSM 端到端实测 PASS**（`scripts/gate0-music-fairplay-smoke.py`）：
+  - 逆向确认 `libstoreapi.so` / `libCoreLSKD.so` `KD*` 精确 C ABI，并查明 `libCoreLSKD.so` 初始化需 >1024 个 `pthread_rwlock_t`（修复 `bionic_shim.c` 1024 槽线性数组为 16384 槽开放寻址哈希表，同时消除 `libFPDIFor3P.so` `-44652`）。
+  - 实测 `KDDecryptOneSampleiTunes` 5 参签名为 `(decrypt_ctx, flags, const uint8_t *src, uint8_t *dst, uint32_t len)`（无 IV 参数，IV 在 CKC 内部；`flags=1` 跳过前 16B 明文头，因此对从字节 0 加密的 `cbc2`/`cbcs` 音频帧前补 16 个 `0x00` 字节再截去返回前 16B 即可完整解密）。
+  - 真轨 `1440857786`（`30:cbcp256`，`scheme=cbc2`，430 帧 AAC-LC）：`KD_GEN_MOVIE_ID` → `KD_GEN_SPC`（FPS v2, 5344 B）→ Apple 生产 KSM（`status=0`）→ `KD_PROCESS_CKC`（924 B CKC, `rc=0`）→ `KD_DECRYPT_BATCH`（ASan/UBSan 下 **22.8 ms / 14.4 MiB/s**）→ `afconvert` 检出 **438,208 帧立体声 44.1 kHz PCM（9.937 s，peak=17073，rms=2943.5）**。
+- **Phase 1 & Phase 2 实现（`UniXNU` commits `7261988d`、`0f31cefc`、`4655b88d`）**：
+  - `UniXNU/scripts/corefp-helper/{bionic_shim.c,corefp_ipc.h,corefp_ipc.c}`：16384 槽同步对象哈希表 + KD/FPS 会话与 opcodes `29..37`（含批量 `src -> dst` 解密 `KD_DECRYPT_BATCH`）。
+  - `UniXNU/scripts/music-bridge/{MusicFairPlayController.hpp,MusicFairPlayController.mm,MusicBridge.mm,build.py}`：
+    - 复用 `Music.app` 原生 `ITAVAsset.assetURL`、`hlsMetadataDict` 与 `ITMPAVItem._storeRequestContext`，零 Chrome / 零二次网页登录；
+    - 通过 `iTunesCloud` `ICSecureKeyDeliveryRequest` + `ICURLBagProvider` 换取 CKC，经 `unixnu-corefp-helper` 分块（≤2 MiB）批量解密，经 `CMAudioSampleBufferCreateReadyWithPacketDescriptions` + `AVSampleBufferAudioRenderer` / `AVSampleBufferRenderSynchronizer` 原生 CoreAudio 输出（支持 AAC 与 Lossless ALAC、`UNIXNU_MUSIC_QUALITY=auto|aac|lossless`、seek/暂停/音量/路由切换自动重排）；
+    - 双后端可切换：`UNIXNU_MUSIC_BACKEND=fairplay|widevine`（当 `unixnu-corefp-helper` 报告 `kd_fps_decrypt=true` 时默认走 `fairplay`，未配置 `.so` 时自动回退 `widevine`）。
+- **本回合主机验证（全部 PASS；Not run on hardware）**：
+  - `python3 -m unittest UniXNU/tests/macos/test_music_bridge.py UniXNU/tests/macos/test_corefp_helper.py UniXNU/tests/macos/test_ids_compat.py -v`：**14/14 OK**（含 ASan/UBSan 下的 M3U8/fMP4 AAC+ALAC 解析、双后端切换、Mock KSM+CoreFP 端到端与零会话泄漏验证、`arm64e` + pure-`arm64` 打包、真 `.so` 测试）；
+  - `python3 UniXNU/scripts/test-runtime-inputs.py`：**7/7 OK**；
+  - 二进制合规：`libunixnu_music_bridge.dylib`（`arm64e`，0 `__mod_init_func`，4K 签名 CDHash `8c0b4c40965b4e7bd7b67d069d267f9c2ade4ecb`）；`unixnu-corefp-helper`（pure `arm64` 0 PAC，`allow-jit`，4K 签名 CDHash `7efdb99905143ccf75bd8fef31dead198ffcfe87`）。
+- **下一步**：征得用户同意后，用 `./unixnu --os macos-27 build payload` 打出含新版 `NGPUADD2`（带新 CDHash 写入 `trustcache`）的测试启动镜像并 `fastboot boot` 上机实测 `Music.app` 原生 FairPlay 播放（以及确认 `~/Library/Logs/UniXNU/music-fairplay.log` 日志和 `Lossless ALAC`）。
 
 ### 0. 开机有序会话恢复（壁纸优先 + 轻量优先 1→2→3 串行前台恢复）：Phase 1 实机两轮 PASS + Phase 2 已合入 `UniXNU` `NGPUADD2` 镜像构建（2026-12-07 18:12）
 
