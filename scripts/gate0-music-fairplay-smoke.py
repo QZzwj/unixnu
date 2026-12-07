@@ -105,21 +105,14 @@ class CoreFPClient:
     def kd_process_ckc(self, exchange_sid: int, ckc: bytes) -> tuple[int, int, bytes]:
         return self.call(OP_KD_PROCESS_CKC, ckc, session_id=exchange_sid)
 
-    def kd_decrypt_sample(self, decrypt_sid: int, flags: int, iv: bytes, sample: bytes) -> tuple[int, bytes]:
-        req = (
-            struct.pack("<II", flags, len(iv))
-            + iv
-            + struct.pack("<I", len(sample))
-            + sample
-        )
+    def kd_decrypt_sample(self, decrypt_sid: int, flags: int, sample: bytes) -> tuple[int, bytes]:
+        req = struct.pack("<II", flags, len(sample)) + sample
         st, _sid, body = self.call(OP_KD_DECRYPT_SAMPLE, req, session_id=decrypt_sid)
         return st, body
 
-    def kd_decrypt_batch(self, decrypt_sid: int, flags: int, items: list[tuple[bytes, bytes]]) -> tuple[int, list[bytes], bytes]:
-        chunks = [struct.pack("<II", flags, len(items))]
-        for iv, sample in items:
-            chunks.append(struct.pack("<I", len(iv)))
-            chunks.append(iv)
+    def kd_decrypt_batch(self, decrypt_sid: int, flags: int, samples: list[bytes]) -> tuple[int, list[bytes], bytes]:
+        chunks = [struct.pack("<II", flags, len(samples))]
+        for sample in samples:
             chunks.append(struct.pack("<I", len(sample)))
             chunks.append(sample)
         st, _sid, body = self.call(OP_KD_DECRYPT_BATCH, b"".join(chunks), session_id=decrypt_sid)
@@ -127,7 +120,7 @@ class CoreFPClient:
             return st, [], body
         out: list[bytes] = []
         off = 0
-        for _ in range(len(items)):
+        for _ in range(len(samples)):
             slen = struct.unpack_from("<I", body, off)[0]
             off += 4
             out.append(body[off : off + slen])
@@ -1138,97 +1131,48 @@ def run_live_smoke(args: argparse.Namespace) -> int:
                 return 1
             print(f"  KD_PROCESS_CKC OK! ckc_len={len(ckc_bytes)} decrypt_sid={dec_sid}")
 
-            print("[6/6] Decrypting fMP4 samples via KD_DECRYPT_BATCH (flags=1) and verifying PCM via afconvert...", flush=True)
-            print(f"  sample[0] len={len(seg_parsed['samples'][0]['data'])} enc[:24]={seg_parsed['samples'][0]['data'][:24].hex()} iv={seg_parsed['samples'][0]['iv'].hex() or '<none>'}", flush=True)
+            print("[6/6] Decrypting fMP4 samples via KD_DECRYPT_BATCH (src -> dst, flags=1) and verifying PCM via afconvert...", flush=True)
+            raw_samples = [s["data"] for s in seg_parsed["samples"]]
+            print(f"  sample[0] len={len(raw_samples[0])} enc[:24]={raw_samples[0][:24].hex()}", flush=True)
 
-            def norm_iv(iv: bytes) -> bytes:
-                if not iv:
-                    return b""
-                return iv + b"\x00" * max(0, 16 - len(iv))
-
-            has_extracted_iv = any(bool(s["iv"]) for s in seg_parsed["samples"])
-            variants: list[tuple[str, int, str, int, bool]] = []
-            # (label, flags, iv_mode, lead_clear_bytes, align16_only)
-            if has_extracted_iv:
-                variants.extend([
-                    ("extracted_iv_full", 1, "extracted", 0, False),
-                    ("extracted_iv_skip16", 1, "extracted", 16, False),
-                    ("extracted_iv_align16", 1, "extracted", 0, True),
-                ])
-            variants.extend([
-                ("null_iv_full", 1, "null", 0, False),
-                ("null_iv_skip16", 1, "null", 16, False),
-                ("null_iv_align16", 1, "null", 0, True),
-                ("zero_iv_skip16", 1, "zero", 16, False),
-                ("zero_iv_full", 1, "zero", 0, False),
-            ])
-
-            chosen_variant: str | None = None
+            total_sample_bytes = sum(len(d) for d in raw_samples)
+            chosen_flags: int | None = None
             clear_samples: list[bytes] = []
-            total_sample_bytes = sum(len(s["data"]) for s in seg_parsed["samples"])
-            for vname, flags, iv_mode, lead_clr, align16 in variants:
-                req_items: list[tuple[bytes, bytes]] = []
-                prefixes: list[bytes] = []
-                suffixes: list[bytes] = []
-                for s in seg_parsed["samples"]:
-                    raw = s["data"]
-                    if iv_mode == "extracted":
-                        iv = norm_iv(s["iv"])
-                    elif iv_mode == "null":
-                        iv = b""
-                    else:
-                        iv = b"\x00" * 16
-                    pre = raw[:lead_clr] if lead_clr and len(raw) > lead_clr else b""
-                    body = raw[len(pre) :]
-                    suf = b""
-                    if align16 and len(body) >= 16:
-                        rem = len(body) & 15
-                        if rem:
-                            suf = body[-rem:]
-                            body = body[:-rem]
-                    if not body:
-                        body = raw
-                        pre = b""
-                        suf = b""
-                    prefixes.append(pre)
-                    suffixes.append(suf)
-                    req_items.append((iv, body))
-
+            for flags in (1, 2, 4, 0):
                 t0 = time.monotonic()
-                st_b, dec_bodies, err_b = cli.kd_decrypt_batch(dec_sid, flags, req_items)
+                st_b, dec_list, err_b = cli.kd_decrypt_batch(dec_sid, flags, raw_samples)
                 dt_ms = (time.monotonic() - t0) * 1000.0
                 if st_b != ST_OK:
                     rc, idx = struct.unpack("<iI", err_b) if len(err_b) == 8 else (st_b, 0)
-                    print(f"  [{vname}] KD_DECRYPT_BATCH(flags={flags}) failed rc={rc} at sample {idx}", flush=True)
+                    print(f"  [flags={flags}] KD_DECRYPT_BATCH failed rc={rc} at sample {idx}", flush=True)
                     continue
-                dec_list = [p + d + sf for p, d, sf in zip(prefixes, dec_bodies, suffixes)]
                 mbps = (total_sample_bytes / (1024 * 1024)) / max(dt_ms / 1000.0, 1e-6)
                 clear_init = rewrite_init_clear(init_bytes, init_info["orig_format"] or b"mp4a")
                 clear_seg = rewrite_media_segment_clear(seg0_bytes, seg_parsed, dec_list)
-                m4a_path = base / f"gate0_{vname}.m4a"
-                wav_path = base / f"gate0_{vname}.wav"
+                m4a_path = base / f"gate0_flags_{flags}.m4a"
+                wav_path = base / f"gate0_flags_{flags}.wav"
                 m4a_path.write_bytes(clear_init + clear_seg)
                 try:
                     stats = verify_clear_m4a_with_afconvert(m4a_path, wav_path)
-                    print(f"  [{vname}] ({dt_ms:.1f} ms, {mbps:.1f} MiB/s) sample0[:24]={dec_list[0][:24].hex()} decoded PCM: {stats}", flush=True)
+                    print(f"  [flags={flags}] ({dt_ms:.1f} ms, {mbps:.1f} MiB/s) sample0[:24]={dec_list[0][:24].hex()} decoded PCM: {stats}", flush=True)
                     if stats["frames"] > 0 and stats["peak_i16"] > 0:
-                        chosen_variant = vname
+                        chosen_flags = flags
                         clear_samples = dec_list
                         if args.save_preview:
                             Path(args.save_preview).write_bytes(clear_init + clear_seg)
                             print(f"  Saved preview .m4a to {args.save_preview}", flush=True)
                         break
                 except subprocess.CalledProcessError as ce:
-                    print(f"  [{vname}] ({dt_ms:.1f} ms) sample0[:24]={dec_list[0][:24].hex()} afconvert failed: {ce.stderr.strip()[:160]}", flush=True)
+                    print(f"  [flags={flags}] ({dt_ms:.1f} ms) sample0[:24]={dec_list[0][:24].hex()} afconvert failed: {ce.stderr.strip()[:160]}", flush=True)
 
             cli.call(OP_KD_DESTROY_DECRYPT, session_id=dec_sid)
             cli.call(OP_KD_DESTROY_EXCHANGE, session_id=ex_sid_ok)
             cli.call(OP_KD_DESTROY_MOVIE_ID, session_id=mid_sid)
 
-            if chosen_variant is None or not clear_samples:
-                print("FAIL: could not decode valid non-silent PCM with any variant", file=sys.stderr)
+            if chosen_flags is None or not clear_samples:
+                print("FAIL: could not decode valid non-silent PCM with any flags value", file=sys.stderr)
                 return 1
-            print(f"PASS: Gate 0 END-TO-END FairPlay Streaming decryption SUCCEEDED (variant={chosen_variant}, samples={len(clear_samples)})!")
+            print(f"PASS: Gate 0 END-TO-END FairPlay Streaming decryption SUCCEEDED (flags={chosen_flags}, samples={len(clear_samples)})!")
             return 0
         finally:
             proc.terminate()
