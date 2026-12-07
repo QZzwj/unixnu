@@ -174,15 +174,21 @@ def main() -> None:
         if not tmp_log.exists() or tmp_log.stat().st_size == 0:
             raise SystemExit("dry-run did not write timeline log")
 
-        # 5. Daemon observer + SIGTERM graceful shutdown smoke test (same-boot UUID so zero apps launch)
+        # 5. Daemon observer + SIGTERM graceful shutdown smoke test (same-session key so zero apps launch)
         import signal
         import time
 
-        boot_uuid = subprocess.check_output(["sysctl", "-n", "kern.bootsessionuuid"], text=True).strip()
+        session_key = ""
+        for line in st.stdout.splitlines():
+            if "login_session_key :" in line:
+                session_key = line.split("login_session_key :", 1)[1].strip()
+                break
+        if not session_key:
+            raise SystemExit("could not parse login_session_key from --status")
         daemon_state = work / "daemon-state.plist"
         daemon_log = work / "daemon.log"
         with daemon_state.open("wb") as fp:
-            plistlib.dump({"LastRestoredBootSessionUUID": boot_uuid, "LastRunSummary": "host-test"}, fp)
+            plistlib.dump({"LastRestoredSessionKey": session_key, "LastRunSummary": "host-test"}, fp)
 
         proc = subprocess.Popen([
             str(host_bin),
@@ -203,8 +209,8 @@ def main() -> None:
         print(dlog.strip())
         if rc != 0:
             raise SystemExit(f"daemon exited with non-zero rc={rc}")
-        if "SKIP_RESTORE reason=already_restored_this_boot" not in dlog:
-            raise SystemExit("daemon did not honor same-boot guard")
+        if "SKIP_RESTORE reason=already_restored_this_session" not in dlog:
+            raise SystemExit("daemon did not honor same-session guard")
         if "OBSERVER_ACTIVE" not in dlog or "SHUTDOWN_FLUSH reason=SIGTERM" not in dlog:
             raise SystemExit("daemon did not complete observer + SIGTERM flush cleanly")
 

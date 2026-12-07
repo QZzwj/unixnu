@@ -127,6 +127,36 @@ static NSString *sr_read_boot_session_uuid(void) {
     return @"UNKNOWN-BOOT-UUID";
 }
 
+/*
+ * Combine kern.bootsessionuuid with the current Aqua loginwindow instance
+ * (PID + process start second). This stays identical if the LaunchAgent
+ * reloads/crashes within the same login session, while changing on both
+ * full reboots and macOS Log Out -> Log In (useful on RAM-booted systems).
+ */
+static NSString *sr_read_login_session_key(void) {
+    NSString *bootUUID = sr_read_boot_session_uuid();
+    NSArray<NSRunningApplication *> *lws =
+        [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.loginwindow"];
+    pid_t lwPid = 0;
+    uint64_t lwStartSec = 0;
+    for (NSRunningApplication *app in lws) {
+        if (!app.isTerminated && app.processIdentifier > 0) {
+            lwPid = app.processIdentifier;
+            struct proc_bsdinfo bi;
+            memset(&bi, 0, sizeof(bi));
+            if (proc_pidinfo(lwPid, PROC_PIDTBSDINFO, 0, &bi, (int)sizeof(bi)) == (int)sizeof(bi)) {
+                lwStartSec = (uint64_t)bi.pbi_start_tvsec;
+            }
+            break;
+        }
+    }
+    if (lwPid > 0) {
+        return [NSString stringWithFormat:@"%@:lw=%d:%llu",
+                                          bootUUID, lwPid, (unsigned long long)lwStartSec];
+    }
+    return bootUUID;
+}
+
 static SrMemPressure sr_read_mem_pressure(int *out_raw) {
     int level = 1;
     size_t len = sizeof(level);
@@ -412,13 +442,17 @@ static NSDictionary *sr_load_state(NSString *path) {
     return [dict isKindOfClass:[NSDictionary class]] ? dict : @{};
 }
 
-static bool sr_save_state(NSString *path, NSString *bootUUID, NSString *summary) {
+static bool sr_save_state(NSString *path,
+                          NSString *bootUUID,
+                          NSString *sessionKey,
+                          NSString *summary) {
     if (!path) {
         return false;
     }
     sr_ensure_parent_dir(path);
     NSDictionary *root = @{
         @"LastRestoredBootSessionUUID": bootUUID ?: @"",
+        @"LastRestoredSessionKey": sessionKey ?: @"",
         @"LastRunEpoch": @((long long)time(NULL)),
         @"LastRunSummary": summary ?: @"",
     };
@@ -1469,27 +1503,30 @@ static void sr_print_status(const SrPaths *paths,
                             const SrBlacklist *bl,
                             const SrMruList *mru) {
     NSString *bootUUID = sr_read_boot_session_uuid();
+    NSString *sessionKey = sr_read_login_session_key();
     int rawMem = 1;
     SrMemPressure mem = sr_read_mem_pressure(&rawMem);
 
     char wallDesc[128] = {0};
     SrGate0Sample g0 = sr_probe_gate0(cfg, wallDesc, sizeof(wallDesc));
     NSDictionary *state = sr_load_state(paths->statePath);
-    NSString *lastUUID = [state[@"LastRestoredBootSessionUUID"] isKindOfClass:[NSString class]]
-                             ? state[@"LastRestoredBootSessionUUID"]
-                             : @"";
+    NSString *lastKey = [state[@"LastRestoredSessionKey"] isKindOfClass:[NSString class]]
+                            ? state[@"LastRestoredSessionKey"]
+                            : @"";
     NSString *lastSummary = [state[@"LastRunSummary"] isKindOfClass:[NSString class]]
                                 ? state[@"LastRunSummary"]
                                 : @"";
+    bool sameSession = (lastKey.length > 0) && [sessionKey isEqualToString:lastKey];
+    (void)bootUUID;
 
     SrAppEntry queue[SR_MAX_ENTRIES];
     size_t qn = sr_build_queue_from_live_workspace(mru, cfg, bl, queue, SR_MAX_ENTRIES);
 
     printf("sheng-session-restorer status\n");
-    printf("  boot_session_uuid : %s\n", [bootUUID UTF8String]);
-    printf("  last_restored_uuid: %s (same_boot=%s)\n",
-           lastUUID.length ? [lastUUID UTF8String] : "(none)",
-           [bootUUID isEqualToString:lastUUID] ? "yes" : "no");
+    printf("  login_session_key : %s\n", [sessionKey UTF8String]);
+    printf("  last_restored_key : %s (same_session=%s)\n",
+           lastKey.length ? [lastKey UTF8String] : "(none)",
+           sameSession ? "yes" : "no");
     printf("  last_run_summary  : %s\n", lastSummary.length ? [lastSummary UTF8String] : "(none)");
     printf("  memory_pressure   : %s (raw_sysctl=%d, stop_on_warn=%d)\n",
            sr_mem_pressure_name(mem), rawMem, cfg->stop_on_mem_warn ? 1 : 0);
@@ -1643,14 +1680,16 @@ int main(int argc, const char *argv[]) {
         }
 
         NSString *bootUUID = sr_read_boot_session_uuid();
+        NSString *sessionKey = sr_read_login_session_key();
         NSDictionary *state = sr_load_state(paths.statePath);
-        NSString *lastUUID = [state[@"LastRestoredBootSessionUUID"] isKindOfClass:[NSString class]]
-                                 ? state[@"LastRestoredBootSessionUUID"]
-                                 : @"";
-        bool shouldRestore = forceRestore || ![bootUUID isEqualToString:lastUUID];
+        NSString *lastKey = [state[@"LastRestoredSessionKey"] isKindOfClass:[NSString class]]
+                                ? state[@"LastRestoredSessionKey"]
+                                : @"";
+        bool sameSession = (lastKey.length > 0) && [sessionKey isEqualToString:lastKey];
+        bool shouldRestore = forceRestore || !sameSession;
 
-        sr_logf(&lg, "START pid=%d boot_uuid=%s should_restore=%d force=%d saved_mru=%zu",
-                getpid(), [bootUUID UTF8String], shouldRestore ? 1 : 0, forceRestore ? 1 : 0, mru.count);
+        sr_logf(&lg, "START pid=%d session=%s should_restore=%d force=%d saved_mru=%zu",
+                getpid(), [sessionKey UTF8String], shouldRestore ? 1 : 0, forceRestore ? 1 : 0, mru.count);
 
         NSApplication *nsApp = [NSApplication sharedApplication];
         [nsApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
@@ -1711,11 +1750,11 @@ int main(int argc, const char *argv[]) {
                 if (shouldRestore) {
                     NSString *summary = sr_run_serial_restore(&initialMru, &cfg, &bl, lgPtr, false, &g_stop_requested);
                     if (!g_stop_requested) {
-                        sr_save_state(paths.statePath, bootUUID, summary);
+                        sr_save_state(paths.statePath, bootUUID, sessionKey, summary);
                         sr_logf(lgPtr, "RESTORE_COMPLETE %s", [summary UTF8String]);
                     }
                 } else {
-                    sr_logf(lgPtr, "SKIP_RESTORE reason=already_restored_this_boot");
+                    sr_logf(lgPtr, "SKIP_RESTORE reason=already_restored_this_session");
                 }
 
                 if (!g_stop_requested) {
