@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-07 17:26
+更新时间：2026-12-07 17:35
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -704,7 +704,21 @@
       1. 拓扑 B 的 `~490 Mbps` 上限已贴近双跳 160 MHz 共享空口物理天花板，**下一步用拓扑 A（Mac 接 USB 2.5G 网卡 `en6` 有线连路由器）测单跳极限**（预计直冲 800–1300+ Mbps）；
       2. 空闲态 AWDL 离信道 ROC 仍造成 `worker max-step-us = 100–106 ms` 及空载 ping `6%` 丢包，满载时 2000 ms 退避仍留有每 ~2 s 一次 `41–48 ms` 暂停（对应 UDP 下行 `0.8%` 丢包与 TCP 重传），后续可进一步收紧无发现需求时的离信道频率；
       3. 上行超空口上限时软件 1024 槽环直接 `tx refused`（下行全程 `0`，仅超载上行触发），后续如需极限千兆上行可加深 TX 环或接入队列流控。
-- 平板当前：`cd88aw-wifi-perf-on`（2026-12-07 15:25 从内存启动；拓扑 B 双跳实测 TCP 下行 8 流 `491.6 Mbps` / 峰值 `585.6 Mbps`、120 s 长稳 `381.8 Mbps`、累计 19 GB 零 MCS 丢包/零校验和错/零内存泄漏；待切拓扑 A 有线对端测单跳硬件天花板）。
+- **cd88ax-awdl-roc-coex-on（AWDL 离信道 ROC 精细退避 + WMI MSI 唤醒 + 2048 槽 TX 环）（2026-12-07 17:35 构建与离线全量审计 PASS；Not run on hardware）**：
+  - **查重记录（2026-12-07）**：`gh search prs --owner UniXNU "awdl roc OR offchan OR remain_on_channel OR tx_ring"` 与本地子仓检索——**查过，没有**。
+  - **代码提交（`Ath12kWifi @ 9f32a5e`、`UniXNU-sheng @ c59b0a2`）**：
+    1. **AWDL 发现加速窗与分层离信道退避（`Ath12kWifi @ 9f32a5e`，`src/nw_awdl_bridge.c`）**：
+       - 新增 `NW_AWDL_DISCOVERY_BOOST_MS = 3000 ms`（`discovery_boost_until_ms`），在创建 runtime、`nw_wifi_awdl_tx_action()` 与 **内容发生变更** 的非空 `nw_wifi_awdl_set_service_tlvs()` 时武装（内容相同的重复下发不重武装）；纯空载 `!sta_active` 保持原厂 AirDrop 安全节奏 `56 ms`（`peer>0`）/ `192 ms`（`peer==0`），避免回归 `cd88aq` `2.5 s` NDP 超时；
+       - 稳态交互 `sta_active`（ping / SSH / 网页）离信道间隔放宽至 **`NW_AWDL_STA_QUIET_ROC_GAP_MS = 960 ms`**；流媒体 `high_throughput` 放宽至 **`1000 ms`**（活跃 AWDL 传输仍为 `96 ms`）；大流量 `bulk_throughput` 放宽至 **`8000 ms`**（>99.1% 家信道占空比，新触发发现加速时立降 `1000 ms`，活跃 AWDL 传输立降 `96 ms`）；`escalated` 维持 `32 ms`、`has_pending_tx` 维持 `56 ms`；
+       - 5 GHz `en0` 跨频 2.4 GHz `ch 6` 限流升至 **`4000 ms`**（覆盖 `peer_count == 0`），并在 `ch 6` 被限流时标记 `idle_sweep_note` 避免阻塞 5 GHz `idle_sweep`；稳态离信道空闲驻留（单槽或连续槽）统一封顶 **`36 ms`**。
+    2. **上行 TX 环扩容（`Ath12kWifi @ 9f32a5e`，`src/nw_mainline.c`）**：软件 TX 环从 `1024 槽 / 2 MiB` 翻倍至 **`2048 槽 / 4 MiB`**，`transmit()` 单轮排空预算从 `256` 提至 **`512`**（仍受 `4 ms` ns 上限约束），吸收上行突发并消除过早 `tx refused`。
+    3. **WMI 同步等待改由 MSI 即时唤醒（`UniXNU-sheng @ c59b0a2`，`package/WifiProbe.cpp`）**：`pSleep(ms)` 在 `gMsiAttached && ms > 0` 时改走 `msiWait(ms)`（反汇编已确认编译器内联原子检查 `gMsiPending`），避免 `wait_for_completion_timeout()` / `lx_idle(1)` 在 `ath12k_start_scan` / `ath12k_scan_stop` 期间盲睡导致 `worker max-step-us` 飙升。
+  - **宿主机验证（当回合 14 套全量 PASS，Not run on hardware）**：TDD 先红后绿（在 `tests/mainline_runtime_test.c` 与 `tools/test-awdl-proto.py` 补齐 `cd88ax` 全套回归）；`test-awdl-proto`（1,000 项 + 不变式）、`test-mainline-runtime`（`interfaces=0 stops=16 allocations=3692 frees=3692` 零泄漏）、`test-p2p-awdl`（744 项）、`test-buffers`、`test-runtime`、`test-locks`、`test-rx-rate`、`test-cfg80211-control`、`check-ath12k-exports`（36/36）、`check-log-formats`（119 项）、`check-wifi-awdl-host`（1,657 项）、`check-wifi-rx`（`eth=1/0`）、`check-wifi-dma`、`wifi_tx_host`（`eth=1/0` ASan/UBSan）与 `check-mainline-link`（`128 objects; 13 XNU imports; 0 missing; 0 duplicate`）全部 PASS。
+  - **构建产物与离线全量审计（ALL PASS，Not run on hardware）**：
+    - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ax-awdl-roc-coex-on.img`（`210,915,328` B，SHA-256 **`2de604839c45c11be97025fe7d68e547b47a76c161b958e81eb0fe6d9397d77f`**）
+    - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88ax-awdl-roc-coex-on.img`（`209,715,200` B，SHA-256 **`01026b0c956d335eace3a5c8603a910c73bd1ad16018d1038ec755b51c612a9c`**）；内核 `kernel.macho`（`143,933,440` B，未封口 SHA-256 `2811764644a73c5091f4a8044f6c5a2e0389c422c4694b6660dc77a78add7327`，封口 SHA-256 `bf56dee1dd14abab…`，`com.apple.kernel` 非代码 `__TEXT` `1,930,402 B`，余量 **`15,198 B`**，零字节增长）；构建日志 `cd88ax-awdl-roc-coex-on-kernel-build.log` **0 警告 0 错误**；溯源 `UniXNU/out/provenance/cd88ax-awdl-roc-coex-on.json`（SHA-256 `9b6f80f1…`）。
+    - 解包离线审计：`bootimg-contents.py` PASS；12 GiB M6.0 UEFI 内核 SHA-256 **`472370e2d8d473f41b0670ddb5b6129ff84afd53b4aca9a3571abc12f515946f`**（`signature 0`，逐字节匹配 `boot-bigwin-m60-12g-v2.img`）；`unixnu.toml` `theme="oc-like"` 且 `args`（`900 B`）与 `scripts/baselines/awdl-on.args` 逐字一致；`NGPUADD2`（`410` 项，`17,489,448 B`）全部 **21/21 Mach-O `codesign --verify --strict` PASS 且 `kernel.macho.trustcache` 21/21 全命中（`missing=0`）**；OS DMG `/private/tmp/unixnu-os-26C5035r` 已干净卸载。
+- 平板当前：`cd88aw-wifi-perf-on`（2026-12-07 15:25 从内存启动；拓扑 B 双跳实测 TCP 下行 8 流 `491.6 Mbps` / 峰值 `585.6 Mbps`、120 s 长稳 `381.8 Mbps`、累计 19 GB 零 MCS 丢包/零校验和错/零内存泄漏；`cd88ax-awdl-roc-coex-on` 已就绪待用户同意 `fastboot boot` 做拓扑 B A/B 复测，随后再测拓扑 A 有线单跳天花板）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
