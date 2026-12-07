@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 240" width="640" height="240">
+  <title>unixnu-huanmeng</title>
+  <!-- Minimalist tablet + silicon die emblem echoing UniXNU's monochrome line art -->
+  <g fill="none" stroke="#F0F6FC" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Tablet chassis -->
+    <rect x="220" y="18" width="200" height="128" rx="18" stroke-width="6"/>
+    <!-- Camera dot -->
+    <circle cx="320" cy="30" r="2.2" fill="#F0F6FC" stroke="none"/>
+    <!-- Silicon die -->
+    <rect x="292" y="54" width="56" height="56" rx="10" stroke-width="5"/>
+    <!-- Inner core square -->
+    <rect x="308" y="70" width="24" height="24" rx="4" stroke-width="3.5"/>
+    <!-- Top & bottom pins -->
+    <path stroke-width="4" d="M306 42V50 M320 42V50 M334 42V50"/>
+    <path stroke-width="4" d="M306 114V122 M320 114V122 M334 114V122"/>
+    <!-- Left & right pins -->
+    <path stroke-width="4" d="M280 68H288 M280 82H288 M280 96H288"/>
+    <path stroke-width="4" d="M352 68H360 M352 82H360 M352 96H360"/>
+  </g>
+  <!-- Wordmark -->
+  <text x="320" y="196" text-anchor="middle" fill="#F0F6FC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="38" letter-spacing="-0.5">
+    <tspan font-weight="700">UniXNU</tspan><tspan font-weight="300" opacity="0.45"> · </tspan><tspan font-weight="400">huanmeng</tspan>
+  </text>
+  <text x="320" y="222" text-anchor="middle" fill="#9BA6B2" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" letter-spacing="1.4">
+    XIAOMI PAD 6S PRO · SM8550 · MACOS 27.3
+  </text>
+</svg>
