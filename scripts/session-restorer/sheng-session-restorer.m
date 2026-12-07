@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/proc_info.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -543,7 +544,8 @@ static NSDictionary *sr_load_state(NSString *path) {
 static bool sr_save_state(NSString *path,
                           NSString *bootUUID,
                           NSString *sessionKey,
-                          NSString *summary) {
+                          NSString *summary,
+                          bool managedTalBlock) {
     if (!path) {
         return false;
     }
@@ -553,6 +555,7 @@ static bool sr_save_state(NSString *path,
         @"LastRestoredSessionKey": sessionKey ?: @"",
         @"LastRunEpoch": @((long long)time(NULL)),
         @"LastRunSummary": summary ?: @"",
+        @"ManagedTALBlock": @(managedTalBlock),
     };
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:root
                                                               format:NSPropertyListXMLFormat_v1_0
@@ -562,6 +565,78 @@ static bool sr_save_state(NSString *path,
         return false;
     }
     return [data writeToFile:path options:NSDataWritingAtomic error:nil] ? true : false;
+}
+
+static bool sr_sync_user_tal_handoff(bool wantEnabled,
+                                     NSDictionary *priorState,
+                                     bool *outManagedFlag,
+                                     SrLogger *lg) {
+    bool wasManaged = [priorState[@"ManagedTALBlock"] isKindOfClass:[NSNumber class]]
+                          ? [priorState[@"ManagedTALBlock"] boolValue]
+                          : false;
+    CFStringRef domain = CFSTR("com.apple.loginwindow");
+    CFStringRef key = CFSTR("TALBlockSavingAndLaunch");
+
+    if (wantEnabled) {
+        CFPropertyListRef cur = CFPreferencesCopyValue(key, domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        bool alreadyTrue = (cur != NULL && CFGetTypeID(cur) == CFBooleanGetTypeID() &&
+                            CFBooleanGetValue((CFBooleanRef)cur));
+        if (cur) {
+            CFRelease(cur);
+        }
+        if (!alreadyTrue) {
+            CFPreferencesSetValue(key, kCFBooleanTrue, domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+            CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+            sr_logf(lg, "TAL_HANDOFF enabled=1 domain=user:com.apple.loginwindow");
+            wasManaged = true;
+        }
+        if (outManagedFlag) {
+            *outManagedFlag = wasManaged;
+        }
+        return true;
+    }
+
+    if (wasManaged) {
+        CFPreferencesSetValue(key, NULL, domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        sr_logf(lg, "TAL_HANDOFF restored_stock_tal=1 domain=user:com.apple.loginwindow");
+        wasManaged = false;
+    }
+    if (outManagedFlag) {
+        *outManagedFlag = wasManaged;
+    }
+    return true;
+}
+
+static int sr_acquire_instance_lock(NSString *statePath, SrLogger *lg) {
+    NSString *dir = [statePath stringByDeletingLastPathComponent];
+    if (dir.length == 0) {
+        return -1;
+    }
+    sr_ensure_parent_dir(statePath);
+    NSString *lockPath = [dir stringByAppendingPathComponent:@"session-restorer.lock"];
+    int fd = open([lockPath UTF8String], O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        sr_logf(lg, "LOCK_OPEN_WARN path=%s errno=%d", [lockPath UTF8String], errno);
+        return -1;
+    }
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        int saved = errno;
+        close(fd);
+        if (saved == EWOULDBLOCK) {
+            sr_logf(lg, "ALREADY_RUNNING reason=flock_held path=%s", [lockPath UTF8String]);
+            return -2;
+        }
+        sr_logf(lg, "LOCK_WARN path=%s errno=%d", [lockPath UTF8String], saved);
+        return -1;
+    }
+    (void)ftruncate(fd, 0);
+    char pidBuf[32];
+    int n = snprintf(pidBuf, sizeof(pidBuf), "%d\n", (int)getpid());
+    if (n > 0) {
+        (void)write(fd, pidBuf, (size_t)n);
+    }
+    return fd;
 }
 
 /* ---- Gate 0 & WindowServer Probes (No Screen Recording TCC Needed) ---- */
@@ -1826,7 +1901,8 @@ static void sr_print_usage(const char *argv0) {
            "  --dry-run        Run Gate 0 barrier and print serial restore plan without launching apps\n"
            "  --capture-now    Snapshot currently running regular GUI apps to MRU plist and exit\n"
            "  --dump-windows   Print on-screen CGWindowList owners, layers, bounds, and proc paths\n"
-           "  --force-restore  Ignore same-boot guard and execute serial restore in daemon mode\n"
+           "  --manage-tal     Automatically manage user com.apple.loginwindow TALBlockSavingAndLaunch\n"
+           "  --force-restore  Ignore same-session guard and execute serial restore in daemon mode\n"
            "  --config PATH    Override session-restore-config.plist path\n"
            "  --mru PATH       Override session-restore.plist path\n"
            "  --state PATH     Override session-restore-state.plist path\n"
@@ -1842,6 +1918,7 @@ int main(int argc, const char *argv[]) {
         bool modeDryRun = false;
         bool modeCapture = false;
         bool modeDumpWindows = false;
+        bool manageTal = false;
         bool forceRestore = false;
 
         SrPaths paths = sr_default_paths();
@@ -1855,6 +1932,8 @@ int main(int argc, const char *argv[]) {
                 modeCapture = true;
             } else if (strcmp(argv[i], "--dump-windows") == 0) {
                 modeDumpWindows = true;
+            } else if (strcmp(argv[i], "--manage-tal") == 0) {
+                manageTal = true;
             } else if (strcmp(argv[i], "--force-restore") == 0) {
                 forceRestore = true;
             } else if (strcmp(argv[i], "--config") == 0 && i + 1 < argc) {
@@ -1932,10 +2011,51 @@ int main(int argc, const char *argv[]) {
         SrLogger lg;
         sr_log_open(&lg, [paths.logPath UTF8String], false, true);
 
-        if (!cfg.enabled) {
-            sr_logf(&lg, "DISABLED via config; exiting cleanly");
+        int lockFd = sr_acquire_instance_lock(paths.statePath, &lg);
+        if (lockFd == -2) {
             sr_log_close(&lg);
             return 0;
+        }
+
+        NSDictionary *state = sr_load_state(paths.statePath);
+        bool managedTalFlag = [state[@"ManagedTALBlock"] isKindOfClass:[NSNumber class]]
+                                  ? [state[@"ManagedTALBlock"] boolValue]
+                                  : false;
+
+        if (!cfg.enabled) {
+            if (manageTal) {
+                sr_sync_user_tal_handoff(false, state, &managedTalFlag, &lg);
+                NSString *prevKey = [state[@"LastRestoredSessionKey"] isKindOfClass:[NSString class]]
+                                        ? state[@"LastRestoredSessionKey"]
+                                        : @"";
+                NSString *prevBoot = [state[@"LastRestoredBootSessionUUID"] isKindOfClass:[NSString class]]
+                                         ? state[@"LastRestoredBootSessionUUID"]
+                                         : @"";
+                sr_save_state(paths.statePath, prevBoot, prevKey, @"disabled", managedTalFlag);
+            }
+            sr_logf(&lg, "DISABLED via config; exiting cleanly");
+            if (lockFd >= 0) {
+                close(lockFd);
+            }
+            sr_log_close(&lg);
+            return 0;
+        }
+
+        if (manageTal) {
+            bool prevManaged = managedTalFlag;
+            sr_sync_user_tal_handoff(true, state, &managedTalFlag, &lg);
+            if (managedTalFlag != prevManaged) {
+                NSString *prevKey = [state[@"LastRestoredSessionKey"] isKindOfClass:[NSString class]]
+                                        ? state[@"LastRestoredSessionKey"]
+                                        : @"";
+                NSString *prevBoot = [state[@"LastRestoredBootSessionUUID"] isKindOfClass:[NSString class]]
+                                         ? state[@"LastRestoredBootSessionUUID"]
+                                         : @"";
+                NSString *prevSum = [state[@"LastRunSummary"] isKindOfClass:[NSString class]]
+                                        ? state[@"LastRunSummary"]
+                                        : @"";
+                sr_save_state(paths.statePath, prevBoot, prevKey, prevSum, managedTalFlag);
+            }
         }
 
         if (!hadMruFile) {
@@ -1947,7 +2067,6 @@ int main(int argc, const char *argv[]) {
 
         NSString *bootUUID = sr_read_boot_session_uuid();
         NSString *sessionKey = sr_read_login_session_key();
-        NSDictionary *state = sr_load_state(paths.statePath);
         NSString *lastKey = [state[@"LastRestoredSessionKey"] isKindOfClass:[NSString class]]
                                 ? state[@"LastRestoredSessionKey"]
                                 : @"";
@@ -2018,7 +2137,7 @@ int main(int argc, const char *argv[]) {
                     NSString *summary = sr_run_serial_restore(&workingMru, &cfg, &lists,
                                                               paths.mruPath, lgPtr, false, &g_stop_requested);
                     if (!g_stop_requested) {
-                        sr_save_state(paths.statePath, bootUUID, sessionKey, summary);
+                        sr_save_state(paths.statePath, bootUUID, sessionKey, summary, managedTalFlag);
                         sr_logf(lgPtr, "RESTORE_COMPLETE %s", [summary UTF8String]);
                         [observer mergeTelemetryFromMru:&workingMru];
                     }
@@ -2040,6 +2159,9 @@ int main(int argc, const char *argv[]) {
         dispatch_sync(workerQ, ^{});
         dispatch_source_cancel(termSig);
         dispatch_source_cancel(intSig);
+        if (lockFd >= 0) {
+            close(lockFd);
+        }
         sr_log_close(&lg);
         return 0;
     }

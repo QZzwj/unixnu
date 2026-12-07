@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-07 18:03
+更新时间：2026-12-07 18:12
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,7 +14,7 @@
 
 ## 当前状态与最近里程碑
 
-### 0. 开机有序会话恢复（壁纸优先 + 1→2→3 串行前台恢复）：Phase 1 实机方式 A（退出登录→重登）全链路实测 PASS（2026-12-07 16:56）
+### 0. 开机有序会话恢复（壁纸优先 + 轻量优先 1→2→3 串行前台恢复）：Phase 1 实机两轮 PASS + Phase 2 已合入 `UniXNU` `NGPUADD2` 镜像构建（2026-12-07 18:12）
 
 - **查重记录（2026-12-07）**：`gh search prs --owner UniXNU "loginwindow OR wallpaper OR TAL OR relaunch"` 与本地子仓检查均无现成实现——**查过，没有**。
 - **根因（反汇编本机 macOS `loginwindow` 实证）**：原生 TAL 默认 `TALAppStartCount = 2` 并发拉起、`TALAppReadyTimeout = 10.0 s`，且存在硬编码 60 s 全局签到定时器（`registerForPersistenceAllAppsNotificationAndSetTimer`）；在 SM8550 + 10.32 GiB RAM 冷启动时早期应用超时触发 `checkAllPersistenceAppsCheckedIn:` → `unstopApps(-1)`，一次性放行全部挂起应用，叠加 Electron/浏览器子进程提前上报 `NSApplicationDidFinishLaunching`，导致开机前 3–4 分钟桌面卡死。
@@ -63,7 +63,17 @@
       5. `Terminal [MEDIUM]`（原 MRU #7）：出窗 `3.918 s` → `DONE_READY` **`7.871 s`**（CPU `1%`，`270 MB`）
       6. `WPS Office [HEAVY]`（原 MRU #1）：出窗 `8.633 s` → `DONE_READY` **`23.513 s`**（CPU `3%`，`309 MB`，`tree_pids=2`）
     - **最终汇总**：`RESTORE_COMPLETE mode=lightweight-first queued=6 restored=6 timed_out=0 skipped=0 mem_stop=0`，全程内存压力 `NORMAL (raw=1)`；前 5 个常用轻量/原生应用在 45 s 内全部就绪，且恢复完成后 `WPS Office` 仍保持 MRU #1（零轮转漂移），全部 6 个应用的真实 `avg_settle_ms` EMA 与 `rss` 已落盘。
-- **下一步**：Phase 1 实机闭环验证完成；如用户确认，推进 **Phase 2**（将 `sheng-session-restorer` 封装接入 `UniXNU/scripts/build-boot-runtime.py` `NGPUADD2` + trustcache 写入启动镜像，开箱自带且零占内核 `__TEXT`）。
+- **Phase 2 镜像集成完成（`UniXNU @ bf4b7019`，主机全量验证 PASS；完整镜像尚未重打 / Phase 2 镜像本身 Not run on hardware）**：
+  - **上游再次查重（2026-12-07 18:05）**：`git -C UniXNU fetch upstream`、`git -C UniXNU-sheng fetch upstream`、`gh search prs/issues --owner UniXNU / CrossDarwin / rponeawa` 均确认无 macOS TAL / `TALBlockSavingAndLaunch` / 有序会话恢复相关提交或 PR——**查过，没有**。
+  - **新增组件与构建接入**：
+    - `UniXNU/scripts/session-restorer/{SessionRestoreCore.h,sheng-session-restorer.m,org.unixnu.sheng-session-restorer.plist,build.py,tests/session_restore_core_host.c}`：编译 `arm64e-apple-macos27.0`（`-Wl,-no_inits`，零 `__mod_init_func`，4 KiB 页签名，CDHash `203d1df3e321e0212fee0a8dbde67fa068c07247`），系统级 `/Library/LaunchAgents/org.unixnu.sheng-session-restorer.plist` 指向 `/private/var/ngpu/bin/sheng-session-restorer --manage-tal`；
+    - 新增两项镜像级安全防线：① `--manage-tal` 仅在用户域 `com.apple.loginwindow` 管理 `TALBlockSavingAndLaunch`（绝不触碰 `/Library/Preferences/com.apple.loginwindow.plist` 避免覆盖 `autoLoginUser`，且在 `Enabled=false` 时自动删键还原原生 TAL）；② `flock()` 按用户单实例锁，从 Phase 1 过渡到 Phase 2 镜像时不会双实例并发；
+    - 接入 `UniXNU/scripts/build-boot-runtime.py`（`build_session_restorer_runtime`，`macos27` 默认开启、支持 `session_restorer=false` 关闭；自动打包进 `NGPUADD2` 并经 `addon_hashes` 写入 `owner-trust.bundle` / `kernel.macho.trustcache`，**零占用内核 `__TEXT`**）。
+  - **本回合主机验证（全部 PASS）**：
+    - `python3 UniXNU/scripts/check-session-restorer-runtime-host.py`：**PASS**（ASan/UBSan `184/184` checks、`NGPUADD2` 解包与 plist 校验、`addon_hashes` 精确命中 `arm64e CDHash=203d1df3e321e0212fee0a8dbde67fa068c07247`、`flock()` 单实例锁验证、`SIGTERM` 优雅退出、`ios27`/`other` 目标拒绝）；
+    - `python3 scripts/session-restorer/check-session-restorer-host.py`：**PASS**（`184/184` + host `--capture-now` / `--status` / `projected_next_login_route` / `--dry-run` / `SIGTERM`）；
+    - `python3 UniXNU/scripts/test-runtime-inputs.py`：**OK (7/7 tests)**。
+- **下一步**：下次用 `./unixnu --os macos-27 build payload` 构建启动镜像时将自动包含 `sheng-session-restorer`（`NGPUADD2` + `trustcache`）；切到包含 Phase 2 的新镜像后可用 `scripts/session-restorer/deploy-to-tablet.sh --uninstall`（保留 MRU 历史）移除旧 Phase 1 用户副本，由系统级 `/Library/LaunchAgents` 接管。
 
 ### 0.0 AirDrop 双向发现不了：根因与 `cd88r-awdl-mon-diag-on`（2026-12-05 04:2x，Claude；镜像 Not run on hardware）
 
