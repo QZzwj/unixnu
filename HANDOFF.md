@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-07 18:12
+更新时间：2026-12-07 18:20
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -73,7 +73,10 @@
     - `python3 UniXNU/scripts/check-session-restorer-runtime-host.py`：**PASS**（ASan/UBSan `184/184` checks、`NGPUADD2` 解包与 plist 校验、`addon_hashes` 精确命中 `arm64e CDHash=203d1df3e321e0212fee0a8dbde67fa068c07247`、`flock()` 单实例锁验证、`SIGTERM` 优雅退出、`ios27`/`other` 目标拒绝）；
     - `python3 scripts/session-restorer/check-session-restorer-host.py`：**PASS**（`184/184` + host `--capture-now` / `--status` / `projected_next_login_route` / `--dry-run` / `SIGTERM`）；
     - `python3 UniXNU/scripts/test-runtime-inputs.py`：**OK (7/7 tests)**。
-- **下一步**：下次用 `./unixnu --os macos-27 build payload` 构建启动镜像时将自动包含 `sheng-session-restorer`（`NGPUADD2` + `trustcache`）；切到包含 Phase 2 的新镜像后可用 `scripts/session-restorer/deploy-to-tablet.sh --uninstall`（保留 MRU 历史）移除旧 Phase 1 用户副本，由系统级 `/Library/LaunchAgents` 接管。
+- **上游 PR 已提交（2026-12-07 18:19，用户明确同意）**：
+  - **[`UniXNU/UniXNU#352`](https://github.com/UniXNU/UniXNU/pull/352)**（分支 `zus12873:feat/macos-ordered-session-restore`、`cfbdf7a1`，基于 `upstream/main @ f383c9fa`，独立工作树 `UniXNU-pr-session-restorer`）；
+  - 去板卡化为通用 macOS 服务 `unixnu-session-restorer` / `org.unixnu.session-restorer`（零 `sheng` 硬编码、零私密信息、零 AI 署名），在 PR worktree 内全量通过 `check-session-restorer-runtime-host.py`（ASan/UBSan `184/184`、`arm64e CDHash=d9603780bc5a22ecba3fa40f87fb66bdcc03357d`、`flock()` 单实例 + `SIGTERM`）与 `test_boot_template.py`（`13/13`）。
+- **下一步**：等下次合包用 `./unixnu --os macos-27 build payload` 构建完整启动镜像时自动打入 `NGPUADD2` + `trustcache` 并做冷启复验；切到含 Phase 2 的新镜像后可用 `scripts/session-restorer/deploy-to-tablet.sh --uninstall`（保留 MRU 历史）清理旧 Phase 1 用户副本，由系统级 `/Library/LaunchAgents` 接管。
 
 ### 0.0 AirDrop 双向发现不了：根因与 `cd88r-awdl-mon-diag-on`（2026-12-05 04:2x，Claude；镜像 Not run on hardware）
 
