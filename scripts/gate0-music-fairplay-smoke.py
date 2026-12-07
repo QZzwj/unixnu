@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import gzip
 import hashlib
 import json
 import math
@@ -264,6 +265,35 @@ def _audio_sample_entry_header_len(buf: bytes, ds: int, pe: int) -> int:
     return 28
 
 
+PIFF_SENC_UUID = bytes.fromhex("a2394f525a9b4f14a2446c427c648df4")
+
+
+def dump_box_tree(buf: bytes, s: int = 0, e: int | None = None, depth: int = 0, out: list[str] | None = None) -> list[str]:
+    if out is None:
+        out = []
+    if e is None:
+        e = len(buf)
+    for btype, p, ds, pe in iter_boxes(buf, s, e):
+        name = btype.decode("latin1", "replace")
+        size = pe - p
+        extra = ""
+        if btype in (b"schm", b"frma", b"tenc", b"iviv", b"priv", b"saiz", b"saio", b"senc", b"trun", b"tfhd"):
+            sample_hex = buf[ds : min(pe, ds + 40)].hex()
+            extra = f" hex={sample_hex}"
+        elif btype == b"uuid" and ds + 16 <= pe:
+            extra = f" uuid={buf[ds:ds+16].hex()} hex={buf[ds+16:min(pe, ds+48)].hex()}"
+        out.append(f"{'  ' * depth}{name} ({size}B){extra}")
+        if btype in CONTAINER_BOXES:
+            dump_box_tree(buf, ds, pe, depth + 1, out)
+        elif btype == b"stsd" and ds + 8 <= pe:
+            dump_box_tree(buf, ds + 8, pe, depth + 1, out)
+        elif btype in (b"enca", b"mp4a", b"alac", b"ec-3", b"ac-3", b"fLaC"):
+            hlen = _audio_sample_entry_header_len(buf, ds, pe)
+            if ds + hlen <= pe:
+                dump_box_tree(buf, ds + hlen, pe, depth + 1, out)
+    return out
+
+
 def parse_init_segment(init_bytes: bytes) -> dict[str, Any]:
     info: dict[str, Any] = {
         "orig_format": None,
@@ -281,11 +311,9 @@ def parse_init_segment(init_bytes: bytes) -> dict[str, Any]:
             if btype in CONTAINER_BOXES:
                 walk(ds, pe)
             elif btype == b"stsd":
-                # FullBox (4) + entry_count (4) + SampleEntry children
                 if ds + 8 <= pe:
                     walk_sample_entries(ds + 8, pe)
             elif btype == b"trex":
-                # FullBox (4) + track_ID (4) + def_desc_idx (4) + def_dur (4) + def_size (4) + def_flags (4)
                 if ds + 24 <= pe:
                     _, _tid, _ddi, def_dur, def_sz, _df = struct.unpack_from(">IIIIII", init_bytes, ds)
                     info["default_sample_duration"] = def_dur
@@ -296,6 +324,9 @@ def parse_init_segment(init_bytes: bytes) -> dict[str, Any]:
             elif btype == b"schm":
                 if ds + 8 <= pe:
                     info["scheme_type"] = init_bytes[ds + 4 : ds + 8]
+            elif btype == b"iviv":
+                if pe - ds in (8, 16):
+                    info["default_constant_iv"] = init_bytes[ds:pe]
             elif btype == b"tenc":
                 if ds + 24 <= pe:
                     ver = init_bytes[ds]
@@ -337,9 +368,44 @@ def parse_media_segment(seg_bytes: bytes, init_info: dict[str, Any]) -> dict[str
     sample_sizes: list[int] = []
     senc_ivs: list[bytes] = []
     senc_subsamples: list[list[tuple[int, int]]] = []
+    saiz_default_size = 0
+    saiz_sizes: list[int] = []
+    saio_offsets: list[int] = []
+    senc_box_raw: tuple[int, int] | None = None
+
+    def parse_senc_payload(s_start: int, s_end: int) -> None:
+        vf, count = struct.unpack_from(">II", seg_bytes, s_start)
+        flags = vf & 0xFFFFFF
+        use_subsamples = bool(flags & 0x02)
+        iv_sz = init_info.get("default_iv_size", 0)
+        rem = s_end - (s_start + 8)
+        if iv_sz == 0 and count > 0:
+            if not use_subsamples and rem == count * 16:
+                iv_sz = 16
+            elif not use_subsamples and rem == count * 8:
+                iv_sz = 8
+            elif saiz_default_size in (8, 16) and not use_subsamples:
+                iv_sz = saiz_default_size
+            elif use_subsamples and saiz_sizes and len(saiz_sizes) == count:
+                # Infer IV size from first sample's auxiliary info length - subsample table
+                pass
+        off = s_start + 8
+        for _ in range(count):
+            iv = seg_bytes[off : off + iv_sz] if iv_sz else init_info.get("default_constant_iv", b"")
+            off += iv_sz
+            senc_ivs.append(iv)
+            subs: list[tuple[int, int]] = []
+            if use_subsamples and off + 2 <= s_end:
+                sub_cnt = struct.unpack_from(">H", seg_bytes, off)[0]
+                off += 2
+                for _j in range(sub_cnt):
+                    clr, enc = struct.unpack_from(">HI", seg_bytes, off)
+                    off += 6
+                    subs.append((clr, enc))
+            senc_subsamples.append(subs)
 
     def walk_moof(s: int, e: int) -> None:
-        nonlocal default_sample_size, data_offset
+        nonlocal default_sample_size, data_offset, saiz_default_size, senc_box_raw
         for btype, _p, ds, pe in iter_boxes(seg_bytes, s, e):
             if btype in CONTAINER_BOXES:
                 walk_moof(ds, pe)
@@ -355,6 +421,35 @@ def parse_media_segment(seg_bytes: bytes, init_info: dict[str, Any]) -> dict[str
                     off += 4  # default_sample_duration
                 if flags & 0x000010 and off + 4 <= pe:
                     default_sample_size = struct.unpack_from(">I", seg_bytes, off)[0]
+            elif btype == b"saiz":
+                vf = struct.unpack_from(">I", seg_bytes, ds)[0]
+                flags = vf & 0xFFFFFF
+                off = ds + 4
+                if flags & 1:
+                    off += 8  # aux_info_type + aux_info_type_parameter
+                if off + 5 <= pe:
+                    saiz_default_size = seg_bytes[off]
+                    scount = struct.unpack_from(">I", seg_bytes, off + 1)[0]
+                    off += 5
+                    if saiz_default_size == 0 and off + scount <= pe:
+                        saiz_sizes.extend(seg_bytes[off : off + scount])
+            elif btype == b"saio":
+                vf = struct.unpack_from(">I", seg_bytes, ds)[0]
+                ver = (vf >> 24) & 0xFF
+                flags = vf & 0xFFFFFF
+                off = ds + 4
+                if flags & 1:
+                    off += 8
+                if off + 4 <= pe:
+                    ecnt = struct.unpack_from(">I", seg_bytes, off)[0]
+                    off += 4
+                    for _ in range(ecnt):
+                        if ver == 0 and off + 4 <= pe:
+                            saio_offsets.append(struct.unpack_from(">I", seg_bytes, off)[0])
+                            off += 4
+                        elif ver == 1 and off + 8 <= pe:
+                            saio_offsets.append(struct.unpack_from(">Q", seg_bytes, off)[0])
+                            off += 8
             elif btype == b"trun":
                 vf, count = struct.unpack_from(">II", seg_bytes, ds)
                 flags = vf & 0xFFFFFF
@@ -378,26 +473,22 @@ def parse_media_segment(seg_bytes: bytes, init_info: dict[str, Any]) -> dict[str
                         off += 4  # cts_offset
                     sample_sizes.append(sz)
             elif btype == b"senc":
-                vf, count = struct.unpack_from(">II", seg_bytes, ds)
-                flags = vf & 0xFFFFFF
-                use_subsamples = bool(flags & 0x02)
-                iv_sz = init_info.get("default_iv_size", 0)
-                off = ds + 8
-                for _ in range(count):
-                    iv = seg_bytes[off : off + iv_sz] if iv_sz else init_info.get("default_constant_iv", b"")
-                    off += iv_sz
-                    senc_ivs.append(iv)
-                    subs: list[tuple[int, int]] = []
-                    if use_subsamples:
-                        sub_cnt = struct.unpack_from(">H", seg_bytes, off)[0]
-                        off += 2
-                        for _j in range(sub_cnt):
-                            clr, enc = struct.unpack_from(">HI", seg_bytes, off)
-                            off += 6
-                            subs.append((clr, enc))
-                    senc_subsamples.append(subs)
+                senc_box_raw = (ds, pe)
+            elif btype == b"uuid" and ds + 16 <= pe and seg_bytes[ds : ds + 16] == PIFF_SENC_UUID:
+                senc_box_raw = (ds + 16, pe)
 
     walk_moof(moof_start + 8, moof_end)
+    if senc_box_raw is not None:
+        parse_senc_payload(senc_box_raw[0], senc_box_raw[1])
+    elif saio_offsets and (saiz_default_size in (8, 16) or saiz_sizes):
+        # Auxiliary sample info referenced by saio + saiz without an explicit senc box
+        cur_aux = moof_start + saio_offsets[0]
+        for idx in range(len(sample_sizes)):
+            asz = saiz_default_size if saiz_default_size else (saiz_sizes[idx] if idx < len(saiz_sizes) else 0)
+            if asz >= 8 and cur_aux + asz <= len(seg_bytes):
+                senc_ivs.append(seg_bytes[cur_aux : cur_aux + min(16, asz)])
+                senc_subsamples.append([])
+                cur_aux += asz
     base_off = (moof_start + data_offset) if data_offset is not None else mdat_data_start
     samples: list[dict[str, Any]] = []
     cur = base_off
@@ -505,25 +596,96 @@ def rewrite_media_segment_clear(seg_bytes: bytes, parsed: dict[str, Any], clear_
 # Apple Music webPlayback & FairPlay KSM HTTP helpers
 # ---------------------------------------------------------------------------
 
+def _curl_request(
+    url: str,
+    method: str = "GET",
+    headers: dict[str, str] | None = None,
+    body: bytes | None = None,
+    timeout: int = 15,
+) -> bytes:
+    """Fallback HTTP client via /usr/bin/curl passing headers on stdin (-K -) so secrets never enter argv."""
+    cfg_lines = [
+        f'url = "{url}"',
+        f'request = "{method}"',
+    ]
+    for k, v in (headers or {}).items():
+        safe_v = v.replace("\\", "\\\\").replace('"', '\\"')
+        cfg_lines.append(f'header = "{k}: {safe_v}"')
+    cmd = [
+        "/usr/bin/curl",
+        "-sS",
+        "-L",
+        "--compressed",
+        "--max-time",
+        str(timeout),
+        "--connect-timeout",
+        "8",
+        "-w",
+        "\n%{http_code}",
+        "-K",
+        "-",
+    ]
+    with tempfile.TemporaryDirectory() as td:
+        body_path = None
+        if body is not None:
+            body_path = Path(td) / "body.bin"
+            body_path.write_bytes(body)
+            cfg_lines.append(f'data-binary = "@{body_path}"')
+        res = subprocess.run(
+            cmd,
+            input=("\n".join(cfg_lines) + "\n").encode("utf-8"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    if res.returncode != 0:
+        raise RuntimeError(f"curl failed ({res.returncode}): {res.stderr.decode('utf-8', 'ignore').strip()[:200]}")
+    raw, _, code_b = res.stdout.rpartition(b"\n")
+    code = int(code_b.decode("ascii", "ignore") or "0")
+    if code >= 400:
+        raise RuntimeError(f"HTTP {code} from {urllib.parse.urlparse(url).path}: {raw.decode('utf-8', 'ignore')[:300]}")
+    return raw
+
+
+def _maybe_gunzip(raw: bytes, content_encoding: str = "") -> bytes:
+    if ("gzip" in content_encoding.lower() or raw[:2] == b"\x1f\x8b") and len(raw) >= 2:
+        try:
+            return gzip.decompress(raw)
+        except Exception:
+            return raw
+    return raw
+
+
 def http_get(url: str, headers: dict[str, str] | None = None, byte_range: tuple[int, int] | None = None) -> bytes:
     hdrs = dict(headers or {})
     if byte_range is not None:
         hdrs["Range"] = f"bytes={byte_range[0]}-{byte_range[1]}"
+    else:
+        hdrs.setdefault("Accept-Encoding", "gzip")
     req = urllib.request.Request(url, headers=hdrs, method="GET")
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        return resp.read()
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            raw = resp.read()
+            return _maybe_gunzip(raw, resp.headers.get("Content-Encoding", ""))
+    except Exception as e:
+        if isinstance(e, urllib.error.HTTPError):
+            raise
+        return _curl_request(url, method="GET", headers=hdrs, timeout=15)
 
 
 def http_post_json(url: str, payload: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
     data = json.dumps(payload).encode("utf-8")
-    hdrs = {"Content-Type": "application/json", "Accept": "application/json", **headers}
+    hdrs = {"Content-Type": "application/json", "Accept": "application/json", "Accept-Encoding": "gzip", **headers}
     req = urllib.request.Request(url, data=data, headers=hdrs, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = _maybe_gunzip(resp.read(), resp.headers.get("Content-Encoding", ""))
+            return json.loads(raw.decode("utf-8"))
     except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", "ignore")[:300]
+        body = _maybe_gunzip(e.read(), e.headers.get("Content-Encoding", "")).decode("utf-8", "ignore")[:300]
         raise RuntimeError(f"HTTP {e.code} from {urllib.parse.urlparse(url).path}: {body}") from e
+    except Exception:
+        raw = _curl_request(url, method="POST", headers=hdrs, body=data, timeout=15)
+        return json.loads(raw.decode("utf-8"))
 
 
 def _jwt_valid(tok: str) -> bool:
@@ -543,19 +705,31 @@ def fetch_public_developer_token() -> str:
     env_tok = os.environ.get("APPLE_MUSIC_DEV_TOKEN", "").strip()
     if env_tok:
         return env_tok
+    cache_path = Path("/tmp/gate0_apple_dev_jwt.txt")
+    if cache_path.is_file():
+        cached = cache_path.read_text("utf-8", "ignore").strip()
+        if _jwt_valid(cached):
+            print("  using cached public developer JWT (/tmp/gate0_apple_dev_jwt.txt)", flush=True)
+            return cached
     ua = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15"}
+    print("  GET https://music.apple.com/ ...", flush=True)
     html = http_get("https://music.apple.com/", ua).decode("utf-8", "ignore")
     raw_scripts = re.findall(r'<script[^>]+src="([^"]+\.js)"', html, re.IGNORECASE)
     scripts = sorted(raw_scripts, key=lambda s: (0 if "index" in s else 1))
     re_jwt = re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}")
     for src in scripts[:6]:
         url = urllib.parse.urljoin("https://music.apple.com/", src)
+        print(f"  GET {src} ...", flush=True)
         try:
             js = http_get(url, ua).decode("utf-8", "ignore")
         except Exception:
             continue
         for m in re_jwt.finditer(js):
             if _jwt_valid(m.group(0)):
+                try:
+                    cache_path.write_text(m.group(0), encoding="utf-8")
+                except Exception:
+                    pass
                 return m.group(0)
     raise RuntimeError("could not extract valid public developer JWT from music.apple.com JS")
 
@@ -721,6 +895,8 @@ seg1.m4s
 
 def run_live_smoke(args: argparse.Namespace) -> int:
     user_token = os.environ.get("APPLE_MUSIC_USER_TOKEN", "").strip()
+    if "%" in user_token:
+        user_token = urllib.parse.unquote(user_token)
     if not user_token:
         print("ERROR: set APPLE_MUSIC_USER_TOKEN in environment (never passed on argv or logged).", file=sys.stderr)
         return 2
@@ -728,7 +904,7 @@ def run_live_smoke(args: argparse.Namespace) -> int:
         print(f"ERROR: CoreFP library not found at {args.lib}", file=sys.stderr)
         return 2
 
-    print("[1/6] Fetching public Apple Music developer token...")
+    print("[1/6] Fetching public Apple Music developer token...", flush=True)
     dev_token = args.dev_token.strip() if args.dev_token else fetch_public_developer_token()
     auth_headers = {
         "Authorization": f"Bearer {dev_token}",
@@ -737,7 +913,7 @@ def run_live_smoke(args: argparse.Namespace) -> int:
         "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
     }
 
-    print(f"[2/6] Requesting webPlayback for adamId={args.adam_id}...")
+    print(f"[2/6] Requesting webPlayback for adamId={args.adam_id}...", flush=True)
     wp = http_post_json(
         "https://play.music.apple.com/WebObjects/MZPlay.woa/wa/webPlayback",
         {"salableAdamId": str(args.adam_id)},
@@ -849,12 +1025,17 @@ def run_live_smoke(args: argparse.Namespace) -> int:
     if not init_info["default_constant_iv"] and hls_iv:
         init_info["default_constant_iv"] = hls_iv
     seg_parsed = parse_media_segment(seg0_bytes, init_info)
+    moof_count = sum(1 for bt, _, _, _ in iter_boxes(seg0_bytes) if bt == b"moof")
+    non_empty_ivs = sum(1 for s in seg_parsed["samples"] if s["iv"])
     print(
         f"  init={len(init_bytes)} B (orig={init_info['orig_format']} scheme={init_info['scheme_type']} "
         f"iv_sz={init_info['default_iv_size']} const_iv={len(init_info['default_constant_iv'])}B "
         f"pattern={init_info['default_crypt_blocks']}:{init_info['default_skip_blocks']}) "
-        f"seg0={len(seg0_bytes)} B samples={len(seg_parsed['samples'])}"
+        f"seg0={len(seg0_bytes)} B moofs={moof_count} samples={len(seg_parsed['samples'])} ivs_found={non_empty_ivs}",
+        flush=True,
     )
+    print("  init boxes:", " | ".join(dump_box_tree(init_bytes)), flush=True)
+    print("  moof boxes:", " | ".join(dump_box_tree(seg0_bytes, seg_parsed["moof_start"], seg_parsed["moof_end"])), flush=True)
 
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
@@ -957,49 +1138,97 @@ def run_live_smoke(args: argparse.Namespace) -> int:
                 return 1
             print(f"  KD_PROCESS_CKC OK! ckc_len={len(ckc_bytes)} decrypt_sid={dec_sid}")
 
-            print("[6/6] Decrypting fMP4 samples via KD_DECRYPT_BATCH and verifying PCM via afconvert...")
-            sample_items = [
-                (s["iv"] + b"\x00" * max(0, 16 - len(s["iv"])) if s["iv"] else b"\x00" * 16, s["data"])
-                for s in seg_parsed["samples"]
-            ]
-            total_sample_bytes = sum(len(d) for _, d in sample_items)
-            chosen_flags = None
+            print("[6/6] Decrypting fMP4 samples via KD_DECRYPT_BATCH (flags=1) and verifying PCM via afconvert...", flush=True)
+            print(f"  sample[0] len={len(seg_parsed['samples'][0]['data'])} enc[:24]={seg_parsed['samples'][0]['data'][:24].hex()} iv={seg_parsed['samples'][0]['iv'].hex() or '<none>'}", flush=True)
+
+            def norm_iv(iv: bytes) -> bytes:
+                if not iv:
+                    return b""
+                return iv + b"\x00" * max(0, 16 - len(iv))
+
+            has_extracted_iv = any(bool(s["iv"]) for s in seg_parsed["samples"])
+            variants: list[tuple[str, int, str, int, bool]] = []
+            # (label, flags, iv_mode, lead_clear_bytes, align16_only)
+            if has_extracted_iv:
+                variants.extend([
+                    ("extracted_iv_full", 1, "extracted", 0, False),
+                    ("extracted_iv_skip16", 1, "extracted", 16, False),
+                    ("extracted_iv_align16", 1, "extracted", 0, True),
+                ])
+            variants.extend([
+                ("null_iv_full", 1, "null", 0, False),
+                ("null_iv_skip16", 1, "null", 16, False),
+                ("null_iv_align16", 1, "null", 0, True),
+                ("zero_iv_skip16", 1, "zero", 16, False),
+                ("zero_iv_full", 1, "zero", 0, False),
+            ])
+
+            chosen_variant: str | None = None
             clear_samples: list[bytes] = []
-            for flags in (0, 1, 2, 3, 16, 4):
+            total_sample_bytes = sum(len(s["data"]) for s in seg_parsed["samples"])
+            for vname, flags, iv_mode, lead_clr, align16 in variants:
+                req_items: list[tuple[bytes, bytes]] = []
+                prefixes: list[bytes] = []
+                suffixes: list[bytes] = []
+                for s in seg_parsed["samples"]:
+                    raw = s["data"]
+                    if iv_mode == "extracted":
+                        iv = norm_iv(s["iv"])
+                    elif iv_mode == "null":
+                        iv = b""
+                    else:
+                        iv = b"\x00" * 16
+                    pre = raw[:lead_clr] if lead_clr and len(raw) > lead_clr else b""
+                    body = raw[len(pre) :]
+                    suf = b""
+                    if align16 and len(body) >= 16:
+                        rem = len(body) & 15
+                        if rem:
+                            suf = body[-rem:]
+                            body = body[:-rem]
+                    if not body:
+                        body = raw
+                        pre = b""
+                        suf = b""
+                    prefixes.append(pre)
+                    suffixes.append(suf)
+                    req_items.append((iv, body))
+
                 t0 = time.monotonic()
-                st_b, dec_list, err_b = cli.kd_decrypt_batch(dec_sid, flags, sample_items)
+                st_b, dec_bodies, err_b = cli.kd_decrypt_batch(dec_sid, flags, req_items)
                 dt_ms = (time.monotonic() - t0) * 1000.0
                 if st_b != ST_OK:
                     rc, idx = struct.unpack("<iI", err_b) if len(err_b) == 8 else (st_b, 0)
-                    print(f"  KD_DECRYPT_BATCH(flags={flags}) failed rc={rc} at sample {idx}")
+                    print(f"  [{vname}] KD_DECRYPT_BATCH(flags={flags}) failed rc={rc} at sample {idx}", flush=True)
                     continue
+                dec_list = [p + d + sf for p, d, sf in zip(prefixes, dec_bodies, suffixes)]
                 mbps = (total_sample_bytes / (1024 * 1024)) / max(dt_ms / 1000.0, 1e-6)
                 clear_init = rewrite_init_clear(init_bytes, init_info["orig_format"] or b"mp4a")
                 clear_seg = rewrite_media_segment_clear(seg0_bytes, seg_parsed, dec_list)
-                m4a_path = base / f"gate0_flags_{flags}.m4a"
-                wav_path = base / f"gate0_flags_{flags}.wav"
+                m4a_path = base / f"gate0_{vname}.m4a"
+                wav_path = base / f"gate0_{vname}.wav"
                 m4a_path.write_bytes(clear_init + clear_seg)
                 try:
                     stats = verify_clear_m4a_with_afconvert(m4a_path, wav_path)
-                    print(f"  flags={flags} ({dt_ms:.1f} ms, {mbps:.1f} MiB/s) decoded PCM: {stats}")
+                    print(f"  [{vname}] ({dt_ms:.1f} ms, {mbps:.1f} MiB/s) sample0[:24]={dec_list[0][:24].hex()} decoded PCM: {stats}", flush=True)
                     if stats["frames"] > 0 and stats["peak_i16"] > 0:
-                        chosen_flags = flags
+                        chosen_variant = vname
                         clear_samples = dec_list
                         if args.save_preview:
                             Path(args.save_preview).write_bytes(clear_init + clear_seg)
-                            print(f"  Saved preview .m4a to {args.save_preview}")
+                            print(f"  Saved preview .m4a to {args.save_preview}", flush=True)
                         break
                 except subprocess.CalledProcessError as ce:
-                    print(f"  flags={flags} ({dt_ms:.1f} ms) afconvert failed: {ce.stderr.strip()[:160]}")
+                    print(f"  [{vname}] ({dt_ms:.1f} ms) sample0[:24]={dec_list[0][:24].hex()} afconvert failed: {ce.stderr.strip()[:160]}", flush=True)
 
             cli.call(OP_KD_DESTROY_DECRYPT, session_id=dec_sid)
             cli.call(OP_KD_DESTROY_EXCHANGE, session_id=ex_sid_ok)
             cli.call(OP_KD_DESTROY_MOVIE_ID, session_id=mid_sid)
 
-            if chosen_flags is None or not clear_samples:
-                print("FAIL: could not decode valid non-silent PCM with any flags candidate", file=sys.stderr)
+            if chosen_variant is None or not clear_samples:
+                print("FAIL: could not decode valid non-silent PCM with any variant", file=sys.stderr)
                 return 1
-            print(f"PASS: Gate 0 END-TO-END FairPlay Streaming decryption SUCCEEDED (flags={chosen_flags}, samples={len(clear_samples)})!")
+            print(f"PASS: Gate 0 END-TO-END FairPlay Streaming decryption SUCCEEDED (variant={chosen_variant}, samples={len(clear_samples)})!")
             return 0
         finally:
             proc.terminate()
