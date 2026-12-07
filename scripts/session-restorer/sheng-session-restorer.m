@@ -469,33 +469,46 @@ static SrGate0Sample sr_probe_gate0(const SrConfig *cfg, char *wall_owner_out, s
         NSString *owner = [info[(id)kCGWindowOwnerName] isKindOfClass:[NSString class]]
                               ? info[(id)kCGWindowOwnerName]
                               : nil;
+        NSNumber *pidNum = [info[(id)kCGWindowOwnerPID] isKindOfClass:[NSNumber class]]
+                               ? info[(id)kCGWindowOwnerPID]
+                               : nil;
         NSNumber *layerNum = [info[(id)kCGWindowLayer] isKindOfClass:[NSNumber class]]
                                  ? info[(id)kCGWindowLayer]
                                  : nil;
         NSDictionary *boundsDict = [info[(id)kCGWindowBounds] isKindOfClass:[NSDictionary class]]
                                        ? info[(id)kCGWindowBounds]
                                        : nil;
-        if (!owner || !layerNum || !boundsDict) {
+        if (!layerNum || !boundsDict) {
             continue;
         }
         CGRect bounds = CGRectZero;
         if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)boundsDict, &bounds)) {
             continue;
         }
-        const char *cowner = [owner UTF8String];
+        const char *cowner = owner ? [owner UTF8String] : "";
         int32_t layer = [layerNum intValue];
+        pid_t ownerPid = pidNum ? (pid_t)[pidNum intValue] : 0;
+        char pathBuf[PROC_PIDPATHINFO_MAXSIZE];
+        pathBuf[0] = '\0';
+        if (ownerPid > 0 && (layer <= desktopLayer + 10 || layer > 0)) {
+            if (proc_pidpath(ownerPid, pathBuf, sizeof(pathBuf)) <= 0) {
+                pathBuf[0] = '\0';
+            }
+        }
 
         if (!s.wallpaper_window_onscreen &&
-            sr_window_is_wallpaper_candidate(cowner, layer, desktopLayer,
+            sr_window_is_wallpaper_candidate(cowner, pathBuf, layer, desktopLayer,
                                              bounds.size.width, bounds.size.height,
                                              cfg->wallpaper_min_px)) {
             s.wallpaper_window_onscreen = true;
             if (wall_owner_out && wall_owner_cap > 0) {
-                snprintf(wall_owner_out, wall_owner_cap, "%s(layer=%d,%.0fx%.0f)",
-                         cowner, layer, bounds.size.width, bounds.size.height);
+                const char *tag = pathBuf[0] ? strrchr(pathBuf, '/') : NULL;
+                const char *label = (tag && tag[1]) ? (tag + 1) : (cowner[0] ? cowner : "unknown");
+                snprintf(wall_owner_out, wall_owner_cap, "%s(pid=%d,layer=%d,%.0fx%.0f)",
+                         label, ownerPid, layer, bounds.size.width, bounds.size.height);
             }
         }
-        if (sr_window_is_login_overlay(cowner, layer, bounds.size.width, bounds.size.height,
+        if (sr_window_is_login_overlay(cowner, pathBuf, layer, bounds.size.width, bounds.size.height,
                                        screenW, screenH)) {
             s.login_transition_overlay_present = true;
         }
@@ -504,18 +517,25 @@ static SrGate0Sample sr_probe_gate0(const SrConfig *cfg, char *wall_owner_out, s
 }
 
 static void sr_poke_wallpaper_agent_if_needed(SrLogger *lg) {
-    NSArray<NSRunningApplication *> *existing =
-        [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.WallpaperAgent"];
-    for (NSRunningApplication *a in existing) {
-        if (!a.isTerminated) {
-            sr_logf(lg, "GATE0_WALLPAPER_AGENT already_running pid=%d finished=%d",
-                    a.processIdentifier, a.isFinishedLaunching ? 1 : 0);
-            return;
+    NSArray<NSString *> *bundleIDs = @[@"com.apple.wallpaper.agent", @"com.apple.WallpaperAgent"];
+    for (NSString *bid in bundleIDs) {
+        NSArray<NSRunningApplication *> *existing =
+            [NSRunningApplication runningApplicationsWithBundleIdentifier:bid];
+        for (NSRunningApplication *a in existing) {
+            if (!a.isTerminated) {
+                sr_logf(lg, "GATE0_WALLPAPER_AGENT already_running bid=%s pid=%d finished=%d",
+                        [bid UTF8String], a.processIdentifier, a.isFinishedLaunching ? 1 : 0);
+                return;
+            }
         }
     }
 
     NSURL *url = [[NSWorkspace sharedWorkspace]
-        URLForApplicationWithBundleIdentifier:@"com.apple.WallpaperAgent"];
+        URLForApplicationWithBundleIdentifier:@"com.apple.wallpaper.agent"];
+    if (!url) {
+        url = [[NSWorkspace sharedWorkspace]
+            URLForApplicationWithBundleIdentifier:@"com.apple.WallpaperAgent"];
+    }
     if (!url) {
         NSString *fallback = @"/System/Library/CoreServices/WallpaperAgent.app";
         if ([[NSFileManager defaultManager] fileExistsAtPath:fallback]) {
@@ -538,6 +558,47 @@ static void sr_poke_wallpaper_agent_if_needed(SrLogger *lg) {
                                           (void)app;
                                           (void)err;
                                       }];
+}
+
+static void sr_dump_windows(void) {
+    int32_t desktopLayer = CGWindowLevelForKey(kCGDesktopWindowLevelKey);
+    CGRect screenBounds = CGDisplayBounds(CGMainDisplayID());
+    printf("desktop_layer=%d screen=%.0fx%.0f\n",
+           desktopLayer, screenBounds.size.width, screenBounds.size.height);
+    CFArrayRef rawList = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
+    if (!rawList) {
+        printf("CGWindowListCopyWindowInfo returned NULL\n");
+        return;
+    }
+    NSArray<NSDictionary *> *windows = CFBridgingRelease(rawList);
+    printf("onscreen_windows=%lu\n", (unsigned long)windows.count);
+    for (NSDictionary *info in windows) {
+        NSString *owner = [info[(id)kCGWindowOwnerName] isKindOfClass:[NSString class]]
+                              ? info[(id)kCGWindowOwnerName]
+                              : @"(nil)";
+        NSNumber *pidNum = [info[(id)kCGWindowOwnerPID] isKindOfClass:[NSNumber class]]
+                               ? info[(id)kCGWindowOwnerPID]
+                               : @0;
+        NSNumber *layerNum = [info[(id)kCGWindowLayer] isKindOfClass:[NSNumber class]]
+                                 ? info[(id)kCGWindowLayer]
+                                 : @0;
+        NSDictionary *boundsDict = [info[(id)kCGWindowBounds] isKindOfClass:[NSDictionary class]]
+                                       ? info[(id)kCGWindowBounds]
+                                       : nil;
+        CGRect bounds = CGRectZero;
+        if (boundsDict) {
+            CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)boundsDict, &bounds);
+        }
+        pid_t pid = (pid_t)[pidNum intValue];
+        char pathBuf[PROC_PIDPATHINFO_MAXSIZE];
+        pathBuf[0] = '\0';
+        if (pid > 0 && proc_pidpath(pid, pathBuf, sizeof(pathBuf)) <= 0) {
+            pathBuf[0] = '\0';
+        }
+        printf("  pid=%-6d layer=%-11d %.0fx%.0f owner=%s path=%s\n",
+               pid, [layerNum intValue], bounds.size.width, bounds.size.height,
+               [owner UTF8String], pathBuf[0] ? pathBuf : "(unknown)");
+    }
 }
 
 /* ---- Process-Tree PID Discovery & Per-PID Delta CPU Tracker ---- */
@@ -1469,6 +1530,7 @@ static void sr_print_usage(const char *argv0) {
            "  --status         Print live Gate 0, memory pressure, config, and MRU queue\n"
            "  --dry-run        Run Gate 0 barrier and print serial restore plan without launching apps\n"
            "  --capture-now    Snapshot currently running regular GUI apps to MRU plist and exit\n"
+           "  --dump-windows   Print on-screen CGWindowList owners, layers, bounds, and proc paths\n"
            "  --force-restore  Ignore same-boot guard and execute serial restore in daemon mode\n"
            "  --config PATH    Override session-restore-config.plist path\n"
            "  --mru PATH       Override session-restore.plist path\n"
@@ -1484,6 +1546,7 @@ int main(int argc, const char *argv[]) {
         bool modeStatus = false;
         bool modeDryRun = false;
         bool modeCapture = false;
+        bool modeDumpWindows = false;
         bool forceRestore = false;
 
         SrPaths paths = sr_default_paths();
@@ -1495,6 +1558,8 @@ int main(int argc, const char *argv[]) {
                 modeDryRun = true;
             } else if (strcmp(argv[i], "--capture-now") == 0) {
                 modeCapture = true;
+            } else if (strcmp(argv[i], "--dump-windows") == 0) {
+                modeDumpWindows = true;
             } else if (strcmp(argv[i], "--force-restore") == 0) {
                 forceRestore = true;
             } else if (strcmp(argv[i], "--config") == 0 && i + 1 < argc) {
@@ -1513,6 +1578,11 @@ int main(int argc, const char *argv[]) {
                 sr_print_usage(argv[0]);
                 return 2;
             }
+        }
+
+        if (modeDumpWindows) {
+            sr_dump_windows();
+            return 0;
         }
 
         SrConfig cfg;

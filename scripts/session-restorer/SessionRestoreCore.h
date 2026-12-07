@@ -166,36 +166,48 @@ static inline const char *sr_mem_pressure_name(SrMemPressure level) {
 /* ---- Window Classification Helpers (CGWindowList without TCC) ---- */
 
 static inline bool sr_window_is_wallpaper_candidate(const char *owner_name,
+                                                    const char *owner_path,
                                                     int32_t layer,
                                                     int32_t desktop_layer,
                                                     double width,
                                                     double height,
                                                     uint32_t min_px) {
-    if (!owner_name || owner_name[0] == '\0') {
-        return false;
-    }
     if (layer > desktop_layer + 10) {
         return false;
     }
     if (width < (double)min_px || height < (double)min_px) {
         return false;
     }
-    if (strstr(owner_name, "Wallpaper") != NULL) {
-        return true;
+    /* Locale-independent executable path check (works on zh-Hans, en, ja, etc.) */
+    if (owner_path && owner_path[0] != '\0') {
+        if (strstr(owner_path, "Wallpaper") != NULL ||
+            strstr(owner_path, "/Dock.app/") != NULL) {
+            return true;
+        }
     }
-    if (strcmp(owner_name, "Dock") == 0) {
-        return true;
+    /* Fallback to localized/English window owner display name */
+    if (owner_name && owner_name[0] != '\0') {
+        if (strstr(owner_name, "Wallpaper") != NULL ||
+            strcmp(owner_name, "Dock") == 0 ||
+            strstr(owner_name, "\xe5\xa2\x99\xe7\xba\xb8") != NULL || /* 墙纸 */
+            strstr(owner_name, "\xe5\xa3\x81\xe7\xba\xb8") != NULL || /* 壁纸 */
+            strstr(owner_name, "\xe7\xa8\x8b\xe5\xba\x8f\xe5\x9d\x9e") != NULL) { /* 程序坞 */
+            return true;
+        }
     }
     return false;
 }
 
 static inline bool sr_window_is_login_overlay(const char *owner_name,
+                                              const char *owner_path,
                                               int32_t layer,
                                               double width,
                                               double height,
                                               double screen_w,
                                               double screen_h) {
-    if (!owner_name || strcmp(owner_name, "loginwindow") != 0) {
+    bool is_lw = (owner_path && strstr(owner_path, "/loginwindow.app/") != NULL) ||
+                 (owner_name && strcmp(owner_name, "loginwindow") == 0);
+    if (!is_lw) {
         return false;
     }
     if (layer <= 0 || screen_w <= 0.0 || screen_h <= 0.0) {

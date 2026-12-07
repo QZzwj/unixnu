@@ -91,23 +91,34 @@ static void test_mem_pressure_bitmask_mapping(void) {
 
 static void test_window_classifiers(void) {
     const int32_t kDesktop = -2147483623;
-    /* WallpaperAgent / AerialsExtension / Dock at desktop layer */
-    CHECK(sr_window_is_wallpaper_candidate("WallpaperAgent", kDesktop - 2, kDesktop, 3048, 2032, 200) == true);
-    CHECK(sr_window_is_wallpaper_candidate("WallpaperAerialsExtension", kDesktop, kDesktop, 1524, 1016, 200) == true);
-    CHECK(sr_window_is_wallpaper_candidate("Dock", kDesktop, kDesktop, 1524, 1016, 200) == true);
-    /* Reject normal app windows, tiny windows, or higher layers */
-    CHECK(sr_window_is_wallpaper_candidate("WallpaperAgent", 0, kDesktop, 3048, 2032, 200) == false);
-    CHECK(sr_window_is_wallpaper_candidate("WallpaperAgent", kDesktop, kDesktop, 100, 100, 200) == false);
-    CHECK(sr_window_is_wallpaper_candidate("Safari", kDesktop, kDesktop, 3048, 2032, 200) == false);
-    CHECK(sr_window_is_wallpaper_candidate(NULL, kDesktop, kDesktop, 3048, 2032, 200) == false);
+    const char *kWallPath = "/System/Library/CoreServices/WallpaperAgent.app/Contents/MacOS/WallpaperAgent";
+    const char *kAerialPath = "/System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex/Contents/MacOS/WallpaperAerialsExtension";
+    const char *kDockPath = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock";
+    const char *kLwPath = "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow";
 
-    /* Login overlay detector */
-    CHECK(sr_window_is_login_overlay("loginwindow", 1000, 1524, 1016, 1524, 1016) == true);
-    CHECK(sr_window_is_login_overlay("loginwindow", 1000, 1200, 800, 1524, 1016) == true);
+    /* English owner names and locale-independent paths */
+    CHECK(sr_window_is_wallpaper_candidate("WallpaperAgent", kWallPath, kDesktop - 2, kDesktop, 3048, 2032, 200) == true);
+    CHECK(sr_window_is_wallpaper_candidate("WallpaperAerialsExtension", kAerialPath, kDesktop, kDesktop, 1524, 1016, 200) == true);
+    CHECK(sr_window_is_wallpaper_candidate("Dock", kDockPath, kDesktop, kDesktop, 1524, 1016, 200) == true);
+    /* Localized Simplified Chinese owner names (zh-Hans) with or without path */
+    CHECK(sr_window_is_wallpaper_candidate("\xe5\xa2\x99\xe7\xba\xb8", NULL, kDesktop - 2, kDesktop, 1524, 1016, 200) == true);
+    CHECK(sr_window_is_wallpaper_candidate("\xe7\xa8\x8b\xe5\xba\x8f\xe5\x9d\x9e", NULL, kDesktop, kDesktop, 1524, 1016, 200) == true);
+    /* Arbitrary locale owner name with locale-independent proc_pidpath */
+    CHECK(sr_window_is_wallpaper_candidate("LocalizedName", kWallPath, kDesktop - 2, kDesktop, 1524, 1016, 200) == true);
+    CHECK(sr_window_is_wallpaper_candidate("LocalizedName", kDockPath, kDesktop, kDesktop, 1524, 1016, 200) == true);
+    /* Reject normal app windows, tiny windows, or higher layers */
+    CHECK(sr_window_is_wallpaper_candidate("WallpaperAgent", kWallPath, 0, kDesktop, 3048, 2032, 200) == false);
+    CHECK(sr_window_is_wallpaper_candidate("WallpaperAgent", kWallPath, kDesktop, kDesktop, 100, 100, 200) == false);
+    CHECK(sr_window_is_wallpaper_candidate("Safari", "/Applications/Safari.app/Contents/MacOS/Safari", kDesktop, kDesktop, 3048, 2032, 200) == false);
+    CHECK(sr_window_is_wallpaper_candidate(NULL, NULL, kDesktop, kDesktop, 3048, 2032, 200) == false);
+
+    /* Login overlay detector (English + path-based) */
+    CHECK(sr_window_is_login_overlay("loginwindow", kLwPath, 1000, 1524, 1016, 1524, 1016) == true);
+    CHECK(sr_window_is_login_overlay("LocalizedLogin", kLwPath, 1000, 1200, 800, 1524, 1016) == true);
     /* Small loginwindow status window or layer 0 should not block */
-    CHECK(sr_window_is_login_overlay("loginwindow", 1000, 300, 40, 1524, 1016) == false);
-    CHECK(sr_window_is_login_overlay("loginwindow", 0, 1524, 1016, 1524, 1016) == false);
-    CHECK(sr_window_is_login_overlay("Finder", 1000, 1524, 1016, 1524, 1016) == false);
+    CHECK(sr_window_is_login_overlay("loginwindow", kLwPath, 1000, 300, 40, 1524, 1016) == false);
+    CHECK(sr_window_is_login_overlay("loginwindow", kLwPath, 0, 1524, 1016, 1524, 1016) == false);
+    CHECK(sr_window_is_login_overlay("Finder", "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder", 1000, 1524, 1016, 1524, 1016) == false);
 
     /* Main GUI app window candidate */
     CHECK(sr_window_is_app_main_candidate(0, 800, 600, true, 100) == true);

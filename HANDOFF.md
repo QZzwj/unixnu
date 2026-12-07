@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-07 14:45
+更新时间：2026-12-07 15:33
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,22 +14,28 @@
 
 ## 当前状态与最近里程碑
 
-### 0. 开机有序会话恢复（壁纸优先 + 1→2→3 串行前台恢复）：Phase 1 实现与主机验证通过（2026-12-07 14:45，Not run on hardware）
+### 0. 开机有序会话恢复（壁纸优先 + 1→2→3 串行前台恢复）：Phase 1 已部署至平板并完成运行态核验，待重启实测冷启动（2026-12-07 15:33）
 
 - **查重记录（2026-12-07）**：`gh search prs --owner UniXNU "loginwindow OR wallpaper OR TAL OR relaunch"` 与本地子仓检查均无现成实现——**查过，没有**。
 - **根因（反汇编本机 macOS `loginwindow` 实证）**：原生 TAL 默认 `TALAppStartCount = 2` 并发拉起、`TALAppReadyTimeout = 10.0 s`，且存在硬编码 60 s 全局签到定时器（`registerForPersistenceAllAppsNotificationAndSetTimer`）；在 SM8550 + 10.32 GiB RAM 冷启动时早期应用超时触发 `checkAllPersistenceAppsCheckedIn:` → `unstopApps(-1)`，一次性放行全部挂起应用，叠加 Electron/浏览器子进程提前上报 `NSApplicationDidFinishLaunching`，导致开机前 3–4 分钟桌面卡死。
 - **已确认设计方案与 Phase 1 产物**（计划见 [`docs/superpowers/plans/2026-12-07-macos-ordered-session-restore.md`](docs/superpowers/plans/2026-12-07-macos-ordered-session-restore.md)）：
-  - `scripts/session-restorer/SessionRestoreCore.h`：独立 C11 状态机与策略核心（Gate 0 壁纸硬屏障、单应用串行就绪判据 `isFinishedLaunching` + 可见 `layer==0 >= 100x100` 窗口 + 进程树 CPU `<= 35%` 持续 `1.5 s`、单应用超时仅跳过单个应用不群放、`kern.memorystatus_vm_pressure_level` 位掩码 `1=NORMAL / 2=WARN / 4=CRITICAL` 熔断、MRU 队列去重并上限 `6` 个、关机/重启批量退出保护避免清空工作区）。
-  - `scripts/session-restorer/sheng-session-restorer.m`：`arm64e` Aqua LaunchAgent（零 `/System` 修改、零屏幕录制 TCC 弹窗、`-Wl,-no_inits` 洁净、空载零轮询事件驱动 MRU 观测、单次启动 `kern.bootsessionuuid` 防重入，支持 `--status` / `--dry-run` / `--capture-now` / `--force-restore`；方案 B 默认 `ActivateEach = true` 逐个前台跳出）。
-  - `scripts/session-restorer/org.unixnu.sheng-session-restorer.plist`、`scripts/session-restorer/tests/session_restore_core_host.c`、`scripts/session-restorer/check-session-restorer-host.py`、`scripts/session-restorer/deploy-to-tablet.sh`（可逆安装与 `--uninstall` 一键回滚原生 TAL）。
-- **本回合主机验证结果（全部 PASS；Not run on hardware）**：
+  - `scripts/session-restorer/SessionRestoreCore.h`：独立 C11 状态机与策略核心（Gate 0 基于 `kCGWindowOwnerPID → proc_pidpath` 语言无关路径判定并兼容中英文 `owner_name`、单应用串行就绪判据 `isFinishedLaunching` + 可见 `layer==0 >= 100x100` 窗口 + 进程树 CPU `<= 35%` 持续 `1.5 s`、单应用超时仅跳过单个应用不群放、`kern.memorystatus_vm_pressure_level` 位掩码 `1=NORMAL / 2=WARN / 4=CRITICAL` 熔断、MRU 队列去重并上限 `6` 个、关机/重启批量退出保护避免清空工作区）。
+  - `scripts/session-restorer/sheng-session-restorer.m`：`arm64e` Aqua LaunchAgent（零 `/System` 修改、零屏幕录制 TCC 弹窗、`-Wl,-no_inits` 洁净、空载零轮询事件驱动 MRU 观测、单次启动 `kern.bootsessionuuid` 防重入，支持 `--status` / `--dry-run` / `--capture-now` / `--dump-windows` / `--force-restore`；方案 B 默认 `ActivateEach = true` 逐个前台跳出）。
+  - `scripts/session-restorer/org.unixnu.sheng-session-restorer.plist`、`scripts/session-restorer/tests/session_restore_core_host.c`、`scripts/session-restorer/check-session-restorer-host.py`、`scripts/session-restorer/deploy-to-tablet.sh`（支持 `-i` / `--known-hosts` 与 SSH 流式上传，可逆安装与 `--uninstall` 一键回滚原生 TAL）。
+- **主机验证结果（全部 PASS）**：
   - `python3 scripts/session-restorer/check-session-restorer-host.py`：
-    1. `session_restore_core_host`（`-std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined`）：**PASS (143/143 checks)**；
+    1. `session_restore_core_host`（`-std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined`）：**PASS (147/147 checks)**（含 `zh-Hans` 本地化窗口名及 `proc_pidpath` 语言无关判定）；
     2. `plutil -lint org.unixnu.sheng-session-restorer.plist`：**OK**；`sh -n deploy-to-tablet.sh`：**OK**；
     3. 平板目标 `arm64e-apple-macos27.0` 编译（`-O2 -fobjc-arc -fstack-protector-strong -Wall -Wextra -Werror -Wl,-fatal_warnings -Wl,-no_inits`）：**0 警告 0 错误、0 `__mod_init_func`、`lipo=arm64e`、`--pagesize 4096` 签名校验通过**；
-    4. 主机 `arm64` 非破坏性实跑 `--capture-now`、`--status`（实测 `memory_pressure: NORMAL (raw_sysctl=1)`、`gate0_live_probe: wallpaper=1(Wallpaper(layer=-2147483625,1920x1080)) dock=1 finder=1 login_overlay=0`）、`--dry-run`（`GATE0_READY elapsed_ms=0`，正确过滤运行中应用并按序截断至 6 个）；
-    5. 主机守护进程 `SIGTERM` 冒烟：`SKIP_RESTORE reason=already_restored_this_boot` → `OBSERVER_ACTIVE mode=event_driven_zero_poll` → `SHUTDOWN_FLUSH reason=SIGTERM`（`rc=0`，0.218 s 优雅落盘退出）。
-- **下一步**：待用户当次明确同意且平板唤醒在线后，运行 `scripts/session-restorer/deploy-to-tablet.sh --host <tablet>` 上机实测重启恢复时序，调优后再推进 Phase 2（集成进 `UniXNU/scripts/build-boot-runtime.py` `NGPUADD2` + trustcache）。
+    4. 主机 `arm64` 非破坏性实跑 `--capture-now`、`--status`、`--dry-run`（同时实测触发主机 `WARN (raw=2)` 内存熔断 `RESTORE_STOP_MEM`）、守护进程 `SIGTERM` 优雅退出全部 PASS。
+- **平板实机部署与运行态实测（2026-12-07 15:29–15:32，用户确认平板在线后部署，`bootsessionuuid=3A68A4DC-E3B8-459F-839B-C926F23642DB`）**：
+  - 首轮部署立刻发现 2 项真实环境差异并就地修复：① 平板简体中文（`zh-Hans-001`）下 `kCGWindowOwnerName` 为 `墙纸` / `程序坞`，已改为 `kCGWindowOwnerPID → proc_pidpath` 语言无关路径判定；② `WallpaperAgent.app` 真实 Bundle ID 为 `com.apple.wallpaper.agent`（而非 `com.apple.WallpaperAgent`），已同步修正。
+  - 修复重部署后实机核验全部 PASS：
+    - `gate0_live_probe`: `wallpaper=1(WallpaperAgent(pid=507,layer=-2147483625,1524x1016)) dock=1 finder=1 login_overlay=0`；
+    - `memory_pressure`: `NORMAL (raw_sysctl=1, stop_on_warn=1)`；
+    - `TALBlockSavingAndLaunch = true`、`TALLogoutSavesState = false` 已写入用户域（原值已备份至 `~/Library/Application Support/UniXNU/tal-defaults-backup.txt`）；
+    - LaunchAgent（`pid=1257`）实机验证：`SIGTERM` 触发 `SHUTDOWN_FLUSH preserved_apps=11`，重加载命中 `SKIP_RESTORE reason=already_restored_this_boot` 并于 `0.371 s` 进入 `OBSERVER_ACTIVE mode=event_driven_zero_poll`，实时捕获切换顺序（当前前 6 序：`Safari → Terminal → Steam → ActivityMonitor → AppStore → Maps`）。
+- **待测项**：重启平板执行真实冷启动验证，确认登录进入桌面后壁纸最先完整显示且应用严格 1→2→3 串行前台恢复，并读取 `/tmp/sheng-session-restore.log` 核对每一步耗时与 CPU 冷静曲线。
 
 ### 0.0 AirDrop 双向发现不了：根因与 `cd88r-awdl-mon-diag-on`（2026-12-05 04:2x，Claude；镜像 Not run on hardware）
 
