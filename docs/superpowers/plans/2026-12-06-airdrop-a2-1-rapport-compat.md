@@ -115,20 +115,20 @@ Extend the existing controlled macOS platform compatibility injection patch (`mu
   - `edPKData`: return `nil` (covers callers that verify Ed25519 directly from `edPKData` instead of calling `-verifySignature:*`).
 - All non-`SameAccountDevice` types (`Temporary (10)`, `AdHocPairedDevice (15)`, `SessionPaired (13)`, `FriendDevice (6)`, `PairedDevice (8)`, etc.) pass straight through to the original IMP so 6-digit AirDrop Code 30-day temporary pairings and Contacts work normally.
 
-#### Layer 5: Server-Side Local-Only Ed25519 Signing (`RPPairingDistributedActor-*`, Preserving `TemporarySelf`)
-- On scoped **`PairVerifyServer` (`sessionType == 4`)** sessions (`RPPairingDistributedActor-*`), wrap `signDataHandler` with an RAII thread-local server-sign scope (`t_rpPairingServerSignDepth`, `t_serverSignSawRpIdentity`) and invoke the original `signDataHandler`:
+#### Layer 5: Consistent Local-Only Ed25519 Keypair Across `RPClient` & `RPPairing*` `PairVerify` (Preserving `TemporarySelf`)
+- Live `cd88at` hardware verification proved that `RPPairing` retrieves Tablet's `Self (type 1)` identity via an intra-process `RPClient` loopback XPC call (`getIdentitiesWithFlags:completion:` / `getIdentitiesWithCompletion:`) for startup pairing server advertisement (`returns temporary self identities` during 6-digit AirDrop Code), incoming `PairVerifyServer` (M2), and outgoing `PairVerifyClient` (M3), whereas `CLinkD` (`CLinkCnx-*` / AirPlay / CompanionLink) reads `RPIdentityDaemon` directly in-process without calling `RPClient`.
+- Swizzle `-[RPClient getIdentitiesWithFlags:completion:]` and `-[RPClient getIdentitiesWithCompletion:]` (guarded by `t_rpClientGetDepth` against double wrapping):
+  - When `isAirdropCompatActive()` is true, rewrite `edPKData` (and `edSKData` only when already non-nil, so public-only queries never leak private key material) on the fresh XPC-decoded `RPIdentity` objects with `type == 1 (Self)` to our **persistent local-only Ed25519 keypair** (`~/Library/Caches/org.unixnu.airdrop-compat/ed25519-key.bin`, `0700`/`0600`, atomic temp-file + `rename`, overridable via `UNIXNU_AIRDROP_COMPAT_KEY_PATH`; never in iCloud Keychain).
+  - Passively record `edPKData` on any `type == 14 (TemporarySelf)` identity without modifying it; leave all other identity types untouched.
+  - Because `returns temporary self identities` now sends our local-only public key during 6-digit AirDrop Code pairing, peers save that exact public key as `AdHocPairedDevice`, so all subsequent sends (2nd, 3rd, Nth — even across reboots) verify immediately without re-entering a code or stalling on "Waiting...".
+- On scoped **`PairVerifyServer` (`sessionType == 4`, M2) AND `PairVerifyClient` (`sessionType == 3`, M3)** sessions (`RPPairingDistributedActor-*` / `RPPairingClient`), wrap `signDataHandler` symmetrically with an RAII thread-local sign scope (`t_rpPairingServerSignDepth`, `t_serverSignOutcome`):
   - Swizzle `-[RPIdentity signData:error:]`, `-[RPIdentity signDataPtr:dataLen:signatureBytes:error:]`, and `-[RPIdentity edSKData]`:
-    - When `t_rpPairingServerSignDepth == 0` (all `CLinkCnx-*`, AirPlay, HomePod, `pairAndReceiveTemporaryIdentities`, etc.): immediately forward to original IMP.
+    - When `t_rpPairingServerSignDepth == 0` (all `CLinkCnx-*`, AirPlay, HomePod, etc.): immediately forward to original IMP.
     - When `t_rpPairingServerSignDepth > 0`:
-      - Mark `t_serverSignSawRpIdentity = true`.
-      - If `[self type] == 1` (`RPIdentityTypeSelf`, Tablet's iCloud-synced Self identity): substitute the signature / secret key using our **persistent local-only Ed25519 keypair** (stored locally at `~/Library/Caches/org.unixnu.airdrop-compat/ed25519-key.bin`, directory `0700`, file `0600`, atomic temp-file + `rename`, overridable via `UNIXNU_AIRDROP_COMPAT_KEY_PATH`; never in iCloud Keychain; graceful in-memory fallback if disk is unwritable).
-      - If `[self type] == 14` (`RPIdentityTypeTemporarySelf`) or ANY type `!= 1`: **pass straight through to the original IMP untouched** so 6-digit AirDrop Code temporary identities are never overwritten!
-  - Fallback if `origSign` returns a signature without calling `RPIdentity` directly (`t_serverSignSawRpIdentity == false`, e.g. cached raw key bytes):
-    - Passively record up to 8 recent 32-byte `edPKData` values seen on `type == 14 (TemporarySelf)` `RPIdentity` instances.
-    - If the signature returned by `origSign` verifies against any recorded `TemporarySelf` public key, return `origSign`'s signature untouched!
-    - Otherwise (i.e. it was signed by Tablet's iCloud-synced `Self` key), replace it with our persistent local-only Ed25519 signature.
-  - Because MacBook / iPhone do NOT have this local-only public key in their iCloud Keychain `SameAccountDevice` list, their `RPPairingClient` M2 check returns `-6727 kNotFoundErr` and immediately displays the Tablet as `< PairingMode AirDropUsable >` in Finder / iOS AirDrop.
-  - Note: `RPPairingClient` (`sessionType == 3`) `signDataHandler` (M3) is intentionally left unwrapped because M3 is only reached when M2 already matched a non-`SameAccountDevice` paired identity (`Temporary` / `AdHocPairedDevice` / `FriendDevice` / `PairedDevice`), where the peer expects Tablet's real paired key.
+      - If `[self type] == 1` (`Self`): substitute with our persistent local-only Ed25519 keypair.
+      - If `[self type] == 14` (`TemporarySelf`) or any type `!= 1`: pass straight through untouched.
+  - Fallback if `origSign` returns a valid 64-byte signature without invoking `RPIdentity` directly: preserve any signature matching an observed `TemporarySelf (14)` public key; otherwise substitute our persistent local-only Ed25519 signature (never synthesizing a signature if `origSign` returned `nil`/error).
+- Because MacBook / iPhone do NOT have this local-only public key in their iCloud Keychain `SameAccountDevice` list prior to pairing, their pre-pairing `RPPairingClient` M2 check returns `-6727 kNotFoundErr` and immediately displays the Tablet as `< PairingMode AirDropUsable >`; once paired via 6-digit AirDrop Code, both directions match the saved `AdHocPairedDevice` key cleanly on every subsequent transfer.
 
 #### Coordination Verdict from `@net-diag` (`#11`, `C24`/`C31` `pairAndReceiveTemporaryIdentities`)
 - Live `cd88as` logs confirmed **zero** `securityd` / `secd` / `RPIdentityDaemon` errors during `C24` and `C31` (`pairAndReceiveTemporaryIdentities` built `clientPublicKey` and transmitted the encrypted protobuf cleanly, TCP-ACKed by iPhone).

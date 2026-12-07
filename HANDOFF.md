@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-07 01:15
+更新时间：2026-12-07 09:27
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -589,7 +589,26 @@
     2. **同 Apple ID & 非同 Apple ID 双向 AirDrop（Step 2 A2-1）**：确认主 iCloud 保持登录、`rapportd` 加载 `libunixnu_airdrop_compat.dylib`；验证**同 Apple ID**（平板 ↔ 本机 MacBook）与**非同 Apple ID**（平板 ↔ iPhone）双向访达互相发现、6 位 AirDrop Code 瞬时弹出不转圈并完成真实文件传输（SHA-256 逐字节校验）；如平板 → MacBook 仍在 `pairAndReceiveTemporaryIdentities` 处停顿，直接采集本机 MacBook `rapportd` 明文统一日志即可一锤定音；
     3. **AirPlay & CPU/GPU 性能与休眠回归**：验证主动/被动 AirPlay 与 CompanionLink 无回归（`CLinkCnx-*` 未受 `airdrop-compat` 影响）、桌面 120 Hz 流畅度与 GPU/OpenGL 渲染（R16 + `NativeMetal @ 8760fe9`）、以及 T4 息屏休眠 ~20 s 唤醒自动恢复；
     4. **后续 PR 同步提示**：GPU 相关提交（`NativeMetal` / `Adreno740` / `GopFramebuffer`）将来征得用户同意向上游提 PR 时，须按项目规范同步向 `UniXNU/LLM-Docs` 提文档 PR。
-- 平板当前：`cd88as-awdl-txsync-on`（最新测试镜像 `cd88at-awdl-a21-r16-on` 已构建审计就绪，待用户当次同意后 `fastboot boot` 上机实测）。
+- **cd88at-awdl-a21-r16-on 上机实测结论（2026-12-07 08:52–09:16，用户当次同意，槽位 `a`、`slot-retry-count:a = 7`、`4383 mV`，启动会话 `F58CF907…`）**：
+  - **首次打通同 Apple ID 双向隔空投送真机文件传输 + Wi-Fi 链路大幅修复 PASS**：
+    - **Wi-Fi / AWDL 稳定性 PASS**：`en0` TQM 刷新由 `cd88as` 的 `7.9%` 降至 **`0.0045%`（`1 / 22,112`）**，无线速率恢复至 **`172.0–286.7 Mbps`（2.4 GHz 20 MHz HE MCS 7–11 / NSS 2 满速，彻底消除 MCS 0 塌缩）**；同网络下网关 ping（`min 13.1 / avg 33.6–46.6 ms`，0% 丢包）与本机 Apple Silicon MacBook Air（`min 8.0 / avg 40.2 / max 163.1 ms`）持平；`awdl0` 非阻塞 ROC 正对齐 `k[0]/k[-1] = 416/150`（`2.8×`）、单播 L2 ACK `89%–91%`（`ud=91/9/2/0`）、`dr_max` 降至 `0.47 s`、`WindowServer` 仅 `1.7% CPU`、`CLinkCnx-*`（CompanionLink / AirPlay）双向配对验证全通零干扰。
+    - **同 Apple ID 双向 AirDrop 实测 PASS**：MacBook Air 首次发现平板 → 输 6 位 AirDrop Code 成功 → 首份文件经 `awdl0` HTTP/3 在 **`0.23 s`** 内传输并保存（`SDAirDropFileZipper: files saved`）；随后**平板 → MacBook Air 无需输入验证码直接 drop 文件一次成功**（`AirdropCompat` 精准跳过 `SameAccountDevice` 并放行已存 `AdHocPairedDevice`）。
+  - **现场定位唯一剩余缺陷（MacBook → 平板第 2 次发送卡 “Waiting...”，已于 `cd88au` 修复）**：
+    - 双端日志证实 `RPPairing` 在启动建服务与 `PairVerify` 时均通过 `RPClient` 环回 XPC（`getIdentitiesWithFlags:completion:`）取 `Self (type 1)` 公私钥，而 `CLinkD`（AirPlay / CompanionLink）直接进程内读 `RPIdentityDaemon` 不经 `RPClient`；`cd88at` 的 `AirdropCompat` 只替换了 `PairVerifyServer` M2 签名，未把本地 `ed25519-key.bin` 公钥同步注入 `RPClient`，导致首次 6 位码时发给 MacBook 的仍是旧 iCloud `Self` 公钥，第二次 MacBook 用该 `AdHocPairedDevice` 公钥验 M2 失败报 `-6727 kNotFoundErr`。
+- **cd88au-awdl-a21-r16-on（修复 `AirdropCompat` `RPClient` 公钥一致性与 `PairVerifyClient` M3 对称签名，复用 `cd88at` 内核与 `NativeMetal @ 8760fe9`）（2026-12-07 09:27 离线全量审计 PASS，Not run on hardware）**：
+  - `UniXNU @ f4a3f61f`（更新 `scripts/airdrop-compat/AirdropCompat.mm` 与 `tests/macos/test_airdrop_compat.py`；同步更新 [`docs/superpowers/plans/2026-12-06-airdrop-a2-1-rapport-compat.md`](docs/superpowers/plans/2026-12-06-airdrop-a2-1-rapport-compat.md)）：
+    - 新增 `-[RPClient getIdentitiesWithFlags:completion:]` 与 `-[RPClient getIdentitiesWithCompletion:]` swizzle（带 `ScopedRpClientGetDepth` 防重入）：仅在 `isAirdropCompatActive()` 时，对新解码的 XPC 副本中 `type == 1 (Self)` 替换 `edPKData`（并仅在原 `edSKData` 非空时替换 `edSKData`，绝不向纯公钥查询泄漏私钥），被动登记 `TemporarySelf (14)` 公钥且保持其原样不变；
+    - 将 `CUPairingSession` `signDataHandler` 对称扩展至 `PairVerifyServer (4)` 与 `PairVerifyClient (3)`，保证预配对 M2、6 位码返回的 `temporary self identities` 与配对后双向复连 M2/M3 100% 共用同一把持久化 `ed25519-key.bin`，同时 `CLinkCnx-*` / AirPlay / `RPIdentityDaemon` 零改动；并将 5 条首触发里程碑日志升级至默认 `os_log` 级别以便实机取证。
+  - **宿主机验证（当回合 PASS，Not run on hardware）**：`tests/macos/test_airdrop_compat.py`（新增 `RPClient` 改写、纯公钥不漏 SK、双轮配对前 `-6727` → 6 位码交换 → 配对后双向复连 M2/M3 均通过、IDS 恢复退让回归）+ `test_ids_compat.py` + `test_macos27_system_integration.py` **18/18 OK**（ASan/UBSan `-Werror`）。
+  - **构建产物与离线全量审计（ALL PASS，Not run on hardware）**：
+    - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88au-awdl-a21-r16-on.img`（`210,915,328` B，SHA-256 **`6140c92dbf0eef8fcd6b0eb18cc319bcea40d93b66c4817f16d176a340284cd1`**）
+    - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88au-awdl-a21-r16-on.img`（`209,715,200` B，SHA-256 **`3406ec02fff24448414bbf4670e4af2dc5b266fd3d41656634a73a6d75167f86`**）；溯源 `UniXNU/out/provenance/cd88au-awdl-a21-r16-on.json`（SHA-256 `43dd77cc…`）；复用已验证 `cd88at` 内核 `c6bd88b3…`（`__TEXT` 余量 `15,779 B`）与 12 GiB M6.0 UEFI 内核 `472370e2…`（`signature 0`）。
+    - 解包离线审计：`unixnu.toml` `theme="oc-like"` 且 `args`（`891 B`）与 `scripts/baselines/awdl-on.args` 逐字一致；`NGPUADD2`（`410` 项，`17,489,448 B`）全部 **21/21 Mach-O `codesign --verify --strict` 与 `kernel.macho.trustcache` 全命中（`missing=0`）**，含新版 `lib/libunixnu_airdrop_compat.dylib`（`142,656 B`、`arm64e`、`mod_init=False`、`pagesize=4096`、`CDHash=7b2f87cae66b0d436ef3a5b64ba7b3a199717e0a`，已核实含 `getIdentitiesWithFlags:completion:`）、`NativeAdrenoMetal`（`37ad140d…`）、`libunixnu_ids_compat.dylib`（`fca88e52…`）、`unixnu-corefp-helper`（`06698165…`）、`7` 份固件 ELF（**0** 意外 ELF）与 AirPlay/CoreMedia plist（`0o644`）；OS DMG `/private/tmp/unixnu-os-26C5035r` 已干净卸载。
+  - **上机验收清单（须先获用户当次同意后 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88au-awdl-a21-r16-on.img`）**：
+    1. **清理 MacBook Air 上 `09:00:45` 残留的旧一次性配对**（或在 MacBook 端“使用隔空投送代码”重新配对一次，使 MacBook 存入新版 `ed25519-key.bin` 公钥）；
+    2. **验证 MacBook ↔ 平板双向第 1 次（输码）、第 2 次、第 3 次及重启后全部免码秒传**（确认零 `-6727` / 零 “Waiting...” 卡顿）；
+    3. **验证非同 Apple ID iPhone ↔ 平板双向 AirDrop、主动/被动 AirPlay 共存与 T4 休眠唤醒**。
+- 平板当前：`cd88at-awdl-a21-r16-on`（`F58CF907…`，最新修复镜像 `cd88au-awdl-a21-r16-on` 已打包审计就绪，待用户同意进入 fastboot 后启动验证）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
