@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-07 09:27
+更新时间：2026-12-07 12:27
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -604,11 +604,30 @@
     - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88au-awdl-a21-r16-on.img`（`210,915,328` B，SHA-256 **`6140c92dbf0eef8fcd6b0eb18cc319bcea40d93b66c4817f16d176a340284cd1`**）
     - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88au-awdl-a21-r16-on.img`（`209,715,200` B，SHA-256 **`3406ec02fff24448414bbf4670e4af2dc5b266fd3d41656634a73a6d75167f86`**）；溯源 `UniXNU/out/provenance/cd88au-awdl-a21-r16-on.json`（SHA-256 `43dd77cc…`）；复用已验证 `cd88at` 内核 `c6bd88b3…`（`__TEXT` 余量 `15,779 B`）与 12 GiB M6.0 UEFI 内核 `472370e2…`（`signature 0`）。
     - 解包离线审计：`unixnu.toml` `theme="oc-like"` 且 `args`（`891 B`）与 `scripts/baselines/awdl-on.args` 逐字一致；`NGPUADD2`（`410` 项，`17,489,448 B`）全部 **21/21 Mach-O `codesign --verify --strict` 与 `kernel.macho.trustcache` 全命中（`missing=0`）**，含新版 `lib/libunixnu_airdrop_compat.dylib`（`142,656 B`、`arm64e`、`mod_init=False`、`pagesize=4096`、`CDHash=7b2f87cae66b0d436ef3a5b64ba7b3a199717e0a`，已核实含 `getIdentitiesWithFlags:completion:`）、`NativeAdrenoMetal`（`37ad140d…`）、`libunixnu_ids_compat.dylib`（`fca88e52…`）、`unixnu-corefp-helper`（`06698165…`）、`7` 份固件 ELF（**0** 意外 ELF）与 AirPlay/CoreMedia plist（`0o644`）；OS DMG `/private/tmp/unixnu-os-26C5035r` 已干净卸载。
-  - **上机验收清单（须先获用户当次同意后 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88au-awdl-a21-r16-on.img`）**：
-    1. **清理 MacBook Air 上 `09:00:45` 残留的旧一次性配对**（或在 MacBook 端“使用隔空投送代码”重新配对一次，使 MacBook 存入新版 `ed25519-key.bin` 公钥）；
-    2. **验证 MacBook ↔ 平板双向第 1 次（输码）、第 2 次、第 3 次及重启后全部免码秒传**（确认零 `-6727` / 零 “Waiting...” 卡顿）；
-    3. **验证非同 Apple ID iPhone ↔ 平板双向 AirDrop、主动/被动 AirPlay 共存与 T4 休眠唤醒**。
-- 平板当前：`cd88at-awdl-a21-r16-on`（`F58CF907…`，最新修复镜像 `cd88au-awdl-a21-r16-on` 已打包审计就绪，待用户同意进入 fastboot 后启动验证）。
+- **cd88au-awdl-a21-r16-on 上机实测结论（2026-12-07 09:37，用户当次同意；同 Apple ID 双向 AirDrop 100% PASS，同时锁定 AirPlay / `en0` 限速与 6× 重包根因）**：
+  - **同 Apple ID 双向 AirDrop 复连 100% PASS**：MacBook → 平板第 1 次输入 6 位码成功，第 2 次 **免码直接传输成功**（`-6727` / “Waiting...” 彻底根治）；平板 → MacBook **免码直传成功**；AirPlay `Account owner pair verify` 与 `QcomIris` 1080p H.264 硬解（前 97 帧 `3.5–16.8 ms/帧`）正常。
+  - **现场定位 MacBook → 平板 AirPlay 断流/消失根因（已于 `cd88av` 修复）**：
+    1. **4 条硬件 REO 环永久冻结 + `en0` 被限死在 `5.20 Mbps`**：`nw_awdl_bridge.c` 在离信道 ROC 结束后只把 `want_rx_mode` 从 `2` 降到 `1`、**从未恢复回 `0`（`rxmon_disable = true` + 原厂 4 环 REO）**；在 `mode 1` 下，WCN7850 把 100% 的 `en0` STA 收包绕过 REO 塞入 `rxdma_err_dst_ring`（`wifi: rx reo` 10 分钟增量为 `+0`，`awdl: md4 ri` 在 1 MB TCP 测速期间增长 `+1,108`），而 `HAL_RXDMA_MONITOR_STATUS` 未订阅 `FP_DATA`，导致 `dp_mon.c` 等 `PPDU_DONE` 并在 `msdu_ppdu_id != status ppdu_id` 时拒绝出队直至触发 16-PPDU `MON_DEST_RING_STUCK_MAX_CNT`（`ho=16,767`、`br=16,742`、`sk=25`、worker `max-step-us=135,123`）。实测 155–206 Mbps MCS 6–8 2×2 链路下 `en0` SSH TCP 仅 **`5.20 Mbps`**，AirPlay 1080p 停摆 40+ s（51 s 仅收 541 KB，`BrokenBackhaulMonitor` 网关丢包 66.7%，Mac 侧 `sink overflow` 丢 30–60 fps），关闭投屏后 MacBook Bonjour 重验 `:7000` 超时并将平板从 AirPlay 列表移除。
+    2. **6× 重复包风暴（绕过 REO 且 802.3 快路径/标志双重跳过 802.11 去重）**：`ath12k_wifi7_dp_rx_awdl_reinject()` 复用 `ath12k_wifi7_dp_rx_process_msdu()`，既无条件置 `RX_FLAG_DUP_VALIDATED`，且 Ethernet II 解封装（`dc=2`）走 `mac80211` `__ieee80211_rx_handle_8023()` 根本不进 `ieee80211_rx_h_check_dup()`。实机单次 `ping` 出现 **`+6 DUP!`**，AirPlay 1 ms 内连收 6 份相同 TCP SYN、2 ms 收 5 份 SYN-ACK，`:7000` 重传 `17/39`（RTT `1069 ms`）。
+    3. **持续流媒体期间离信道跳频偏密**：`NW_AWDL_STA_STREAM_ROC_GAP_MS = 250 ms` 在 AirPlay 持续推流时仍每 ~250 ms 离信道切一次；另记 MacBook 外接双屏下弹窗 “Choose Display” 不可点属 macOS 自身 `WindowServer`/`ControlCenterHelper`（`_CGXPackagesSetWindowConstraints: Invalid window`）问题，选 “Extended Display” 可直接绕过。
+- **cd88av-awdl-reo-fix-on（`Ath12kWifi` 3 项防线根治 `en0` REO 冻结 / 6× 重包 / AirPlay 流媒体共存）（2026-12-07 12:27 离线全量审计 PASS，Not run on hardware）**：
+  - **查重记录（2026-12-07）**：`git fetch --all` + `git log --all -S` + `gh search prs` 查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`——**查过，没有**（仅本地提交 `8bddd49` 存在）。
+  - **`Ath12kWifi @ 39ef4e0` + `UniXNU-sheng @ c38992c`**：
+    1. **ROC 间隙立即恢复模式 0（原厂 4 环 REO）**：`src/nw_awdl_bridge.c` 在 `en0` 已关联且 `!roc_ready`（且非 `awdl_only`/`monvdev_cont`）时将 `want_rx_mode` 恢复为 `0`（`rxmon_disable = true` + 原厂 `ath12k_dp_rxdma_ring_sel_config_wcn7850`），并在 `awdl_hw_on_roc_ended()`（含正常过期、孤立槽结束取消与 STA 抢占）同步立切 `mode 0`。
+    2. **纵深防线独立补丁 `tools/patches/ath12k-awdl-reinject-dedup-and-mon-drain.patch`（`--fuzz=0`）**：
+       - `wifi7/dp_rx.c`：`ath12k_wifi7_dp_rx_awdl_reinject()` 交付前清掉 `RX_FLAG_DUP_VALIDATED`，恢复 `mac80211` 对非 802.3 帧的去重；
+       - `wifi7/dp_mon.c`：在 `ath12k_wifi7_dp_mon_rx_deliver()` 重注入循环前新增按 MPDU 的 64 槽 / `250 ms` `(peer_id, tid, seq_ctrl)` 单播去重（覆盖绕过 `ieee80211_rx_h_check_dup()` 的 802.3 快路径同时保持多 MSDU A-MSDU 完整）；在 `!ar->monitor_started`（AWDL 模式）下跳过 `ath12k_dp_mon_comp_ppduid()` 16-PPDU 阻塞并采纳 `msdu_ppdu_id`、按 NAPI `quota` 限流出队，并在状态环 `num_buffs_reaped == 0`（或无 `PPDU_DONE`）时清空 `ppdu_info->freq`/`rssi_comb` 直接排空 `rxdma_err_dst_ring` 并向 NAPI 返回实际处理量。
+    3. **流媒体共存放宽至 >93% 家信道占空比**：将 `NW_AWDL_STA_STREAM_ROC_GAP_MS` 从 `250 ms` 放宽至 `640 ms`（保持活跃 AWDL 传输的 `NW_AWDL_STA_STREAM_XFER_GAP_MS = 96 ms` 不变）。
+  - **宿主机验证（当回合 PASS，Not run on hardware）**：TDD 先红后绿；`test-awdl-proto.py`（`prepare.sh` 全补丁 `--fuzz=0` + 7 份 patched ath12k 语法检查 + 1,000 项 ASan/UBSan + freestanding 编译 + `cd88av` 不变式）、`test-p2p-awdl.py`（744 断言）、`test-mainline-runtime.py`（含新用例 `awdl_cd88av_reo_restore_and_stream_coex_regression`，`interfaces=0 stops=15 allocations=2238 frees=2238` 零泄漏）及 `Ath12kWifi` 其余 15 套 C/加密/控制/MHI/mac80211 单测 + `UniXNU-sheng/scripts/check-wifi-awdl-host.py`（1,657 项，`sleep-ack=0 ms`）+ `check-mainline-link.py`（`128 objects; 13 XNU imports; 0 missing imports; 0 duplicate definitions`）全部 PASS。
+  - **构建产物与离线全量审计（ALL PASS，Not run on hardware）**：
+    - 启动镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88av-awdl-reo-fix-on.img`（`210,915,328` B，SHA-256 **`b09365cec60b16cf74ced9ae5649558068d6c176244c6a39946cf8e71f2e1aba`**）
+    - 载荷：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88av-awdl-reo-fix-on.img`（`209,715,200` B，SHA-256 **`626a40b914e43f61d8b4c3cb091fd584eec0d8ce0585ddabead264a34a794a2b`**）；内核 `kernel.macho`（SHA-256 `208fdce0be5a09fd37e88340221a6ee042cf0ad3dfcc6e1b8435cfde23ca6166`，`com.apple.kernel` 非代码 `__TEXT` `1,929,821 B`，余量 **`15,779 B`**，已验证链入 `_ath12k_wifi7_awdl_reinject_is_dup` / `_nwk_ath12k_wifi7_dp_rx_awdl_reinject` / `_awdl_hw_on_roc_ended` 与新编 `nw_awdl_bridge.o` / `w7_dp_mon.o` / `w7_dp_rx.o`）；构建日志 `cd88av-awdl-reo-fix-on-{kernel,payload}-build.log` 均为 **0 警告 0 错误**；溯源 `UniXNU/out/provenance/cd88av-awdl-reo-fix-on.json`（SHA-256 `77f40a2a…`）。
+    - 解包离线审计：12 GiB M6.0 UEFI 内核 SHA-256 **`472370e2d8d473f41b0670ddb5b6129ff84afd53b4aca9a3571abc12f515946f`**（`signature 0`，逐字节匹配 `boot-bigwin-m60-12g-v2.img`）；`unixnu.toml` `args`（`900 B`）与 `scripts/baselines/awdl-on.args` 逐字一致；`NGPUADD2`（`410` 项，`17,489,448 B`）全部 **21/21 Mach-O `codesign --verify --strict` 与 `kernel.macho.trustcache` 全命中（`missing=0`）**，保留已验证的 `libunixnu_airdrop_compat.dylib`（`a6b122a8…`，CDHash `7b2f87cae66b…`）与 `NativeAdrenoMetal`（`57f9f3ba…`，CDHash `37ad140db03f…`）；OS DMG `/private/tmp/unixnu-os-26C5035r` 已干净卸载。
+  - **上机验收清单（须先获用户当次同意后 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88av-awdl-reo-fix-on.img`）**：
+    1. 检查 `wifi: rx reo` 持续增长（不再为 `+0`）、`en0` 单次 `ping` `0 DUP!`、`en0` 1 MB TCP 吞吐摆脱 `5.20 Mbps` 上限回升至数十~百 Mbps 级；
+    2. 验收 MacBook → 平板 AirPlay（建议选 “Extended Display” 绕过双屏弹窗问题）持续稳定流畅不卡顿，关闭后平板仍在 AirPlay 列表中持续可见；
+    3. 复核 MacBook ↔ 平板双向免码 AirDrop 与非同账号 iPhone 双向 AirDrop、T4 休眠唤醒无回归。
+- 平板当前：`cd88au-awdl-a21-r16-on`（同 Apple ID 双向 AirDrop 复连已实机 PASS；最新修复镜像 `cd88av-awdl-reo-fix-on` 已打包离线审计就绪，待用户同意进入 fastboot 后启动验证）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
 - **一句话现状**：
