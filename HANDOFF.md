@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-07 19:12
+更新时间：2026-12-07 19:24
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -754,12 +754,21 @@
     - **E3（延迟与缓冲膨胀，`ping -i 0.2 -> en6`）**：
       - 满载下行：**`0.0%` 丢包（`75/75`）**，`min/avg/max = 12.3 / 78.6 / 166.6 ms`；
       - 满载上行：**`0.0%` 丢包（`75/75`）**（较 `cd88aw` 的 `1.3%` 降至 `0%`）；
-      - 空载：`4.0%` 丢包（`48/50`），`min/avg/max = 2.83 / 9.40 / 90.10 ms`（定位：`ping -i 0.2` 仅 ~10 fps，低于 `NW_STA_ACTIVITY_THRESHOLD = 25 帧 / 250 ms`［100 fps］，未触发 `sta_active`）。
+      - 空载：`4.0%` 丢包（`48/50`），`min/avg/max = 2.83 / 9.40 / 90.10 ms`（核对 `nw_mainline.c:70-74` 实为 `NW_STA_INTERACTIVE_THRESHOLD = 2`［2 帧/250 ms → `sta_active`］、`NW_STA_ACTIVITY_THRESHOLD = 16`［→ `high_throughput`］、`NW_STA_BULK_THRESHOLD = 500`［→ `bulk_throughput`］；空载 `4.0%` 丢包与 `~40 ms 离信道 / 960 ms 间隔 = 4.17%` 及未发 `Null-Data (PM=1)` 通知 AP 缓存精准吻合，且空闲无流期间 `!sta_active` 仍跑 `56 ms` 间隔 + 偶发 `101–107 ms` 驻留/等待，详见下方 TODO）。
     - **E4（120 秒长稳压测 `-R -P 4`）与全量驱动体检（累计 `16.7 GB` RX / `23.0 GB` TX = `39.7 GB`）**：
       - 前 25 s 跑在 `366–436.7 Mbps`，`t=30..120 s` 4 条流同步平稳回落至 `211–248 Mbps`（120 s 均速 `271.5 Mbps`，单流均衡 `62.7–78.4 Mbps`，系 AP / Ch 44 同频邻区空口协商而非平板驱动瓶颈；平板 CPU 全程 `83%–87% idle`）；
       - 全程累计 **`12,184,969` RX / `9,963,813` TX**：**`0` `Ierrs` / `0` `discarded for bad checksum` / `0` `out-of-order` / `0` `dropped due to low memory` / `0` `input stalls` / `0` `rx no buffer` / `0` `DMA failures` / `0` `invalid mcs` / `0` `DUP!`**；`rx rings refill free 4095/4096`；DMA 池命中 **`22,154,919` 次（`99.12%`）**稳锁 `12.0 MiB`；
       - **`cd88ax` 核心优化实机闭环**：大流量期间 AWDL ROC 降至 **`2–5 次 / 30 s`**（较空载 `61 次 / 30 s` 下降 **15×–30×**），`worker max-step-us` 从 `101–116 ms` 降至 **`38–46 ms`**（下行 `yields 3–5`），E4 停流后 10 s 内 `awdl: st` 立即重同步 **`p=4`** 个 Apple 对端（AirDrop 发现零回归）。
-    - **剩余两项清晰下一步**：① 降低 `sta_active` 门槛（或在关联后稳态静默期也启用轻量级安全退避）以消除 `ping -i 0.2` 剩余 `4%` 空载丢包；② 测破千兆单跳天花板需将平板切至 **5 GHz 160 MHz Wi-Fi 6（`802.11ax`, `2161–2402 Mbps` PHY）**热点，并将 Mac `en6` 接入路由器 **2.5G LAN 口**。
+    - **TODO：空载 `4%` ping 丢包与 `90–107 ms` 延迟尖峰根治方案（待后续 `cd88ay` 实施）**：
+      - **问题定位（源码 + 实机双向核实）**：
+        1. 满载下行/上行 ping 均为 **`0.0%` 丢包（75/75）**（`bulk_throughput` `8000 ms` 间隔，离信道占空比 `< 0.5%`），而空载 `ping -i 0.2` 连续两轮均为 **`4.0%` 丢包（48/50）** + `90–107 ms` 尖峰；
+        2. 数学吻合：`sta_active` 下 `NW_AWDL_STA_QUIET_ROC_GAP_MS = 960 ms`，单次离信道切换 + `36 ms` 驻留约 `40 ms`（`40 / 960 = 4.17% ≈ 4.0%`）；且 `ath12k` P2P_DEVICE ROC 切离主信道期间，AP 未持续缓存 STA 下行帧（或未置位固件 STA Power-Save / `Null-Data PM=1` 暂停下行）；
+        3. 稀疏交互前/间隙（`delta < 2 帧 / 250 ms` 超过 `NW_STA_ACTIVITY_HOLD_MS = 1000 ms`）会回落 `!sta_active`（`56 ms` 间隔、`61 次 ROC / 30 s`、`max-step-us = 101–107 ms`），导致首包/稀疏包直接撞上未封顶离信道窗口。
+      - **分步修复计划（按收益从高到低，保持 AirDrop `cd88aq` `2.5 s` NDP 零回归）**：
+        1. **根治丢包（优先查固件/驱动 STA PS 缓存）**：核查 `ath12k` `ath12k_mac_op_remain_on_channel()` / `WMI_START_SCAN_CMDID`（`tools/patches/ath12k-awdl-roc-nonblocking.patch`）的 `scan_ctrl_flags` 与 `WMI_SCAN_FLAG_PAUSE_DATA` / `scan_f_pause_data` 或 STA vdev `Null-Data (PM=1)` 机制，确保切离主信道前通知 AP 缓存下行帧、返回主信道立发 `PM=0` 取回——把“离信道丢包”降级为“短时延零丢包”（同时确认不影响 `en0` 满载吞吐与 `rxcfg=0` 共存）。
+        2. **消除 `101–107 ms` 空载 `max-step-us` 与高频空转**：① 先在 `awdl: ua` 补轻量化计数（`sta_active` 命中/回落、`discovery_boost` 重触发次数、单次 ROC 实际耗时峰值），定位 `101–107 ms` 来自哪条路径（`ath12k_start_scan` / `ath12k_scan_stop` 还是 `!sta_active` 连续槽驻留）；② `nw_mainline.c` 将 `NW_STA_INTERACTIVE_THRESHOLD` 调至 `1u`、`NW_STA_ACTIVITY_HOLD_MS` 扩至 `3000 ms`（避免 `ping`/SSH/网页间隙回落 `56 ms`）；③ `nw_awdl_bridge.c` 评估将 `en0` 已关联且 `discovery_boost` 已过期的稳态 `!escalated && !has_pending_tx` 离信道间隔收紧至 `1500–2000 ms`（驻留统一封顶 `<= 36 ms`，确保仍留足 `2.5 s` Apple NDP 裕量），并在 `discovery_boost`（3000 ms）/ `has_pending_tx` / `escalated` 时立切回 `56 ms` / `32 ms`。
+        3. **验收标准**：宿主机 TDD 回归（含纯空载 AirDrop 发现 + `2.5 s` NDP 不变式）全绿；上机实测 `ping -i 0.2 -c 100` 空载丢包 **`0.0%`（或 `<= 1%`）**、`max RTT <= 50 ms`、`worker max-step-us <= 45 ms`，且同 Apple ID 双向 AirDrop（MacBook ↔ 平板）发现与传文件零回归。
+    - **另一项独立待测**：测破千兆单跳硬件天花板需将平板切至 **5 GHz 160 MHz Wi-Fi 6（`802.11ax`, `2161–2402 Mbps` PHY）**热点，并将 Mac `en6` 接入路由器 **2.5G LAN 口**。
 - 平板当前：`cd88ax-awdl-roc-coex-on`（2026-12-07 18:36 从内存启动；有线 `en6` `1000baseT` + 5 GHz 80 MHz 11ac `866.7 Mbps` 热点实测单跳冒烟 `528.3 Mbps`、单流 `443.0 Mbps`、`39.7 GB` 零错误/零内存泄漏，大流量 AWDL ROC 降 15×–30× 且 10 s 内自恢复 `p=4` 对端；待测 160 MHz Wi-Fi 6 + 2.5G 口单跳破千兆上限，或先下调 `sta_active` 门槛消除空载 `4%` ping 丢包）。
 
 ### 0. 当前在板基线与 AWDL/AirDrop 实机闭环诊断：`cd88q-awdl-mon-safe-deliver`（2026-12-05 03:40 构建，`cd88q-on` 已上板实测）
