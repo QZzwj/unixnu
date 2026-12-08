@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-08 01:24
+更新时间：2026-12-08 11:12
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,7 +14,52 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88ba. `Music.app` FairPlay `-7101` 修复 + Adreno 740 `SINGLE_SAMPLE` 芯片感知默认 + AIR 预编译种子缓存对齐 + 测试镜像 `cd88ba-music-seed-on` 离线审计 PASS（2026-12-08 01:24；Not run on hardware）
+### 0-cd88bb. `caihong` ktrace/TG 隔离移植 + 12 GiB VM 压缩/Swap 调优 + 桌面 E 核拥堵解封 + `ShengAudio` 下凸音量曲线 + 测试镜像 `cd88bb-caihong-sched-vol-on` 离线审计 PASS（2026-12-08 11:12；Not run on hardware）
+
+- **`cd88ba-music-seed-on` 实机反馈与性能画像（2026-12-08 上机实测）**：
+  1. **`Music.app` Phase B FairPlay 原生出声已通，但 70% 音量偏轻**：用户实机确认 `Music.app` 已能正常播放 Apple Music 音乐；但系统音量调至 70% 时响度仍偏小。根因定位在 `UniXNU-sheng/hal/ShengAudioVolume.h`（`bd3fa3c` 关闭 Dolby DAP Volume Leveler 后改用的上凸曲线 `70% = -19.2 dB` / 线性增益 `0.1096`，而 `MusicBridge.mm` / `MusicFairPlayController.mm` 无多余衰减）。
+  2. **AIR 预编译种子缓存与 A740 单采样默认修复生效**：所有客户端 `msaa_gmem=0`；系统客户端种子命中率大幅恢复（`iconservicesagent` 90.1% `seed=926`、`ControlCenter` 91.7% `seed=85`、`loginwindow` 84.4% `seed=54`、`NotificationCenter` 71.1% `seed=91`、`SecurityAgent` 68.8% `seed=22`、`Music` 100% `seed=1`）。首启 `WindowServer` 因运行时 shader 超出 308 种子包仍冷编 406 个并已持久化至 `/private/var/tmp/NativeAdrenoMetal.cache/air-v3`（385 个新 `.nmir3`）；GPU KEXT/DCVS 全程健康（0 faults/hangs、`therm_cap=0`、`cool=0`、稳态 `busy=0%`）。
+  3. **登录后 6m07s 持续 50–90% CPU 突发根因（`16:10:19..16:16:26`，峰值 `cpu7=98.3 °C`、`cpu3-6=96.7 °C`、`cpu0-2=92.3 °C`）**：多因素叠加——
+     - `tailspind` 后台 ktrace 持续开启（`ktrace.state=2`，`buffer size = 100 MB`，`full-system sampling period = 10.00 ms` 100 Hz kperf PET）；
+     - 12 GiB（9.45 GiB 可用）沿用 8 GiB 激进 `vm-idle-compress`（`target=3200 MiB`、`delay=30s`、`interval=3s`、`batch=32768`、`max_comp=1024 MiB`）与 60% 主动 swap 水位叠加形成压缩→换出死循环（~30 分钟活跃内 9.84 GB 压缩、118,682 次 major compaction、1.79 GB swapout、压缩页达 `vm_compression_limit=655360` 的 159%，触发 5/5 并发 corpse，尽管稳态剩余 70% 内存）；
+     - 桌面 120 Hz 合成触发 MC120 `framing` + `d0` 限频 + `edge-ep-bg-keep=1` + `0xBFu` 停靠 `cpu6`，叠加本地分叉的 `P→E weighted_spill` 将 P 核溢出线程继续压向已限频的 A510 E 核。
+- **已合入本地的修复提交（零 AI 署名；保留 Widevine 回退；主机验证 PASS；Not run on hardware）**：
+  - **`UniXNU`（`main @ 23873a73e7b59b9b40f84f3bb7f1a5c056c335a7`）**：
+    - `c5b0d3ddff71b1836b4a9bc8d633eb8cfa57bf54`（`feat(xnu): disable default bg tailspind ktrace and isolate connectivity daemon TGs`，移植自 `breezeczz/UniXNU-caihong` `defb82b0e9` / `ff3f7ef911` 及 `brunostjohn/ios-on-switch-lmao` `3a69a954d8`）：
+      - `patches/xnu-12377/native-ktrace-bg-policy.patch`：默认抑制 `DEVELOPMENT` 内核上的后台 `tailspind` ktrace（100 MiB kdebug + 10 ms kperf PET），保留 `ktrace-bg=1` opt-in，前台 `ktrace`/Instruments/`sample`/`spindump` 不受影响；
+      - `patches/xnu-12377/arm64-connectivity-tg-isolation.patch`：经 `thread_group.c` 32 槽表外映射隔离 8 个连接/音频守护进程（`airportd`/`wifid`/`bluetoothd`/`sharingd`/`wifip2pd`/`mDNSResponder`/`configd`/`coreaudiod`），零 `struct task`/`struct image_params` ABI 变更、不置 `CRITICAL`（与 `arm64-ui-critical-tg-ageout.patch` 及 `sheng-edge-prime-cpu.patch` 无冲突）。
+    - `23873a73e7b59b9b40f84f3bb7f1a5c056c335a7`（`fix(macos,vm): scale idle compressor and proactive swap watermark for >8 GiB RAM`）：
+      - `xnuconfig-macos-idle-compressor.patch`：增加 50% 压缩上限（`c_segment_pages_compressed_limit` / `c_segments_nearing_limit`）零 swap 护栏；`max_mem > 8 GiB` 时默认 `target=70%`（~6773 MiB）、`delay=180s`、`interval=10s`、`batch=8192`（保留 `<= 8 GiB` 默认及 5 项 boot-arg）；
+      - `macos-jetsam-swap-policy.patch`：`max_mem > 8 GiB` 时 `vm_swap_high_pct` 默认 `75%`（在空闲压缩 50% 上限之上留出 25% 零换出空间，保留 `<= 8 GiB` 60% 与 boot-arg 覆盖）。
+  - **`UniXNU-sheng`（`main @ ec6a8bd42f2cb1ad66b47096caaacc90eb8f0da9`）**：
+    - `c9f41282f68a2af96c6535b606f47202f5877a73`（`fix(sched,cpufreq): unblock desktop E-core choke while keeping MC120 gaming policy`）：
+      - `patches/xnu-12377/zzzzzzzzzzz-sheng-edge-matrix.patch` 与 `upstream/main`（PR #172 `875bfbd`）逐字对齐（默认 `P→E = no_spill`，opt-in `edge-pe-spill=1`）；
+      - `patches/xnu-12377/sheng-edge-prime-cpu.patch` 新增 `sheng_edge_ep_bg_keep_active()`，仅在非 WindowServer GPU 渲染租约活跃且 Prime X3 运行 `role>=3` 或 Gold 停靠（`0xBF`/`0x9F`）开启时限制 E→P UT/BG 窃取；
+      - `package/{ThermalPolicy.h,GpuPowerProbe.cpp,CpuFreqProbe.cpp}` 导出实时 `sheng_gpu_busy_pm` 并将 MC120 Gold 停靠（`0xBFu`）与 `d0`/`d1` 限频门控至持续 GPU 渲染负载（`gpu_busy_pm >= 250` 或 Prime `role>=3` 占空比 `>= 10/16`），避免普通桌面应用恢复触发 E 核节流。
+    - `ec6a8bd42f2cb1ad66b47096caaacc90eb8f0da9`（`fix(audio): switch ShengAudio speaker volume curve to concave-down perceptual taper`）：
+      - 将 `hal/ShengAudioVolume.h` 17 点扬声器曲线改为下凸感知衰减（`0% = -72.0 dB` 静音 `gain=0.0`、`6.25% = -40.0 dB / 0.0100`、`25% = -26.5 dB / 0.0473`、`50% = -13.0 dB / 0.2239`、**`70% = -6.2 dB / 0.4898`**［较 `-19.2 dB / 0.1096` 提升 **`+13.0 dB` / `4.47x`** 振幅］、`75% = -5.0 dB / 0.5623`、`100% = 0.0 dB / 1.0000` 无削波，步进单调递减 `5.0..1.0 dB`，`scalar↔dB` 往返误差 `< 2e-6`）；同步更新主机测试。
+- **主机单测结果（全部 PASS；Not run on hardware）**：
+  - `UniXNU`：`test-runtime-inputs.py` **7/7 OK**；`test_music_bridge.py` **7/7 OK**（FairPlay + Widevine 回退无回归）；XNU 12377 (`ac9718fb1af6`) 全 4 系列 51 份目标补丁 `git apply` 与 `patch --batch --fuzz=0` **零冲突零 fuzz**；
+  - `UniXNU-sheng`：6 套调度/热/电源 ASan/UBSan 主机测试（`check-cpufreq-snapshot-host.py` 19/19 含 `desktop-framing-no-choke`、`check-thermal-policy-host.py`、`check-thermal-level-host.py`、`check-gpu-dcvs-policy-host.py`、`check-power-policy-host.py`、`check-gpu-power-host.py`）与 4 套音频主机测试（`check-audio-enhancement-host.py`、`check-audio-mic-host.py`、`check-audio-client-host.py`、`check-audio-stream-host.py`）全部 **PASS**。
+- **测试启动镜像 `cd88bb-caihong-sched-vol-on` 已构建并通过全量离线审计（2026-12-08 11:12；Not run on hardware）**：
+  - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bb-caihong-sched-vol-on.img`（`210,907,136` B，SHA-256 **`7763bcd643ae5719d5861bb01667de493ed331d62edecd85d8055047b78a6b46`**，`v4`，UEFI kernel `1,185,465` B SHA-256 `e8c690a19beefe64a09f11e636be65fcdf4b59122b2f8472f5c70c00cdf1a1dc`，`signature 0`）；
+  - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88bb-caihong-sched-vol-on.img`（`209,715,200` B，SHA-256 **`f2c534da8750bf1b6e2b051f3b7fb82d5fa8a7860b2e6056370363796f5d33aa`**；只读基线 `payload.cd88bb-caihong-sched-vol-on-base.img` SHA-256 `2d44306f9279c572a911546499be5231b5befdae504bbf9d75e1256359779ccc`）；
+  - **XNU 内核（完整重编）**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/kernel/kernel.macho`（`143,933,440` B，未封签 SHA-256 `e97935fd2ace773024f6ef129bf6d21a34031ac52267cdd6aaae37143543c0b5`，载荷内封签后 SHA-256 `8d4c9f60e4bad0c51bbddc62377b452272f217734fa151e9ab3f6d26e1fd4729`）；`com.apple.kernel` 非代码 `__TEXT` = `1,930,638` B（`0x1d758e`），余量 **`+14,962 B`**；`nm`/字符串核验 `_native_task_isolate_thread_group`、`_native_conn_tg_count`、`_sheng_gpu_busy_pm`、`_sysctl__ktrace_init_background`、`_native_ktrace_bg_allowed.cached`、`_sheng_edge_ep_bg_keep`、`_sheng_edge_prime_cpu`、`_sheng_cpufreq_snapshot_text`、`_vm_idle_compress_*`、`_vm_swap_high_pct` 及 boot-arg 字符串 `ktrace-bg` / `edge-pe-spill` / `edge-ep-bg-keep` 全部就位；
+  - **构建日志与溯源**：`UniXNU/out/build-logs/cd88bb-caihong-sched-vol-on-{kernel,payload}-build.log`（均 `exit=0`）；`UniXNU/out/provenance/cd88bb-caihong-sched-vol-on{,-images}.json`；
+  - **离线审计 ALL PASS**：
+    - `bootimg-contents.py` PASS（ramdisk 与 `payload.cd88bb-caihong-sched-vol-on.img` 逐字节一致）；
+    - `unixnu.toml`：`[ui].theme="oc-like"`，`args`（`890 B`，配置行 `899 B <= 994 B`，含 `audio=4` 与 `awdl=1`，无 `audio=12`）与 `scripts/baselines/awdl-on.args` **逐字节一致**；
+    - `kernel.macho.trustcache` 通过 `valid_like_the_loader` 结构校验（`451,820` B，SHA-256 `0891ae402f2c4d8cd37c19e3ff18d44e87008f2f29c5a47d8d2bbc99e72b4e77`，4 个 v2 模块 `[18568, 144, 87, 22]`，18,818 条唯一 hash，严格升序）；
+    - `NGPUADD2`（`412` 项，`17,663,552` B，SHA-256 `bc72220ae9468e059468bc26ebcad8d197233bb63f911109501177dcc8a041d9`）全部 **22/22 Mach-O `codesign --verify --strict` PASS 且 22/22 命中 `trustcache`（`missing=0`）**：
+      - `Library/Audio/Plug-Ins/HAL/ShengAudio.driver/Contents/MacOS/ShengAudio`：新版音量曲线 **`cdhash=e1aadd7acb7585d8e03e382a9edcf2ffc4562665`**，`sha256=2db895b8b19bb53085afe7933705344111a9405062b954c3302c616fbe5455ff`；
+      - `NativeAdrenoMetal`：`driver_rev=185f18d4df4d`，`cdhash=86ffc3059795c361a3836ad39863b8ae9b459cd5`，`signed_executable_sha256=39897ec5fa2e3a640048d8c3b1545f7b2dc65af6305fa64b89506ab030ed6969`（与 `bundle-receipt.json` 严格一致，0 personality/sync/msgsend stubs），`air-cache` **308/308** `.nmir3`（`magic=0x43414d4e`、`fmt=11`、`cabi=5`、`chip=0x43050a01`）校验通过；
+      - `lib/libunixnu_music_bridge.dylib`：`cdhash=29e782c9c2c7f76f24f680b2f0f94f2469dd4243`；
+      - `bin/unixnu-corefp-helper`：`cdhash=7efdb99905143ccf75bd8fef31dead198ffcfe87`；
+      - `bin/sheng-session-restorer`：`cdhash=203d1df3e321e0212fee0a8dbde67fa068c07247`；
+    - OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载（`mount | grep -i unixnu-os` 为空）。
+- **下一步**：待用户让平板进入 fastboot 并明确同意后，执行 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88bb-caihong-sched-vol-on.img` 上机验证：① `ktrace.state=0` 且 `tailspind` 不再后台启用 100 MiB / 10 ms PET；② 登录后 CPU 突发显著缩短、12 GiB 内存零无谓压缩/swap 风暴；③ `Music.app` 在 70% 音量下响度明显提升且 0% 静音 / 100% 无削波；④ MC120 游戏性能与 AIR 预编译种子缓存无回归。
+
+### 0-cd88ba. `Music.app` FairPlay `-7101` 修复 + Adreno 740 `SINGLE_SAMPLE` 芯片感知默认 + AIR 预编译种子缓存对齐 + 测试镜像 `cd88ba-music-seed-on` 离线审计 PASS（2026-12-08 01:24；已上机验证 Music 播放与 AIR 种子命中生效，实机画像见 `0-cd88bb`）
 
 - **实机故障根因定位（`cd88az-mc120-music-on` 上机现象）**：
   1. **`Music.app` Phase B FairPlay KSM 失败（`ICError Code=-7101`: `"Missing certificate URL or key server URL"`）及失败后 20 s 进度条/歌词弹跳**：
