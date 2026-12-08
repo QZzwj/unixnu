@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-08 11:12
+更新时间：2026-12-08 15:22
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,7 +14,29 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88bb. `caihong` ktrace/TG 隔离移植 + 12 GiB VM 压缩/Swap 调优 + 桌面 E 核拥堵解封 + `ShengAudio` 下凸音量曲线 + 测试镜像 `cd88bb-caihong-sched-vol-on` 离线审计 PASS（2026-12-08 11:12；Not run on hardware）
+### 0-cd88bc. 同步上游 PR #332 (`dee11203`) 图标缓存清理修复 + 仅更新 payload 镜像 `cd88bc-iconcache-on` 离线审计 PASS（2026-12-08 15:22；Not run on hardware）
+
+- **问题根因与上游核实**：
+  - 用户在 `cd88bb-caihong-sched-vol-on`（2026-12-08 11:30 RAM 启动）桌面实测观察到各类图标在每次开机后仍逐个热重绘。
+  - 排查确认根因并非 macOS 无法持久化 `com.apple.iconservices.store`，而是本地 `UniXNU` `main` 上的 `org.unixnu.icon-cache.generation`（`scripts/build-boot-runtime.py`）仍沿用 `find -P /private/var/folders -mindepth 4 -maxdepth 4 ... || exit 1`：开机先删除 `/Library/Caches/com.apple.iconservices.store`，随后 `find` 撞上 SIP/DataVault 保护的 `/private/var/folders/zz` 报 `EPERM` 退出 1，导致 `restart_icon_services` 与 `mv -f "$stamp" "$marker"`（写 `/private/var/db/unixnu/icon-cache-build`）永远无法执行，**每次重启都重复清空全系统与用户图标缓存**。
+  - 拉取 `upstream/main` 核实：**上游已在 PR `#332`（`0251c95b` / commit `dee11203`，作者 `Jelly10086`）合并完整修复**（改用显式 shell 桶循环跳过 `zz` 且不递归用户 `0/` 与 `C/` 下其他 DataVault 兄弟目录，并兼容 `/System/Library/Extensions/.../gpu-build.json` 回退 `/Library/GPUBundles/.../gpu-build.json`；旧 PR `#325` 已被 `#332` 覆盖并冲突），因此**无需再提重复上游 PR**，仅同步回本地 `UniXNU` `main` 即可。
+- **已合入本地的修复提交（零 AI 署名；仅本地同步上游 `dee11203`，未 push）**：
+  - **`UniXNU`（`main @ b608f4d404cabaa3caa73b6797975b32a92da785`）**：`fix(runtime): sync upstream icon cache refresh job skipping zz and DataVault siblings`（同步 `scripts/build-boot-runtime.py` 与 `tests/build/test_icon_cache_job.py`，其中 `test_icon_cache_job.py` 与 `upstream/main` 零差异）。
+  - **主机单测（全部 PASS；Not run on hardware）**：`python3 -m unittest discover -s UniXNU/tests/build -p 'test_icon_cache_job.py' -v` **7/7 OK**；`python3 UniXNU/scripts/test-runtime-inputs.py -v` **7/7 OK**。
+- **仅更新 payload 的测试启动镜像 `cd88bc-iconcache-on` 已构建并通过全量离线审计（2026-12-08 15:22；Not run on hardware）**：
+  - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bc-iconcache-on.img`（`210,907,136` B，SHA-256 **`811910542ec87498fecfc67c038bdbcd7d798670c7e60c1df6098d8db7f78e28`**，`v4`，UEFI kernel `1,185,465` B SHA-256 `e8c690a19beefe64a09f11e636be65fcdf4b59122b2f8472f5c70c00cdf1a1dc`，`signature 0`）；
+  - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88bc-iconcache-on.img`（`209,715,200` B，SHA-256 **`0470e556d8933452ba62893a3b5439f1f7605893727f1a5115340a7adfc53e6f`**；只读基线 `payload.cd88bc-iconcache-on-base.img` SHA-256 `bee2f607f99d1a31d3ab13cc064b7d8c0172977f91feeaec427ac12ba85fe4ee`）；
+  - **XNU 内核（直接复用 `cd88bb`，未重编）**：未封签 SHA-256 `e97935fd2ace773024f6ef129bf6d21a34031ac52267cdd6aaae37143543c0b5`，载荷内封签后 SHA-256 `8d4c9f60e4bad0c51bbddc62377b452272f217734fa151e9ab3f6d26e1fd4729`（与 `cd88bb` 逐字节一致）；
+  - **构建日志与溯源**：`UniXNU/out/build-logs/cd88bc-iconcache-on-payload-build.log`（`exit=0`）；`UniXNU/out/provenance/cd88bc-iconcache-on{,-images}.json`；
+  - **离线审计 ALL PASS**：
+    - `bootimg-contents.py` PASS（ramdisk 与 `payload.cd88bc-iconcache-on.img` 逐字节一致）；
+    - `unixnu.toml`：`theme="oc-like"`，`args`（890 B / 配置行 899 B `<= 994 B`，`audio=4`、`awdl=1`）与 `scripts/baselines/awdl-on.args` 逐字节一致；
+    - `kernel.macho.trustcache`：`valid_like_the_loader` PASS（`451,820` B，SHA-256 `0891ae402f2c4d8cd37c19e3ff18d44e87008f2f29c5a47d8d2bbc99e72b4e77`，与 `cd88bb` 逐字节一致）；
+    - `NGPUADD2`（`kernel.macho.gpuaddon`，`412` 项，`17,663,672` B，SHA-256 `79af5ee9392f636f879b89a7fdfbedfdc353af209e817230cbfeeab660a3239f`）：与 `cd88bb` 逐项对比**仅有 `Library/LaunchDaemons/org.unixnu.icon-cache.generation.plist` 1 个文件变更**（已验证 plist 含 `for bucket in "$folders"/*;`、跳过 `zz` 与 `/System/Library/Extensions` 回退，无 `find -P`）；22/22 Mach-O `codesign --verify --strict` & `trustcache` 全命中（`missing=0`），`ShengAudio.driver`（`e1aadd7a…`）、`NativeAdrenoMetal`（`86ffc305…`、`driver_rev=185f18d4df4d`、`gpu-build.json` SHA-256 `f7262004…` 与 `cd88bb` 逐字节一致）、`308/308` `.nmir3` 种子、`libunixnu_music_bridge.dylib`、`unixnu-corefp-helper`、`sheng-session-restorer` 全部精确匹配；
+    - OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载（`mount | grep -i unixnu-os` 为空）。
+- **下一步**：待用户让平板进入 fastboot 并明确同意后，执行 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88bc-iconcache-on.img` 上机验证：① 首次启动后 `/private/var/db/unixnu/icon-cache-build` 落盘且等于 `gpu-build.json` 的 SHA-256（`f7262004…`）；② 第二次重启相同镜像后不再删除 `/Library/Caches/com.apple.iconservices.store` 与用户图标缓存，桌面图标直接冷读秒出。
+
+### 0-cd88bb. `caihong` ktrace/TG 隔离移植 + 12 GiB VM 压缩/Swap 调优 + 桌面 E 核拥堵解封 + `ShengAudio` 下凸音量曲线 + 测试镜像 `cd88bb-caihong-sched-vol-on` 离线审计 PASS（2026-12-08 11:12；11:30 已 RAM 启动）
 
 - **`cd88ba-music-seed-on` 实机反馈与性能画像（2026-12-08 上机实测）**：
   1. **`Music.app` Phase B FairPlay 原生出声已通，但 70% 音量偏轻**：用户实机确认 `Music.app` 已能正常播放 Apple Music 音乐；但系统音量调至 70% 时响度仍偏小。根因定位在 `UniXNU-sheng/hal/ShengAudioVolume.h`（`bd3fa3c` 关闭 Dolby DAP Volume Leveler 后改用的上凸曲线 `70% = -19.2 dB` / 线性增益 `0.1096`，而 `MusicBridge.mm` / `MusicFairPlayController.mm` 无多余衰减）。
