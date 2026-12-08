@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-08 18:15
+更新时间：2026-12-08 18:27
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,7 +14,7 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88be. Steam 小纹理 MSAA `_hwSampleCount` 修复 + `locationd` `os_state` 死锁根除 + Wi-Fi Apple80211 三项协议修复（2026-12-08 18:15；代码已合入本地主线并通过主机单测，待接入外置构建卷 `/Volumes/12873` 后重编内核与载荷；Not run on hardware）
+### 0-cd88be. Steam 小纹理 MSAA `_hwSampleCount` 修复 + `locationd` `os_state` 死锁根除 + Wi-Fi Apple80211 三项协议修复 + 测试镜像 `cd88be-steam-wifi-on` 离线审计 PASS（2026-12-08 18:27；Not run on hardware）
 
 - **实机故障根因定位（`cd88bd-steam-air-on` 实机排查）**：
   1. **Steam 顶部 ~100px 与底部 ~50px 栏位纯黑**：`cd88bd` 已使 Steam `CreateMslShader` 错误由 4,059 降至 0，但剩余 **179/179** 次 NativeMetal CB 失败全为 `stencil attachment hardware sampleCount must match render pass sampleCount`。根因：`NativeAdrenoMetalV2.mm` 的 `newLinearTextureWithDescriptor:` 在 A740 单采样降级下将 `reqSampleCount=4` 降为 `sampleCount=1`，但 `<= 64 KiB` 小纹理（如 Steam ~1280×50 / ~1280×100 `Stencil8` 顶/底栏）走 small-slab 快速路径时漏设 `tex->_hwSampleCount = (uint32_t)sampleCount;`；`nm_v2_tex_hw_sample_count()` 见 `_hwSampleCount == 0` 回退为 `desc.sampleCount = 4`，与 `> 64 KiB` 颜色附件（`_hwSampleCount = 1`）冲突，整条 CB 被渲染通道校验拒收。同步审计发现其余 6 处 buffer-backed 与 IOSurface `[[NMV2Texture alloc] init]` 路径亦未显式设置 `_hwSampleCount = 1u`。
@@ -39,9 +39,18 @@
   - `NativeMetal`：`tools/verify_schemas.py` **PASS**；`cargo test -p backend-xnu-adreno -p metal-plan --lib` **20+46 PASS**；`tools/run_objc_tests.py` 6 组定向套件（含新增 1280×48 4x MSAA `Stencil8` small-slab 测试 `test_r7_single_sample_and_staging_pool`、`test_chip_aware_single_sample_and_air_flags`、`test_windowserver_linear_textures_all_geometries`、`test_iosurface_active_ro_then_rw_shadow_fallback`、`test_buffer_tracking_root_token_nocopy_and_small_slab`、`test_depth_stencil_buffer_texture_copies`）全部 **PASS**。
   - `UniXNU-sheng`：`check-wifi-association.py`（ASan/UBSan）、`check-wifi-awdl-host.py`（1,657 checks + static invariants）、`check-wifi-link-host.py`、`check-wifi-scan-host.py`、`check-wifi-scan-policy-host.py`、`check-wifi-scan-result-host.py`、`check-wifi-rx.py`、`check-wifi-control.py`、`check-wifi-dma.py`、`check-wifi-log-export-host.py` 全部 **PASS**。
   - `UniXNU`：`macos-locationd-state-deadlock.patch` 对接 `macos-music-bridge-inject.patch` 后 `patch --batch --fuzz=0 --dry-run` **PASS**；`test-runtime-inputs.py` **7/7 OK**；宿主 `libsystem_trace.dylib` 实测 `OS_ACTIVITY_ENABLE_DYNAMIC=1 OS_ACTIVITY_MODE=off` 返回 `handle=1`、`enabled=0` 且 `_os_state_request_for_self` 短路。
-- **待构建与下一步**：
-  - 当前外置盘 `/Volumes/12873` 未接入本机，`/Volumes/UniXNUBuild`（`/Volumes/12873/UniXNU-build.sparsebundle`）处于未挂载状态，因此尚未编译新内核与载荷。
-  - 接入 `/Volumes/12873` 并挂载 `UniXNU-build.sparsebundle` 后，依次运行 `./unixnu build kernel --os macos-27` 与 `./unixnu build payload --os macos-27`，打包 `cd88be` v4 启动镜像并完成离线全量审计；待用户让平板进 fastboot 并确认后再 `fastboot boot` 上机复验 Steam 顶/底栏与物理切网后 Wi-Fi 状态同步。
+- **测试启动镜像 `cd88be-steam-wifi-on` 已完整重编内核与载荷并通过全量离线审计（2026-12-08 18:26；Not run on hardware）**：
+  - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88be-steam-wifi-on.img`（`210,907,136` B，SHA-256 **`f199562cff676d70ede55e711341fe6d8677cbeecab3e55b9a186a41167f178a`**，`v4`，UEFI kernel `1,185,465` B SHA-256 `e8c690a19beefe64a09f11e636be65fcdf4b59122b2f8472f5c70c00cdf1a1dc`，`signature 0`）；
+  - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88be-steam-wifi-on.img`（`209,715,200` B，SHA-256 **`965b43f37a8ad85cb79fde640043f8873365b39ccb68b3ae8fba4fb8a4f709a8`**；只读基线 `payload.cd88be-steam-wifi-on-base.img` SHA-256 `8ce2618de3d8bde70faa9bbbd052f2a2c37c1a28ee454f3f6d1f6e0e22718968`）；
+  - **XNU 内核（完整重编）**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/kernel/kernel.macho`（`143,933,440` B，未封签 SHA-256 `8003b9ce6f8f4f6c90e57c1f4cb55d308007d8d76a5acb814bbf42024bb98dc1`，载荷内封签后 SHA-256 `27fe51e7b7de19863dc879eb711d4eea4a33ebc69d19a9e54683759c27fbeae3`）；`com.apple.kernel` 非代码 `__TEXT` = `1,930,638` B（`0x1d758e`），余量 **`+14,962 B`**；`nm`/二进制核验 `_exec_extract_strings.{kLocdArg,kLocdPath,kLocdEnv,locd_fix_enabled}`（`locationd-state-fix` / `OS_ACTIVITY_MODE=off` / `/usr/libexec/locationd`）及新编 `WifiNet.o`（`post_link_down` 清 `gAir`/`gLastPsScanMs` + 28 B `BSSID_CHANGED`）/`ShengEthernet.o`（`ShengWifiUserClient`）全部编入；
+  - **构建日志与溯源**：`UniXNU/out/build-logs/cd88be-steam-wifi-on-{kernel,payload}-build.log`（均 `exit=0`）；`UniXNU/out/provenance/cd88be-steam-wifi-on{,-images}.json`；
+  - **离线审计 ALL PASS**：
+    - `bootimg-contents.py` PASS（ramdisk 与 `payload.cd88be-steam-wifi-on.img` 逐字节一致）；
+    - `unixnu.toml`：`theme="oc-like"`，`args`（配置行 `899 B <= 994 B`，`audio=4`、`awdl=1`，无 `data-reset`/`audio=12`）与 `scripts/baselines/awdl-on.args` 逐字节一致；
+    - `kernel.macho.trustcache`：`valid_like_the_loader` PASS（`451,820` B，SHA-256 `43baacde350a83a9d42226410c2b82e2134926d022e8966854ae414c5e832d72`，4 个 v2 模块 `[18568, 144, 87, 22]`，18,818 条唯一 hash）；
+    - `NGPUADD2`（`kernel.macho.gpuaddon`，`412` 项，`17,668,712` B，SHA-256 `7da4049d8d63b5a2a81e9d7e81bd4d7e0e8305a70cbedcbb8457bfc7a8b67ec1`）：与 `cd88bd` 逐项对比**仅有 `NativeAdrenoMetal.bundle` 内 3 个文件变更**（`NativeAdrenoMetal`、`gpu-build.json` SHA-256 `fd707295…`、`CodeResources`）；22/22 Mach-O `codesign --verify --strict` & `trustcache` 全命中（`missing=0`）；新 `NativeAdrenoMetal` `driver_rev=4298c47aa93b`、`cdhash=b649b33bbcdd35632db6f561e521ec13396420d2`、`signed_executable_sha256=b3e46528ae2242e729817609c208534e3a7461886aa363d0e56a3c1ab3779fe8`（与 `bundle-receipt.json` 严格一致，0 禁用 stub）；`308/308` `.nmir3` 种子（`magic=0x43414d4e`、`fmt=11`、`cabi=5`、`chip=0x43050a01`）、`ShengAudio.driver`（`e1aadd7a…`）、`libunixnu_music_bridge.dylib`（`29e782c9…`）、`unixnu-corefp-helper`（`7efdb999…`）、`sheng-session-restorer`（`203d1df3…`）、`org.unixnu.icon-cache.generation.plist`（上游 PR #332 桶循环）全部完整保留；
+    - OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载（`mount | grep -i unixnu-os` 为空）。
+- **下一步**：待用户让平板进入 fastboot 并明确同意后，先查 `slot-retry-count:a`（若 `<= 4` 补 `fastboot set_active a`，绝不触碰槽位 b），再执行 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88be-steam-wifi-on.img` 上机验证：① Steam 顶/底栏渲染恢复正常且无 `stencil attachment hardware sampleCount` 失败；② 物理切换 Wi-Fi 网络环境后状态栏图标、SSID 与系统设置 Wi-Fi 同步热更新（`locationd` 无死锁，`WiFiAgent`/`airportd` 不挂起，无 `expected=28, actual=0` / `COUNTRY_CODE -3900` / `kPowerSave mode=7 -3900`）。待上机实测通过并经用户确认后再决定是否向 `UniXNU` / `UniXNU-sheng` / `UniXNU/NativeMetal`（及同步文档 `UniXNU/LLM-Docs`）推送并开 PR。
 
 ### 0-cd88bd. Steam Chromium/ANGLE 内联汇编 (`__asm__("")`) + SDL3 MTLB v2.2 无 `MDSZ` + AIR 1.8 `METADATA_OLD_NODE` 三项修复 + 仅更新 payload 镜像 `cd88bd-steam-air-on` 离线审计 PASS（2026-12-08 16:30；Not run on hardware）
 
