@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-08 15:22
+更新时间：2026-12-08 16:30
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,7 +14,39 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88bc. 同步上游 PR #332 (`dee11203`) 图标缓存清理修复 + 仅更新 payload 镜像 `cd88bc-iconcache-on` 离线审计 PASS（2026-12-08 15:22；Not run on hardware）
+### 0-cd88bd. Steam Chromium/ANGLE 内联汇编 (`__asm__("")`) + SDL3 MTLB v2.2 无 `MDSZ` + AIR 1.8 `METADATA_OLD_NODE` 三项修复 + 仅更新 payload 镜像 `cd88bd-steam-air-on` 离线审计 PASS（2026-12-08 16:30；Not run on hardware）
+
+- **问题根因与上游核查**：
+  - 用户在 `cd88bc-iconcache-on` 桌面运行 Steam（`steam_osx` + `Steam Helper` Chromium 126 / CEF ANGLE Metal + `libSDL3.dylib` 3.4.0）时出现库封面大面积空白、侧边栏文字残缺、底栏黑块等异常渲染。
+  - 通过实机截屏、CEF/NativeMetal 统一日志以及提取 25 份 Steam ANGLE 真实片段着色器与 `libSDL3.dylib` 内嵌 MTLB 切片，定位出 `NativeMetal/cpp/air-to-nir` 的三项独立缺陷（上游 `UniXNU/NativeMetal` `main` / PR `#71` 及 `UniXNU/LLM-Docs` 查过，没有对应修复）：
+    1. **Chromium/ANGLE Metal `__asm__("")`（`CST_CODE_INLINEASM = 30`）导致 4,059 次着色器编译失败**：ANGLE Metal 在 GLSL→MSL 循环体内注入空内联汇编 `__asm__("")` 保证前向进展；`bitcode_reader.cpp` 未处理 `CST_INLINEASM*`（18/23/28/30），回落为 `ValueKind::Invalid`，`air_to_nir.cpp` 的 `InstKind::Call` 报 `NM_AIR_ERR_UNSUPPORTED_OPCODE` (`"indirect/unknown function call"`)，导致 12/25 份含循环的 Steam UI/文本/模糊/渐变着色器全部失败、Skia 丢弃对应绘制。
+    2. **`libSDL3.dylib` 内嵌 MTLB v2.2 缺失 `MDSZ` 标签**：`Steam Helper` 加载 `SDL_Solid_vertex` 等 7 个 SDL 渲染器着色器与 6 个 SDL_GPU Blit 着色器时，`mtlb_parser.cpp` 强依赖 `MDSZ` 标签，导致 `has_bitcode=false` 并报 `"metallib function has no AIR bitcode payload"`。实测验证 7/7 函数的 `HASH` 均精确匹配相邻唯一 `OFFT` 之间的 16 字节对齐跨度（含尾部零填充）。
+    3. **`libSDL3.dylib` 渲染器切片采用 AIR 1.8（`air64-apple-macosx10.11.0`）旧版 `METADATA_OLD_NODE`（code 8）**：修复 `MDSZ` 后，端到端编译真实 `libSDL3.dylib` 时捕获到 `SDL_Solid_*`/`SDL_Copy_*`/`SDL_Palette_*`/`SDL_YUV_*`/`SDL_NV12_*` 全部使用 LLVM 3.x `METADATA_OLD_NODE`（`[n x (type_id, val_id)]`），原 `parse_metadata_block` 回落 `default:` 造成 `!air.vertex`/`!air.fragment` 元数据节点为空。
+- **已合入本地的修复提交（零 AI 署名；未 push）**：
+  - **`NativeMetal`（`local/integration-20261202-2077 @ 7fe43308ec5379d2fdcc1a3bcb2962a1f4c86f66`）**：`fix(air-to-nir): support empty inline asm, MTLB v2.2 without MDSZ, and AIR 1.x OLD_NODE metadata`
+    - `cpp/air-to-nir/include/air_to_nir/air_module.hpp`：新增 `ValueKind::ConstInlineAsm` 与 `AirConstant::{inline_asm, inline_asm_constraints}`；
+    - `cpp/air-to-nir/src/bitcode_reader.cpp`：解析 `CST_INLINEASM_OLD/OLD2/OLD3/CST_INLINEASM`（18/23/28/30，带防溢出边界校验）并纳入 `AirModule::lookup_constant`；解析 `METADATA_OLD_NODE`（8）并在全部 `METADATA_BLOCK` 完成后延迟物化 `MdKind::Value` 节点以避免偏移 1-based 元数据编号；
+    - `cpp/air-to-nir/src/air_to_nir.cpp`：在 `InstKind::Call` 将精确空模板/空约束/void/0 参内联汇编降级为 no-op，任何非空模板、约束、参数或返回值继续按 Contract 7 严格拒绝（`NM_AIR_ERR_UNSUPPORTED_OPCODE`）；
+    - `cpp/air-to-nir/src/mtlb_parser.cpp`：两遍解析支持无 `MDSZ` 的旧版 MTLB，按去重排序 `OFFT` 推断模块跨度（保留显式 `MDSZ=0` 仅符号函数为空，保持严格 SHA-256 与 `unwrap_bitcode` 校验）；
+    - `cpp/air-to-nir/tests/test_air_v6_unit.cpp`：新增 3 组 ASan/UBSan 单元测试（`test_v24_inline_asm_noop_and_contract7_guard`、`test_v24_bitcode_inlineasm_and_old_mdnode`、`test_v24_mtlb_v22_without_mdsz`）。
+- **主机验证结果（Not run on hardware）**：
+  - **25 份真实 Steam Chromium/ANGLE MSL 片段着色器**（Apple `MTLCompiler` req 13 → `nm_air_compile` A740 IR3）：**25/25 PASS（`failed=0`）**（修复前 12/25 失败）；
+  - **真实 `libSDL3.dylib` 全部 14 份内嵌 MTLB v2.2 切片（含 arm64/x86_64 共 26 个函数：6 个 SDL_GPU Blit + 7 个 SDL_Renderer `SDL_*`）**：`parse_mtlb(verify_sha256=true)` + `nm_air_compile(NM_AIR_FLAG_VERIFY_MTLB_SHA)` **26/26 PASS（`failed=0`）**；
+  - **ASan/UBSan 单元测试**：Zero-Mesa C ABI/Cache `-Wall -Wextra -Werror -fno-exceptions` **PASS**；`test_air_v6_unit` 新增 3 组 v24 测试全部 **PASS**（其余 3 处失败为 `upstream/2077` 原有基线漂移：`v10` 期待旧版 `v25` revision 而当前为 `v33`、`fc-harvest`、以及 `r8b` 预算常量漂移）；`verify_schemas.py` **PASS**；`cargo test -p backend-xnu-adreno -p metal-plan --lib` **20+46 PASS**（`run_objc_tests.py` 存在 1 处与本次无关的既有失败 `nmv2_objc_runtime_test.mm:2413 test_r4_purgeable_memory_chrome_and_gl_apis`）。
+- **仅更新 payload 的测试启动镜像 `cd88bd-steam-air-on` 已构建并通过全量离线审计（2026-12-08 16:30；Not run on hardware）**：
+  - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bd-steam-air-on.img`（`210,907,136` B，SHA-256 **`973e8bd797f7156124ef641cbcce47fdce7c9caa2ef51777a32ff82f2dc49323`**，`v4`，UEFI kernel `1,185,465` B SHA-256 `e8c690a19beefe64a09f11e636be65fcdf4b59122b2f8472f5c70c00cdf1a1dc`，`signature 0`）；
+  - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88bd-steam-air-on.img`（`209,715,200` B，SHA-256 **`45886c4938d925844f09055c2f3a1cfb1baf3a0d50f834ccd0bbd0f78a61e0e8`**；只读基线 `payload.cd88bd-steam-air-on-base.img` SHA-256 `6eea8131373166f8160f7f90d4cfbb36618805a8793f75af22e8485d0f48d00e`）；
+  - **XNU 内核（直接复用 `cd88bb`，未重编）**：未封签 SHA-256 `e97935fd2ace773024f6ef129bf6d21a34031ac52267cdd6aaae37143543c0b5`，载荷内封签后 SHA-256 `8d4c9f60e4bad0c51bbddc62377b452272f217734fa151e9ab3f6d26e1fd4729`（与 `cd88bb`/`cd88bc` 逐字节一致）；
+  - **构建日志与溯源**：`UniXNU/out/build-logs/cd88bd-steam-air-on-payload-build.log`（`exit=0`）；`UniXNU/out/provenance/cd88bd-steam-air-on{,-images}.json`；
+  - **离线审计 ALL PASS**：
+    - `bootimg-contents.py` PASS（ramdisk 与 `payload.cd88bd-steam-air-on.img` 逐字节一致）；
+    - `unixnu.toml`：`theme="oc-like"`，`args`（配置行 899 B `<= 994 B`，`audio=4`、`awdl=1`）与 `scripts/baselines/awdl-on.args` 逐字节一致；
+    - `kernel.macho.trustcache`：`valid_like_the_loader` PASS（`451,820` B，SHA-256 `d2a425b607e50c60c359519f1487058a76c8e432c7f043b782a1e5afb694b366`，4 个 v2 模块 `[18568, 144, 87, 22]`，18,818 条唯一 hash）；
+    - `NGPUADD2`（`kernel.macho.gpuaddon`，`412` 项，`17,668,712` B，SHA-256 `9fbb653f3df64a0a8335ade4d6a06b77b58389fd574d399ea274afe18c321f34`）：与 `cd88bc` 逐项对比**仅有 `NativeAdrenoMetal.bundle` 内 3 个文件变更**（`NativeAdrenoMetal`、`gpu-build.json` SHA-256 `a8aa5f94…`、`CodeResources`）；22/22 Mach-O `codesign --verify --strict` & `trustcache` 全命中（`missing=0`）；新 `NativeAdrenoMetal` `driver_rev=7fe43308ec53`、`cdhash=b9bf45635974ac920a3076d20747ae1b09561a38`、`signed_executable_sha256=6aa4abc3fb719af6e699a4dbbb320b4ae6057cddee496f4b7db3ebf614aa1409`（0 禁用 stub，内置新修复字符串已确认）；`308/308` `.nmir3` 种子、`ShengAudio.driver`（`e1aadd7a…`）、`libunixnu_music_bridge.dylib`、`unixnu-corefp-helper`、`sheng-session-restorer`、`org.unixnu.icon-cache.generation.plist` 全部完整保留；
+    - OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载（`mount | grep -i unixnu-os` 为空）。
+- **下一步**：待用户让平板进入 fastboot 并明确同意后，执行 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88bd-steam-air-on.img` 上机验证 Steam 渲染是否完全恢复（注：因 `NativeAdrenoMetal` 的 `gpu-build.json` 哈希已更新，首次启动 `cd88bd` 会按预期正常刷新一次图标缓存并写盘 `exit=0`，第二次起保持冷缓存秒出）。同时待用户确认是否向 `UniXNU/NativeMetal`（及同步文档 `UniXNU/LLM-Docs`）推送并开 PR。
+
+### 0-cd88bc. 同步上游 PR #332 (`dee11203`) 图标缓存清理修复 + 仅更新 payload 镜像 `cd88bc-iconcache-on` 离线审计 PASS（2026-12-08 15:22；15:29 已 RAM 启动，实机验证 `icon-cache.generation` `runs=1 exit=0`、`ktrace.state=0`、`vm.swapusage=0.00M`）
 
 - **问题根因与上游核实**：
   - 用户在 `cd88bb-caihong-sched-vol-on`（2026-12-08 11:30 RAM 启动）桌面实测观察到各类图标在每次开机后仍逐个热重绘。
