@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-08 23:45
+更新时间：2026-12-09 01:18
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,7 +14,7 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88bi. `NativeMetal` 前台优先级 `2->1` + A740 `scheduledPresent=NO` 根治全屏抖动 + Phase B FairPlay 非阻塞队列与 GUID/`-1003` 修复 + 测试镜像 `cd88bi-fairplay-prio1-on` 离线审计 PASS（2026-12-08 23:45；Not run on hardware yet）
+### 0-cd88bi. `NativeMetal` 前台优先级 `2->1` + A740 `scheduledPresent=NO` 根治全屏抖动 + Phase B FairPlay 非阻塞队列与 GUID/`-1003` 修复 + 测试镜像 `cd88bi-fairplay-prio1-on` 实机验证 PASS（2026-12-09 01:18；已 RAM 启动，Music 正常、2077 零抖动）
 
 - **`cd88bh-preempt1-music-on` 实机评测与三项关键根因（2026-12-08 实机）**：
   1. **Cyberpunk 2077 `1024×768`（`Custom/Low`, `FSR2 Performance`, `Fullscreen`, 热 `v34`）再创新高 `17.55 FPS`（`+5.2%` vs `cd88bg` `16.68`、`+66.0%` vs `cd85` `10.57`）**：`Min/Max 11.06/30.14`、`P50/P95/P99 53.99/90.39/118.17 ms`、`1% Low 7.10` / `Max Spike 182.10 ms`、`1,208` 帧 / `68.83 s`；`gpu_busy` 由 `66.2%` 跃升至 **`82.6%` 均值 / `85.5%` 中位（峰 `93%`）**；`gold_shed=0 / rec_mask=0xff` 全 8 核 **100%**（14/14 拍，`[edge] idle_beside_excess E` 降 `-68%`）；GPU `L8 (680 MHz)` **100%**（14/14 拍，`therm_cap=0`）；`[gpu llcc]` 全程 `fail=0`；全程 **`0` GPU 挂起、`0` SMMU 错、`0` `nmv2-err`**；人群重负载切片 7–8 提升 `+13%..+21%`（`10.6->12.0–12.1`、`14.6->17.6`）。
@@ -46,7 +46,14 @@
       - `lib/libunixnu_music_bridge.dylib`：全新重编，`484,784` B，`arm64e`，`cdhash=b65faf627f4329ccd3bf9e4ce2fe95e4e84d8e42`，`sha256=a97bf4023e64e74453069f1cde9bb32bef69fd63729eca176393a36d4851782a`，0 `__mod_init_func`（`-Wl,-no_inits` 洁净），二进制已确认含 `setShouldIncludeDeviceGUID:`、`enhanced-audio`、`MZPlay.woa/music/fps`；
       - `308/308` `v34` `.nmir3` 种子（`air_cache_tar_sha256=771cd7c743fc969756cc9919236ccf8a02d6018b49b34aaa64ab7b07a801ff10`，头校验 `magic=0x43414d4e`、`fmt=11`、`cabi=5`、`chip=0x43050a01`）、`ShengAudio.driver`（`e1aadd7a…`）、`unixnu-corefp-helper`（`7efdb999…`）、`sheng-session-restorer`（`203d1df3…`）、`org.unixnu.icon-cache.generation.plist`（`a7223b3d8404`）均与 `cd88bh` 逐字节一致；
     - OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载（`mount | grep -i unixnu-os` 为空）。
-- **下一步**：待用户确认平板处于 fastboot 并明确同意后，先查 `slot-retry-count:a`（若 `<= 4` 补 `fastboot set_active a`，绝不触碰槽位 b），再执行 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88bi-fairplay-prio1-on.img` 上机验证：① 2077 全屏零抖动且前台应用通过 `priority=1` 真正落入 Ring 0 FIFO（并可用 `NATIVE_METAL_SCHEDULED_PRESENT=1` 做零重编 A/B 验证）；② Apple Music Phase B FairPlay 暂停/播放/seek 零死锁、单曲切歌无 `-1003` 且持续原生出声。
+- **实机验证结果（2026-12-09，`fastboot boot` RAM 启动 `cd88bi-fairplay-prio1-on`）**：
+  - **启动与驱动**：`product=sheng`、`current-slot=a`、`slot-retry-count:a=6`（未改槽位），RAM 启动 `boot-v4-payload.bigwin-cd88bi-fairplay-prio1-on.img`（`driver_rev=d000dc9c264a0d23f94cd392d7f44779ea13238c`）。
+  - **Apple Music Phase B FairPlay**：用户实机确认播放正常。
+  - **Cyberpunk 2077 `1024×768`（`Custom/Low`, `FSR2 Performance`, `Fullscreen`, 热 `v34`，测试后 `UserSettings.json` 已恢复 `1524×1016`）**：
+    - **默认（`priority=1` + `scheduledPresent=NO`，`benchmark_2026-12-08_09-10-22`）**：**画面流畅、全屏零抖动**；`Avg 16.63 FPS`、`Min/Max 10.67/26.02`、`P50/P95/P99 56.69/93.74/126.12 ms`、`1% Low 6.99` / `Max Spike 204.37 ms`、`1,156` 帧 / `69.49 s`，8 切片 `[15.4, 15.5, 20.7, 22.3, 21.6, 15.4, 11.3, 17.1]`；3D `gpu_busy` 均 `74.1%` / 中 `80%` / 峰 `90%`、GPU `L8 (680 MHz)` `12/16 (75.0%)`（`therm_cap +813`，`gpu` 峰 `90.7 °C`）、`gold_shed=0 (0xff)` `16/16`；`[mfb e1] r0=+2,818 / r1=0`（全部落入 Ring 0）、`0` GPU 挂起（`+88,029` 提交全完成）、`0` SMMU 错、`0` `nmv2-err`、`[gpu llcc] fail=0`。
+    - **零重编 A/B（`NATIVE_METAL_SCHEDULED_PRESENT=1`，`priority=1` + `scheduledPresent=YES`，`benchmark_2026-12-08_09-14-59`）**：**同样全屏零抖动**；`Avg 16.69 FPS`、`Min/Max 10.71/29.58`、`P50/P95/P99 56.59/93.35/131.20 ms`、`1% Low 6.84` / `Max Spike 193.97 ms`、`1,175` 帧 / `70.39 s`，8 切片 `[15.1, 15.2, 20.2, 22.1, 21.9, 15.5, 11.5, 17.9]`；稳态 3D `gpu_busy` 均 `79.7%` / 中 `83%` / 峰 `87%`、GPU `L8` `17/18 (94.4%)`（`therm_cap +95`，`gpu` 峰 `90.0 °C`）、`[mfb e1] r0=+2,812 / r1=0`、`0` GPU 挂起（`+89,055` 提交全完成）、`0` SMMU 错、`0` `nmv2-err`、`[gpu llcc] fail=0`。
+    - **结论**：`priority=1` 确认令 2077 共享 Ring 0 FIFO 并彻底消除全屏抖动；同 Ring 0 下 `scheduledPresent=NO` 与 `YES` 均无抖动且平均帧率基本持平（`16.63` vs `16.69`），`NO` 的 P99/1% Low 略优，维持 A740 默认 `scheduledPresent=NO` + `priority=1`；两轮较 `cd88bh`（`17.55`）低 ~0.9 FPS 主因热态 LMh CPU 压频与后台应用常驻。
+- **下一步**：`cd88bi` 已实机验证通过（Music 正常、2077 全屏零抖动）；后续可按需决定是否将本地已验证提交拆分整理上游 PR（含同步 `UniXNU/LLM-Docs`），或继续推进下一项体验/性能优化。
 
 ### 0-cd88bh. 解除 AAA CPU/L3 饥饿 + `gpu-preempt=1` / `scheduledPresent=YES` / `gop-timed-present=1` + `music-bridge` `MZPlay.woa/music/fps` 与自动 Widevine 回退 + 测试镜像 `cd88bh-preempt1-music-on` 离线审计 PASS（2026-12-08 22:34；已 RAM 启动，实测 2077 `17.55 FPS`、Phase B 首次原生出声与 `prio=2` 抖动根因见 `0-cd88bi`）
 
