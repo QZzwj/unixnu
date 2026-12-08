@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-08 16:30
+更新时间：2026-12-08 18:15
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,35 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0-cd88be. Steam 小纹理 MSAA `_hwSampleCount` 修复 + `locationd` `os_state` 死锁根除 + Wi-Fi Apple80211 三项协议修复（2026-12-08 18:15；代码已合入本地主线并通过主机单测，待接入外置构建卷 `/Volumes/12873` 后重编内核与载荷；Not run on hardware）
+
+- **实机故障根因定位（`cd88bd-steam-air-on` 实机排查）**：
+  1. **Steam 顶部 ~100px 与底部 ~50px 栏位纯黑**：`cd88bd` 已使 Steam `CreateMslShader` 错误由 4,059 降至 0，但剩余 **179/179** 次 NativeMetal CB 失败全为 `stencil attachment hardware sampleCount must match render pass sampleCount`。根因：`NativeAdrenoMetalV2.mm` 的 `newLinearTextureWithDescriptor:` 在 A740 单采样降级下将 `reqSampleCount=4` 降为 `sampleCount=1`，但 `<= 64 KiB` 小纹理（如 Steam ~1280×50 / ~1280×100 `Stencil8` 顶/底栏）走 small-slab 快速路径时漏设 `tex->_hwSampleCount = (uint32_t)sampleCount;`；`nm_v2_tex_hw_sample_count()` 见 `_hwSampleCount == 0` 回退为 `desc.sampleCount = 4`，与 `> 64 KiB` 颜色附件（`_hwSampleCount = 1`）冲突，整条 CB 被渲染通道校验拒收。同步审计发现其余 6 处 buffer-backed 与 IOSurface `[[NMV2Texture alloc] init]` 路径亦未显式设置 `_hwSampleCount = 1u`。
+  2. **切换物理 Wi-Fi 网络环境后状态栏图标不热更新、SSID 不同步、系统设置 Wi-Fi 不同步**：
+     - **主根因（`locationd` AB-BA 死锁级联）**：实机 `Wi-Fi_*.spin` 内核栈快照与 `sample WiFiAgent` 证实 `locationd [153]` 在开机 48 秒后发生永久 AB-BA 死锁——主线程 `Thread 0x387` 在 `CFRunLoop` 的 `SCNetworkReachability` 回调（`reachPerformAndUnlock`）中经 `[CLDispatchSilo sync:]` 对 `CLDispatchSilo` 队列做 `dispatch_sync`（`kevent_id` 等待 `0xe09`），同时 `Thread 0xe09`（`com.apple.libtrace.state.block-list`）因 `os_log_fault`（`routined`/`nearbyd` 请求 macOS 缺失的 `SafetyMonitorLocationBundle.bundle`/`UWBRegulatory.bundle`）触发 `___os_state_request_for_self_block_invoke` 调用 `dispatch_sync` 指向主队列（`__ulock_wait` 等待 `0x387`）。死锁卡死 `com.apple.locationd.desktop.synchronous`，导致 `WiFiAgent` 串行队列 `com.apple.wifi-agent` 永久挂起（`ControlCenter` 80 s 超时→状态栏图标/SSID 冻结为空）且 `airportd` 15 条线程（含 `com.apple.wifi.preferences`）永久挂起（系统设置 `Wi-Fi` 4 s 超时与百余次 `[BUG] ORPHANED REQUEST`→设置状态不同步）。
+     - **驱动 / 用户态客户端三项协议缺陷（实机日志 + `IO80211`/`CoreWiFi`/`airportd` 反汇编核实）**：
+       - `ShengEthernet.cpp` (`ShengWifiUserClient::request`)：`Apple80211IOCTLGetWrapper` 对带缓冲区 GET（`1..0x3c00 B`）填 `sent = req_len`、`room = req_len`，而标量 `req_val` GET 留 `sent = 0`、`room = 4`。原 `room > 4` 判断将 `<= 4 B` 缓冲区 GET 的 `length` 归零，导致 3 字节 `APPLE80211_IOC_COUNTRY_CODE`（51）每次均因 `rq.req_data == 0` 报 `EINVAL`（`-3900`）。
+       - `WifiNet.cpp` (`post_link_down` / `on_connect_done`)：`APPLE80211_M_BSSID_CHANGED` 发送 0 字节而非 28 字节结构体（`CWFXPCRequestProxy.m:3329` 报 `expected=28, actual=0`；经宿主 `CoreWiFi` `CWFDescriptionForApple80211BSSIDChangeReason` 验证偏移 `0x18` 为 `uint32_t reason`：`2 = LINK_DOWN`、`3 = LINK_UP_JOIN`）。
+       - `WifiNet.cpp` (`kPowerSave`)：`airportd` `psCallback` 在电池供电下发 `mode = 7`（`APPLE80211_POWERSAVE_MODE_MAX_THROUGHPUT`），原 `mode > 2u` 校验拒绝并返回 `-3900`。
+- **上游查重（查过，没有）**：`git fetch --all --prune` 同步并检索 `UniXNU/*`、`UniXNU/NativeMetal`（`main`/`2077`/`feat/a740-bringup`）、`UniXNU/LLM-Docs`、`UniXNU/Ath12kWifi`、`UniXNU-sheng`、`UniXNU-sm8550-common` 以及 `gh search prs` 覆盖 `UniXNU` / `CrossDarwin` / `rponeawa` / `steelbrain/metal2vulkan`——上述 4 项问题均无现成上游修复。
+- **已合入本地的修复提交（零 AI 署名；未 push；未开 PR）**：
+  - **`NativeMetal`（`local/integration-20261202-2077 @ 4298c47aa93b689850aaeeb69f1c5bcfb63844ac`）**：`fix(objc): set _hwSampleCount on small-slab, buffer, and IOSurface textures`
+    - `objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm`：small-slab 路径补写 `tex->_hwSampleCount = (uint32_t)sampleCount;`，其余 6 处 buffer-backed / IOSurface 路径补写 `tex->_hwSampleCount = 1u;`；
+    - `objc/NativeAdrenoMetalV2/tests/nmv2_objc_runtime_test.mm`：`test_r7_single_sample_and_staging_pool` 新增 Guardrail 2b 回归测试（1280×48 4x MSAA BGRA8 + 1280×48 4x MSAA `Stencil8` small-slab 渲染通道）。
+  - **`UniXNU-sheng`（`main @ 27797d7a5a06b46bece8f4b8dadd9269652f4e06`）**：`fix(wifi): fix <=4B IOUC GET length, 28B BSSID_CHANGED payload, and powersave mode 7`
+    - `package/ShengEthernet.cpp`：`else if (sent) length = sent < room ? sent : room;` 保留 `<= 4 B` 缓冲区 GET 长度；
+    - `package/WifiNet.cpp`：发送 28 字节 `bssid_changed_event`（`LINK_DOWN=2` / `LINK_UP_JOIN=3`），断链与 `kScanCacheClear` 清空 `gAir`/`gLastPsScanMs`，`kPowerSave` 接受 `0..7` 且仅在省电模式 `1`/`2` 或 `SHENG_PM_LOW_POWER` 下做 60 s 已连接扫描限流；
+    - `scripts/check-wifi-association.py` 与 `scripts/check-wifi-awdl-host.py`：补充上述协议与不变量主机单测。
+  - **`UniXNU`（`main @ 1fce41a24de108d6e9e6b8338619a92be60e1d14`）**：`fix(macos,xnu): prevent locationd AB-BA deadlock between reachability and os_state dumps`
+    - `profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-locationd-state-deadlock.patch` + `profiles/os/macos-27.3-26C5035r/patches/xnu/series`：在 `exec_extract_strings` 中对 `/usr/libexec/locationd` 注入 `OS_ACTIVITY_MODE=off`（默认开启，boot-arg `locationd-state-fix=0` 可关闭；宿主 `libsystem_trace.dylib` 实测确认 `OS_ACTIVITY_MODE=off` 保留 `os_state_add_handler` 非零句柄同时使 `_os_state_request_for_self` 在 `mode & 0x500` 处直接返回，零 AMFI/ABI/trustcache 改动）。
+- **主机验证结果（全部 PASS；Not run on hardware）**：
+  - `NativeMetal`：`tools/verify_schemas.py` **PASS**；`cargo test -p backend-xnu-adreno -p metal-plan --lib` **20+46 PASS**；`tools/run_objc_tests.py` 6 组定向套件（含新增 1280×48 4x MSAA `Stencil8` small-slab 测试 `test_r7_single_sample_and_staging_pool`、`test_chip_aware_single_sample_and_air_flags`、`test_windowserver_linear_textures_all_geometries`、`test_iosurface_active_ro_then_rw_shadow_fallback`、`test_buffer_tracking_root_token_nocopy_and_small_slab`、`test_depth_stencil_buffer_texture_copies`）全部 **PASS**。
+  - `UniXNU-sheng`：`check-wifi-association.py`（ASan/UBSan）、`check-wifi-awdl-host.py`（1,657 checks + static invariants）、`check-wifi-link-host.py`、`check-wifi-scan-host.py`、`check-wifi-scan-policy-host.py`、`check-wifi-scan-result-host.py`、`check-wifi-rx.py`、`check-wifi-control.py`、`check-wifi-dma.py`、`check-wifi-log-export-host.py` 全部 **PASS**。
+  - `UniXNU`：`macos-locationd-state-deadlock.patch` 对接 `macos-music-bridge-inject.patch` 后 `patch --batch --fuzz=0 --dry-run` **PASS**；`test-runtime-inputs.py` **7/7 OK**；宿主 `libsystem_trace.dylib` 实测 `OS_ACTIVITY_ENABLE_DYNAMIC=1 OS_ACTIVITY_MODE=off` 返回 `handle=1`、`enabled=0` 且 `_os_state_request_for_self` 短路。
+- **待构建与下一步**：
+  - 当前外置盘 `/Volumes/12873` 未接入本机，`/Volumes/UniXNUBuild`（`/Volumes/12873/UniXNU-build.sparsebundle`）处于未挂载状态，因此尚未编译新内核与载荷。
+  - 接入 `/Volumes/12873` 并挂载 `UniXNU-build.sparsebundle` 后，依次运行 `./unixnu build kernel --os macos-27` 与 `./unixnu build payload --os macos-27`，打包 `cd88be` v4 启动镜像并完成离线全量审计；待用户让平板进 fastboot 并确认后再 `fastboot boot` 上机复验 Steam 顶/底栏与物理切网后 Wi-Fi 状态同步。
 
 ### 0-cd88bd. Steam Chromium/ANGLE 内联汇编 (`__asm__("")`) + SDL3 MTLB v2.2 无 `MDSZ` + AIR 1.8 `METADATA_OLD_NODE` 三项修复 + 仅更新 payload 镜像 `cd88bd-steam-air-on` 离线审计 PASS（2026-12-08 16:30；Not run on hardware）
 
