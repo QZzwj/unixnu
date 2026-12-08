@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-08 22:34
+更新时间：2026-12-08 23:45
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,7 +14,41 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88bh. 解除 AAA CPU/L3 饥饿 + `gpu-preempt=1` / `scheduledPresent=YES` / `gop-timed-present=1` + `music-bridge` `MZPlay.woa/music/fps` 与自动 Widevine 回退 + 测试镜像 `cd88bh-preempt1-music-on` 离线审计 PASS（2026-12-08 22:34；Not run on hardware yet）
+### 0-cd88bi. `NativeMetal` 前台优先级 `2->1` + A740 `scheduledPresent=NO` 根治全屏抖动 + Phase B FairPlay 非阻塞队列与 GUID/`-1003` 修复 + 测试镜像 `cd88bi-fairplay-prio1-on` 离线审计 PASS（2026-12-08 23:45；Not run on hardware yet）
+
+- **`cd88bh-preempt1-music-on` 实机评测与三项关键根因（2026-12-08 实机）**：
+  1. **Cyberpunk 2077 `1024×768`（`Custom/Low`, `FSR2 Performance`, `Fullscreen`, 热 `v34`）再创新高 `17.55 FPS`（`+5.2%` vs `cd88bg` `16.68`、`+66.0%` vs `cd85` `10.57`）**：`Min/Max 11.06/30.14`、`P50/P95/P99 53.99/90.39/118.17 ms`、`1% Low 7.10` / `Max Spike 182.10 ms`、`1,208` 帧 / `68.83 s`；`gpu_busy` 由 `66.2%` 跃升至 **`82.6%` 均值 / `85.5%` 中位（峰 `93%`）**；`gold_shed=0 / rec_mask=0xff` 全 8 核 **100%**（14/14 拍，`[edge] idle_beside_excess E` 降 `-68%`）；GPU `L8 (680 MHz)` **100%**（14/14 拍，`therm_cap=0`）；`[gpu llcc]` 全程 `fail=0`；全程 **`0` GPU 挂起、`0` SMMU 错、`0` `nmv2-err`**；人群重负载切片 7–8 提升 `+13%..+21%`（`10.6->12.0–12.1`、`14.6->17.6`）。
+  2. **2077 全屏抖动根因**：`NativeAdrenoMetalV2.mm` 将非合成器客户端默认优先级误设为 `2`（`Low`，在 `Adreno740` `NativeAdrenoSubmit.cpp:570` 永远映射 **Ring 1**，使 `gpu-preempt=1` 未能把 2077 放入 Ring 0 FIFO），叠加 `scheduledPresent=YES` 令 WindowServer 在 Ring 0 抢占仍在 Ring 1 渲染的 `1024×768` 交换链帧并直接翻屏（`gop-timed-present=1` 审计无责）。
+  3. **Apple Music Phase B FairPlay 实机首次原生出声 + 两项收尾问题**：`MZPlay.woa/music/fps` 在 `cd88bh` 上首次跑通纯原生 Phase B FairPlay 解密与音频输出，同时暴露：① `enqueueClearSamples()` 在暂停/满缓冲 `AVSampleBufferAudioRenderer` 下阻塞 `while (!rendererReadyForMore())` 导致死锁；② 单曲密钥 `skd://.../p<id>/c6` 缺少 `[kdReq setShouldIncludeDeviceGUID:YES]` 及 `adamID` 不一致触发 `ICKeyServerError -1003`，叠加 `runLoop()` 后台泵错未及时停泵引起重复 SKD 请求（Widevine EME 回退暂完整保留，待纯 Phase B 实机稳态验证通过后再行处置）。
+- **已合入本地的修复提交（零 AI 署名；未 push；未开 PR；Not run on hardware yet）**：
+  - **`UniXNU`（`main @ a5b2db21cd543b899e81880e5a39d323a4bf37f1`）**：4 文件 `+618/-49`（`scripts/music-bridge/{MusicBridge.mm,MusicFairPlayController.{hpp,mm}}` + `tests/macos/test_music_bridge.py`）——
+    - 以工作线程自管 `pendingClearSamples` 队列取代 `enqueueClearSamples()` 阻塞循环（`!rendererReadyForMore()` 立即让出、`runLoop()` 40 ms 续排，彻底消除暂停/seek 死锁）；
+    - `exchangeSpcForCkc()` 补调用 `[kdReq setShouldIncludeDeviceGUID:YES]`，采集 `keyServerAdamID`/`storeItemInt64ID` 并新增 `extractSkdAssetAdamId()` 对 `/music/fps` (`proto=1`) `-1003` 的单曲 `p<digits>` 执行一次快速重试；
+    - 后台 `pumpOneSegment()`/`drainPendingSamples()` 出错即置 `trackLoaded=false` 并清待排帧，消除重复 SKD 刷屏；完整保留 Widevine EME 回退。
+  - **`NativeMetal`（`local/integration-20261202-2077 @ d000dc9c264a0d23f94cd392d7f44779ea13238c`）**：2 文件 `+88/-45`（`objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm` + `tests/nmv2_objc_runtime_test.mm`，`cpp/air-to-nir/` 零改动，复用 308 份 `v34` 种子）——
+    - 提取 `nm_v2_default_gpu_priorities()` 统一修复全部 3 处 ObjC 默认优先级 `2u -> 1u`（合成器 `(0, 0)`、非合成器客户端 `(1, 3)`：`1 = MTLGPUPriorityNormal` 在 `gpu-preempt=1` 下真正共享 Ring 0 FIFO，同时保留 `gpu-preempt=2` 回退与后台 `bg=3` Ring 1 隔离）；
+    - `nm_v2_scheduled_present_enabled(chipId)` 在双环 Adreno 740 默认恢复 `NO`（单环 A750 保持 `YES`，保留 `NATIVE_METAL_SCHEDULED_PRESENT=1` 零重编 A/B 开关），彻底消除跨环抢占全屏抖动；A740 HW-VSC 与 GMEM+VSC HW LRZ 继续默认严格关闭。
+  - **`UniXNU-sheng`（`main @ 65124059257cb9a7f3f041fdabace8390ef76267`）**：零变动，直接复用已验证 `cd88bh` XNU 内核。
+- **主机验证结果（`@verifier` 独立复核全通过；Not run on hardware yet）**：
+  - `UniXNU`：`test_music_bridge.py` + `test_corefp_helper.py` + `test_ids_compat.py` + `test_macos27_fairplay.py` **17/17 OK**（ASan/UBSan + arm64e 4K 打包，含新增 `paused_renderer_no_deadlock` / `per_track_1003_retry_with_guid` / `bg_pump_error_no_spam`），`test-runtime-inputs.py` **7/7 OK**；
+  - `NativeMetal`：`verify_mesa_pin.py`（11/11）、`verify_schemas.py`（4/34）、`pm4_a740_test`（ASan/UBSan `-Werror`，FastSync ON/OFF）、`run_objc_tests.py` 8/8 定向套件（含更新后的 `test_a740_scheduled_present_and_ios_feature_sets`）及 arm64e `-fno-exceptions -fno-objc-exceptions` 0 禁用 stub 全部 **PASS**。
+- **仅更新 payload 的测试启动镜像 `cd88bi-fairplay-prio1-on` 构建与全量离线审计 ALL PASS（2026-12-08 23:44；Not run on hardware yet）**：
+  - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bi-fairplay-prio1-on.img`（`210,907,136` B，SHA-256 **`ee84665ac0dd6d28bb30d5fbff5ccc32ee7bd745749d81ad863d0a62dfc3cde5`**，`v4`，UEFI kernel `1,185,465` B SHA-256 `e8c690a19beefe64a09f11e636be65fcdf4b59122b2f8472f5c70c00cdf1a1dc`，`signature 0`）；
+  - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88bi-fairplay-prio1-on.img`（`209,715,200` B，SHA-256 **`b31a9c259f7be52f77c3625cfd2d913a2e04f726b4febc0b073e32127762c829`**；只读基线 `payload.cd88bi-fairplay-prio1-on-base.img` SHA-256 `dcca6da18ab3a6bed1d3c925d3f163bbdd030d0dca8268f0c94398e8daeb2d57`）；
+  - **XNU 内核（直接复用 `cd88bh`，未重编）**：`143,949,824` B，未封签 SHA-256 `e9ad0df5eda8c111007abef09df617e0444c8fbc40063924911c91c17d9012ff`，载荷内封签后 SHA-256 `32080f2dde3f6e0034b1884d06069ff02b0f3d44fa60a43501a914c4697b51bb`（与 `cd88bh` 逐字节一致）；`com.apple.kernel` 非代码 `__TEXT` = `1,930,638` B（`0x1d758e`），余量 **`+14,962 B`**；
+  - **构建日志与溯源**：`UniXNU/out/build-logs/cd88bi-fairplay-prio1-on-payload-build.log`（`exit=0`）；`UniXNU/out/provenance/cd88bi-fairplay-prio1-on{,-images}.json`；
+  - **离线审计 ALL PASS**：
+    - `bootimg-contents.py` PASS（ramdisk 与 `payload.cd88bi-fairplay-prio1-on.img` 逐字节一致）；
+    - `unixnu.toml`：`theme="oc-like"`，`args`（`890 B` / 配置行 `899 B <= 994 B`，`audio=4`、`awdl=1`，无 `data-reset`/`audio=12`）与 `scripts/baselines/awdl-on.args` 逐字节一致；
+    - `kernel.macho.trustcache`：`valid_like_the_loader` PASS（`451,820` B，SHA-256 `5cf3c805a3a3827d1c4a0f25c6b4242c69d7a1e280f1b82574d79fb93851491c`，4 个 v2 模块 `[18568, 144, 87, 22]`，18,818 条唯一严格升序 hash）；
+    - `NGPUADD2`（`kernel.macho.gpuaddon`，`412` 项，`17,706,856` B，SHA-256 `33d9f82acfc6c6add178c91e39af2fa914c24b11b7250f197366a3d1a543d84e`）：与 `cd88bh` 逐项对比共 **`408` 项逐字节未变（含 308/308 `v34` `.nmir3` 种子完整复用）**，**仅变更 `4` 个文件**（`NativeAdrenoMetal` `ac56e89611f2 -> 90d358df1b1a`、`gpu-build.json` `21caf69ae469 -> 4089c52e7614`、`CodeResources` `59ee268efb0a -> ddfb447ff2e9`、`lib/libunixnu_music_bridge.dylib` `3c7849ba057a -> a97bf4023e64`）；**22/22 Mach-O** `codesign --verify --strict` PASS 且 **22/22** 命中 `trustcache`（`missing=0`）：
+      - `NativeAdrenoMetal`：`driver_rev=d000dc9c264a`、`cdhash=8c51f74f7d7be4c9a12e64468250f09d49c5df6d`、`signed_executable_sha256=90d358df1b1afcde7f00eb1daf252bff341edf7c8b21abeb86b86ce104fc09f4`（与 `bundle-receipt.json` 严格一致，`objc_sync_imports=0`、`objc_msgsend_stubs=0`、`cxx_objc_personality_imports=0`）；
+      - `lib/libunixnu_music_bridge.dylib`：全新重编，`484,784` B，`arm64e`，`cdhash=b65faf627f4329ccd3bf9e4ce2fe95e4e84d8e42`，`sha256=a97bf4023e64e74453069f1cde9bb32bef69fd63729eca176393a36d4851782a`，0 `__mod_init_func`（`-Wl,-no_inits` 洁净），二进制已确认含 `setShouldIncludeDeviceGUID:`、`enhanced-audio`、`MZPlay.woa/music/fps`；
+      - `308/308` `v34` `.nmir3` 种子（`air_cache_tar_sha256=771cd7c743fc969756cc9919236ccf8a02d6018b49b34aaa64ab7b07a801ff10`，头校验 `magic=0x43414d4e`、`fmt=11`、`cabi=5`、`chip=0x43050a01`）、`ShengAudio.driver`（`e1aadd7a…`）、`unixnu-corefp-helper`（`7efdb999…`）、`sheng-session-restorer`（`203d1df3…`）、`org.unixnu.icon-cache.generation.plist`（`a7223b3d8404`）均与 `cd88bh` 逐字节一致；
+    - OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载（`mount | grep -i unixnu-os` 为空）。
+- **下一步**：待用户确认平板处于 fastboot 并明确同意后，先查 `slot-retry-count:a`（若 `<= 4` 补 `fastboot set_active a`，绝不触碰槽位 b），再执行 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88bi-fairplay-prio1-on.img` 上机验证：① 2077 全屏零抖动且前台应用通过 `priority=1` 真正落入 Ring 0 FIFO（并可用 `NATIVE_METAL_SCHEDULED_PRESENT=1` 做零重编 A/B 验证）；② Apple Music Phase B FairPlay 暂停/播放/seek 零死锁、单曲切歌无 `-1003` 且持续原生出声。
+
+### 0-cd88bh. 解除 AAA CPU/L3 饥饿 + `gpu-preempt=1` / `scheduledPresent=YES` / `gop-timed-present=1` + `music-bridge` `MZPlay.woa/music/fps` 与自动 Widevine 回退 + 测试镜像 `cd88bh-preempt1-music-on` 离线审计 PASS（2026-12-08 22:34；已 RAM 启动，实测 2077 `17.55 FPS`、Phase B 首次原生出声与 `prio=2` 抖动根因见 `0-cd88bi`）
 
 - **`cd88bg-llcc-flicker-on` 实机评测与深度诊断结论（2026-12-08 实机）**：
   1. **Cyberpunk 2077 `1024×768`（`Custom/Low`, `FSR2 Performance`, `Fullscreen`, 热 `v34`）跃升至 `16.68 FPS`（`+27.8%` vs `cd88bf` `13.05`、`+57.8%` vs `cd85` `10.57`）**：`Min/Max 9.95/27.53`、`P50/P95/P99 57.30/100.45/125.44 ms`、`1% Low 7.97/6.73`、`1,171` 帧 / `70.22 s`，8 切片 `[16.0, 16.0, 21.6, 25.0, 22.4, 16.2, 10.6, 14.6]`（峰值 `25.0 FPS` 切片 / `27.53 FPS` 瞬时）；全程 **`0` GPU 挂起、`0` SMMU 错、`0` `nmv2-err`**；SM8550 GPU LLCC v4.1（`en=1 ver=0x4010000 banks=4 r0=0x2500 r1=0x1294a529 fail=0`）开机即生效；GPU DCVS 解耦使 `L8 (680 MHz)` 保持 **94.7%** 活跃时长（18/19 拍，`L7` 1/19，`L4/L6` 0 拍，GPU 中位 `86.4 °C`，`cool=0`）；FastSync 保持 53.5% WFI 与 81.0% CCU 刷写节省。同时前次 HW-VSC 探针清理已完成（`UserSettings.json` 恢复 `1524×1016`，`kern.unixnu_prev_log` `4,395,008` B 确认 `t=7125.989s` 为零 panic/watchdog/overtemp/adreno-recovery 日志的静默硬复位）。
