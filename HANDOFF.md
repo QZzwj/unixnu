@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-09 21:05
+更新时间：2026-12-09 21:44
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,21 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0-cd88bq. 冲刺 `20+ Avg FPS` 镜像 `cd88bq-lrz12-fastfence-on`（12 槽 LRZ 防 5 张阴影贴图驱逐 + `D32F/D32S8` 同 VA 深度视图 LRZ 别名 + `stat()` 移出 `d.inner` + `retired_fence` 零锁快路径）构建与离线审计 ALL PASS（2026-12-09 21:44；**Not run on hardware**，待用户进入 fastboot 同意后 RAM 启动实测）
+
+- **已合入本地的提交（零 AI 署名；未 push；未开 PR）**：
+  - **`NativeMetal`（`local/integration-20261202-2077 @ 2d9130b7cea8f04cccf8d111ae7c560c473ff8d1`，叠加在 `e62c4b4` 之上）**：
+    - `NM_PM4_LRZ_MAX_SLOTS` 由 `4 -> 12`（`LRZ_SCRATCH_BYTES` `2 -> 6 MiB`，按需仅对 3D 深度应用分配，桌面 2D 零字节），彻底防止每帧 5 张阴影贴图（`sub=#37597..#37601`）LRU 驱逐主 `512×384` G-buffer 深度 LRZ 槽位；
+    - 新增 `lrz_depth_formats_compatible()`（`NATIVE_METAL_DISABLE_LRZ_FMT_ALIAS=1` 可回退），允许同 VA / 同尺寸的 `NM_FMT_DEPTH32_FLOAT`（`f252`）与 `NM_FMT_DEPTH32_FLOAT_STENCIL8`（`f260`）共享跨通道 `DEPTH6_32` LRZ（覆盖 `sub=#37608 #05/#06` 等光照 pass）；
+    - 将 `/tmp/nm_prof_trigger_*` 存在性检查（`stat()` 系统调用，此前占 `batch_commit_impl` `5.6%` 且在 `d.inner` 锁内每 10 submit 执行）移出 `d.inner` 并降频至每 256 submit；
+    - `DeviceInner` 共享 `retired_fence: Arc<AtomicU64>`，每次 `retire_completed_fences_up_to` 原子回写并在 `nm_v2_wait_fence` 唤醒前后短路返回（消除 `completion` 线程冗余锁争用）。
+    - **主机测试 ALL PASS（Not run on hardware）**：`verify_mesa_pin.py`（11/11）、`verify_schemas.py`（4/34）、`pm4_a740_test` ASan/UBSan `-Werror` 全 4 模式（默认 / `DISABLE_FAST_SYNC=1` / `DISABLE_A740_3D_SYSMEM_1X=1` / `DISABLE_LRZ_FMT_ALIAS=1`，含 12 槽防 6 阴影贴图驱逐与 `D32F/D32S8` 视图兼容单测）、`cargo test -p backend-xnu-adreno`（21/21）、`cargo test -p metal-plan`（47/47）、`cargo test -p native-metal-v2-ffi --features host-mock --lib`（含持锁并发 `nm_v2_wait_fence` 零锁快路径单测）、`cargo check -p native-metal-v2-ffi --release` 零新增警告。
+- **仅 payload 启动镜像 `cd88bq-lrz12-fastfence-on` 构建与离线审计 ALL PASS（复用 `cd88bm` 内核 `7273fedd…`，`__TEXT` 增量 `0 B`，308 份 `v35` AIR 种子 `45b05480…` 零重编；Not run on hardware）**：
+  - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bq-lrz12-fastfence-on.img`（`210,907,136` B，SHA-256 **`60f5c97529538ad369abc7357b15fbd83bf5df98b5ca7f4897fc4c99ba9d0c54`**，`bootimg-contents.py` PASS）；
+  - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88bq-lrz12-fastfence-on.img`（`209,715,200` B，SHA-256 **`052f69fb740d79b773286db2f36e38dde3da2491d9b0d0a0e91a4b37b10e5b62`**，`args: awdl=1`）；
+  - **驱动与溯源**：`driver_rev=2d9130b7cea8f04cccf8d111ae7c560c473ff8d1`、`signed_executable_sha256=601b01b84e3b50bc4632aad924b76a5af8e47852982d86f080590cc59df45b76`、`cdhash=1d0adab1da8528a962ec90f3f55b046e241e59d2`（`codesign --verify --deep --strict` PASS，已写入 `kernel.macho.trustcache` `451,820` B）；溯源 `UniXNU/out/provenance/cd88bq-lrz12-fastfence-on{,-images}.json`；OS DMG 已干净卸载。
+- **下一步**：待平板进入 fastboot 且用户明确同意当次启动后，`fastboot boot` RAM 启动 `cd88bq-lrz12-fastfence-on`，核验驱动 SHA-256 `601b01b8…`，跑 2077 `1024×768` 冲击 `20+ Avg FPS` 并复查 `P0-1` 确认后半帧 `sub=#37602..#37608` 全部恢复 `SYS+LRZ`。
 
 ### 0-cd88bp. GPU + CPU 双线合击镜像 `cd88bp-sys1x-lockfree-on` 实机验证大捷——Cyberpunk 2077 `1024×768` 刷新全历史纪录 **`19.04 Avg FPS`（`P50 50.12 ms` / `P95 77.84 ms` / Slice 6 `+38.2%`）**，`d.inner` 锁竞争狂降 **80%**（2026-12-09 21:05；已 RAM 启动稳态 `cd88bp`）
 
