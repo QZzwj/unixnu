@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-09 18:38
+更新时间：2026-12-09 18:55
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -38,20 +38,20 @@
      - **`SYS+LRZ`（阴影贴图）**：**`15.62 ms`**（`7.81 ms/帧`, **`11.8%`**, 9 pass：`1741×1836` `3.42 ms`、`1734×1805` `2.21 ms`、`1715×1815` `1.61 ms`；每 submit 另有 `0.26 ms` 位于 `prof_sys_start` 之前的 A2D 深度清屏计入 `OTHER`）；
      - **`BLIT`**：**`2.73 ms`**（`1.37 ms/帧`, **`2.1%`**, 320 次——`BLIT_B2T 1.98 ms/30`, `BLIT_CBUF 0.49 ms/272` 均耗仅 `1.8 us`, `BLIT_CTEX 0.19 ms/8`, `BLIT_FILL 0.05 ms/8`, `BLIT_T2B 0.02 ms/2`，证明 BLIT 已彻底压干，无需再追）；
      - **`OTHER`**：**`4.02 ms`**（`2.01 ms/帧`, **`3.0%`**）。
-  3. **重大非 VSC 新突破（源码实核确认，零 HW-VSC 复位风险！）——`512×384` G-buffer 跨通道 `SYS+LRZ` 断链（`11.60 ms/帧` = 整帧 `17.5%`！）**：
-     - 实测逐 pass 序列暴露每帧固定执行：
-       1. `#01 GMEM   512×384 mrt=0 tiles=1 draws=299 ds=f260/TS  ->   892.4 us`（主深度预通道，1-tile GMEM）；
-       2. `#00 SYSMEM 512×384 mrt=3 tiles=0 draws=592 ds=f260/TLS -> 3,663.0 us`（无 LRZ！）；
-       3. `#00 SYSMEM 512×384 mrt=3 tiles=0 draws=99  ds=f260/TLS ->   220.1 us`（无 LRZ！）；
-       4. `#01 SYSMEM 512×384 mrt=4 tiles=0 draws=295 ds=f260/TLS -> 5,832.7 us`（整帧 #1 最重 pass，无 LRZ！）；
-       5. `#00 SYSMEM 512×384 mrt=4 tiles=0 draws=61  ds=f260/TLS ->   716.8 us`（无 LRZ！）；
-       6. `#01 SYSMEM 512×384 mrt=3 tiles=0 draws=229 ds=f260/TL  -> 1,165.1 us`（无 LRZ！）。
-     - **源码实核根因（`emitter.cpp:2729, 2813, 2934, 4552, 5039` + `sysmem_3d.cpp:3657-3760`）**：`emit_sysmem_lrz_begin` **早已原生支持** `f260`（`D32S8` -> `DEPTH6_32`）及 `limits.lrz_tracker` 跨通道 `SYS+LRZ` 复用（且 `1741×1836` 阴影每帧已零错运行纯 `SYS+LRZ`）；唯独因为主深度预通道 `#01`（`mrt=0`, `512×384`, 仅 ~960 KiB）落入 **1-tile GMEM**（`plan.total_tiles == 1`），既不触发多 tile 早降级（要求 `total_tiles > 1`），又被 GMEM LRZ 门控（`total_tiles >= 2 && !hw_vsc_disabled(A740)`）跳过，并在 `emitter.cpp:4552` 主动调用 **`invalidate_lrz_va(ds.va)`**，导致随后全部 5 个共用 `f260` 的 `SYSMEM` G-buffer pass（共 `1,276` draw / **`11.60 ms/帧`**）全部 `lrz_tracker` 未命中、**零硬件 LRZ 裸奔**！
-     - **零 VSC 风险修复方向**：在 A740 早降级中增加 `a740_depth_prepass_lrz`——将 1-tile 纯深度预通道（`mrt=0`, `draws>=16`, `ds.load_action==CLEAR`, `ds.store_action==STORE`, `ds.pixel_format!=STENCIL8`, `lrz_tracker` 可用）路由至 **`SYSMEM` (`SYS+LRZ`)**（`768 KiB` 深度全驻 3 MiB CCU，零 HW-VSC），立即点亮预通道自身与后续全部 5 个 G-buffer pass（`11.60 ms/帧`）的跨通道硬件 LRZ 早剔除！
-- **下一步（直冲 `20+ Avg FPS`，距 `18.38` 仅差 `-4.4 ms/帧`）**：
-  1. **优先级 #1（零 VSC 风险、最高 ROI）**：实现 `a740_depth_prepass_lrz`（附 `NATIVE_METAL_DISABLE_A740_DEPTH_PREPASS_LRZ=1` 一键 A/B 开关）打通 `512×384` G-buffer `11.60 ms/帧` 的跨通道 `SYS+LRZ`（且可先用当前已开机 `cd88bo` 零重编实跑 `NATIVE_METAL_PREFER_SYSMEM_1X=1` + `P0-1` 立刻验证 `f260` 跨通道 `SYS+LRZ` 是否 100% 命中与省时！）；
-  2. **优先级 #2**：深入剖析 **`COMPUTE + CS_IND`（`30.77 ms/帧` = 整帧 `46.5%`）**（`536` barriers/帧的 compute 屏障冗余、`CS-TPG-SPEC` `8×8×1` 残留 `512 B` 私有内存溢出、`4828×1`/`128×96` 高耗时 shader）；
-  3. **优先级 #3**：为 `UniXNU-sheng` `ThermalPolicy.h` 自动旁路补 `bat_temp` 冷却期滞回保护（`>=38->36 °C`），避免快充后冷却回充诱发 LMh。当前本地提交均未 push。
+  3. **重大非 VSC 新突破（源码实核 + `cd88bo` 零重编实机验证 PASS！）——`512×384` 1-tile 3D SYSMEM 路由与跨通道 `SYS+LRZ`（USB-A 实测 `+0.45 FPS`、`P50 -1.67 ms`、`P95 -3.23 ms`、Slice 8 创 `19.0` 历史新高！）**：
+     - **零重编实机 A/B（`cd88bo-emptyelide-blitcoal-on`，USB-A `5V 447 mA`，90 s 冷却，`0` fault / `0` recovery / `0` 复位，`UserSettings.json` 恢复 `1524×1016` `cmp OK`）**：
+       - **`cd88bo_all_on`**（默认 1-tile GMEM，`bat 32.4->33.8 °C`, `d1=2054/d2=2476`, `benchmark_2026-12-09_02-23-55`）：`17.50 Avg FPS`（`Min/Max 11.34/27.04`, `P50/P95/P99 54.48/88.15/119.44 ms`, Slice 8 `18.0`）；
+       - **`sys1x_lrz_off_ctrl`**（`NATIVE_METAL_PREFER_SYSMEM_1X=1 NATIVE_METAL_DISABLE_CROSS_PASS_LRZ=1`, `bat 33.7->35.0 °C`, `d1=1785/d2=2227`, `benchmark_2026-12-09_02-48-26`）：**`17.83 Avg FPS`**（`+0.33 FPS` 即使电池更热 `+1.3 °C`, `Min/Max 11.72/27.61`, `P50/P95/P99 53.95/85.29/118.50 ms`, `1%Low 7.38`, 8 切片 `[16.0, 15.9, 21.1, 23.5, 21.9, 14.1, 11.8, 18.2]`）；
+       - **`sys1x_lrz_on`**（`NATIVE_METAL_PREFER_SYSMEM_1X=1`, `bat 31.6->33.5 °C`, `d1=2054/d2=2476`, `benchmark_2026-12-09_02-44-48`）：**`17.95 Avg FPS`**（**`+0.45 FPS / +2.6%` vs `cd88bo_all_on`**，`Min/Max 11.78/27.81`, **`P50 52.81 ms`** **`-1.67 ms`**［已快于未插电 `28.9 °C` 纪录 `52.83 ms`！］、**`P95 84.92 ms`** **`-3.23 ms`**、`P99 119.73 ms`, 8 切片 `[16.1, 16.0, 21.8, 23.4, 21.6, 14.2, 11.6, 19.0]`，**Slice 8 `19.0` 历史新高！**）。
+     - **补抓 `sys1x_lrz_on` 100-submit `P0-1`（`/tmp/nm_prof_sys1x_p01.txt`, `total=129.89 ms`, `GMEM 85->5 pass [19.91->0.21 ms]`, `SYS+LRZ 9->41 pass [15.62->56.55 ms]`）逐 pass 铁证**：
+       1. **全部 5 个 `512×384` `f260` G-buffer pass 100% 转成 `SYS+LRZ`**（`#20703` 深度预通道 + `#20705/#20706/#20707/#20708/#20709` 全部命中 `lrz_tracker`，对应 `sys1x_lrz_on` vs `sys1x_lrz_off_ctrl` 净降 `P50 -1.14 ms`；核对 Mesa `tu_lrz.cc:1205-1214` 确认 `OP_EQUAL` 按硬件要求必须保持 `temporary_disable_lrz=true`）；
+       2. **`#05/#06` `512×384 mrt=3` 光照 pass（`c0=f92/UBWCLS ds=f252/TL`）由 GMEM `2.87–2.92 ms`（92 draws）骤降至 SYSMEM `1.99–2.03 ms`（128 draws）——单 pass 净省 `~0.90 ms/帧`！** 根因是 1-tile GMEM 强制 DDR↔GMEM UBWC 解压/重压缩 + `emit_gmem_pass_epilogue` CCU 切换刷清，而 SYSMEM 下 `512×384` 全驻 3 MiB CCU 零切换；
+       3. **小 1-tile 0-draw/1-draw pass 全部省掉 CCU 切换**（`f94/UBWCS 21.6->0.5 us`、`f65/UBWCS 8.7->0.5 us`、`f65/UBWCLS 35.6->13.1 us`）；仅剩 `sub=#20710 #00 GMEM 512×384 mrt=3 draws=0 c0=f53/LINS -> 67.6 us`（5 次/100 submit）因 `emitter.cpp:2842` 要求 `has_tiled_or_ubwc || total_tiles > 1` 留在 GMEM 造成无谓 CCU 切换；
+       4. **桌面 2D 安全隔离设计**：对照 `795f122` 确认 A740 唯一需要留在 1-tile GMEM 的是**单 RT、无深度、非 HDR 浮点、有绘制的 2D 桌面 `BGRA8`/`RGBA8` pass**（WindowServer / 系统设置），而 A740 **3D/HDR/深度/MRT/0-draw 1-tile pass**（`rp.has_depth_stencil || has_hdr_float_color || rp.color_count >= 2u || early_draw_count == 0u`，且排除 MSAA / FB-fetch / memoryless / transient）应默认路由至 SYSMEM（附 `NATIVE_METAL_DISABLE_A740_3D_SYSMEM_1X=1` 一键回退开关）！
+- **下一步（直冲 `20+ Avg FPS`）**：
+  1. **优先级 #1（已实机验证 `+0.45 FPS` / `P50 -1.67 ms`，预计凉机未插电逼近 `~18.8–19.0+ FPS`！）**：在 `NativeMetal` 落地精准的 **`a740_3d_sysmem_1x`** 默认路由（覆盖 3D 深度 / HDR 浮点 / MRT≥2 / 0-draw 含 LINEAR 清屏，保留 2D 桌面 `BGRA8`/`RGBA8` 单 RT 在 GMEM），并检查 `sub=#20709` 只读深度 `LOAD+DONT_CARE`（零 `z_write`）保留 `lrz_tracker` 惠及 `sub=#20710`；
+  2. **优先级 #2（向 `20+ FPS` 最后 `-2.5 ms/帧` 冲刺）**：在 `cd88bo` 或 `cd88bp` 上开 `NATIVE_METAL_LOG_FAST_SYNC=1` 检查 **`COMPUTE + CS_IND`（`30.77 ms/帧` = `46.5%`）** 的 `zero / cs_tex / cs_ubwc / cs_nonsp / uche_clean` 屏障分布与 `CS-TPG-SPEC` `8×8×1` 残留 `512 B` 溢出；
+  3. **优先级 #3**：为 `UniXNU-sheng` `ThermalPolicy.h` 自动旁路补 `bat_temp` 冷却期滞回保护（`>=38->36 °C`）。当前本地提交均未 push。
 
 ### 0-cd88bm. Wave A–D（零 GX MMIO DCVS + RBBM Fault IRQ BootLog + `P3-3 mem_bcm` 热态降档 + A740 `v35` 禁用 `early_preamble` + 独立 Binning SDS / VSC Overflow Test + `P0-1` 100-Submit 全帧剖析 + `nm-a740-vsc-smoke` T1–T15）实机验证完成（2026-12-09 16:00；已 RAM 启动稳态 `cd88bm`，`T1..T15` HW-VSC 100% 逐像素 PASS 提速 `1.41×..3.33×`，2077 Run A 仍于 ~20 s 复位、A740 HW-VSC 继续严格锁定默认 OFF）
 
