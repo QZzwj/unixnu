@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-09 19:16
+更新时间：2026-12-09 19:22
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -52,11 +52,15 @@
        - **`LOG_FAST_SYNC=1`（250,000 屏障）**：`cs_buf_only=41,930`、`wfi_saved=111,095`、`ccu_saved=203,036`、`zero=26,687`、`cs_tex=8`、`cs_ubwc=0`、`cs_nonsp=588`、`noncs=180,794`（A740 的 `CACHE_FLUSH7` 路径位于 `else` 分支未计入 `uche_clean`）；
        - **`v35` 实机缓存普查（`DARWIN_USER_CACHE_DIR` 共 10,248 份 `.nmir3`，~760 去重 CS）**：`71.5%` CS 为 `W128`（~303 份 `pvt==0` 未走 `CS-TPG-SPEC`），10+ 份 `tpg=(8,8,1)` `CS-TPG-SPEC` 仍残留 `pvt=512 B`；
        - **`probe_no_csubwc`（`PREFER_SYSMEM_1X=1 NATIVE_METAL_DISABLE_HEAP_CS_ONLY_UBWC=1`, `bat 32.9->34.8 °C`, `benchmark_2026-12-09_03-07-30`）**：`17.88 Avg FPS`（`P50 53.94 ms`, `P99 107.77 ms`, `1%Low 7.77`, Slice 8 `18.8`），`128×128 +8.3%`、`BLIT_CTEX +38%` 变慢 → **保留纯 Compute 纹理 UBWC 默认开启**（同时也第三次印证 `PREFER_SYSMEM_1X=1` 稳胜默认 `cd88bo` `17.50`！）；
-       - **`probe_thread64_cold`（`PREFER_SYSMEM_1X=1 IR3_SHADER_DEBUG=thread64` + 隔离缓存, `bat 35.2->36.6 °C`, `benchmark_2026-12-09_03-11-27`）**：冷编 `16.24 Avg FPS`；同分辨率 `P0-1` 对比显示 `128×96`（`1429 vs 1425 us`）与 `64×48`（`134 vs 133 us`）几乎无变化（`<1%`），而 `1×512`（`+25.6%`）与 `16×16×1` 明显退化 → **放弃全局 `thread64`，保留 IR3 默认波宽策略**。
-- **下一步（距 `20+ Avg FPS` 仅差 `~2.7 ms/帧`，`gpu_busy=81–92%` 暴露 `8–19%` CPU/提交气泡！）**：
-  1. **优先级 #1（已三连实机验证 `+0.38..+0.45 FPS` / `P50 -1.67 ms`，预计凉机未插电直奔 `~18.85–19.0 FPS`）**：落地 **`a740_3d_sysmem_1x`** 默认路由（覆盖 3D 深度 / HDR 浮点 / MRT≥2 / 0-draw 含 `f53/LINS` 清屏，保留 2D 桌面单 RT 在 GMEM）+ 只读深度 `LOAD+DONT_CARE` 保持 `lrz_tracker` + 核查 A740 `ib_writer.cpp:1262` `CACHE_FLUSH7` vs `CACHE_CLEAN`；
-  2. **优先级 #2（攻击 `8–19%` CPU/提交气泡 = `+0.5–1.5 FPS`！）**：用 macOS `sample` 在实机抓 5 秒 Cyberpunk 2077 热点火焰图，定位 `NativeMetal`（ObjC 编码 / Rust `batch_builder` hazard 追踪 / PM4 发射）或内核 `Adreno740` ioctl 的 CPU 瓶颈，与 `a740_3d_sysmem_1x` 一并打进 `cd88bp`；
-  3. **优先级 #3**：为 `UniXNU-sheng` `ThermalPolicy.h` 自动旁路补 `bat_temp` 冷却期滞回保护（`>=38->36 °C`），避免冷却回充触发 LMh 拖垮 `d1/d2`。当前本地提交均未 push。
+       - **`probe_thread64_cold`（`PREFER_SYSMEM_1X=1 IR3_SHADER_DEBUG=thread64` + 隔离缓存, `bat 35.2->36.6 °C`, `benchmark_2026-12-09_03-11-27`）**：冷编 `16.24 Avg FPS`；同分辨率 `P0-1` 对比显示 `128×96`（`1429 vs 1425 us`）与 `64×48`（`134 vs 133 us`）几乎无变化（`<1%`），而 `1×512`（`+25.6%`）与 `16×16×1` 明显退化 → **放弃全局 `thread64`，保留 IR3 默认波宽策略**；
+       - **1 分钟 `sample`（6 s @ 1 ms，PID=3668，`/tmp/cp2077_sample.txt`）抓获重大 CPU 锁护航瓶颈（`NativeAdrenoMetal` 全局 `d.inner` 互斥锁！）**：
+         - `NativeAdrenoMetalV2.submit` 串行提交线程 **`122/122`（100% 满载无空闲！）**，其中仅 `7%` 等 GPU fence、`4%` 在 IOKit ioctl，而高达 **`25.4%`（`18` 等锁 + `13` 唤醒风暴）** 浪费在 `d.inner` 锁竞争、另有 `24%` 持锁跑 Phase 1 `prepare_inprocess`、`18%` 跑 C++ PM4 发射；
+         - `NativeAdrenoMetalV2.completion` 完成线程 **`122/122` 满载**，`43%`（`52/122`）在 `[__NSFrozenArrayM dealloc]` 里逐对象调 `nm_v2_resource_destroy`，其中 **`49/52`（94%）卡在 `d.inner` `Mutex::lock`**，另有 `11%`（`13/122`）在 `nm_v2_batch_destroy` 释放 `batch_commit_impl` 新建的空 `CommandPlan`；
+         - 全部 7 条游戏工作线程 `redDispatcher1..7` 均被 `d.inner` 护航卡死：`nm_v2_batch_create` 仅为了从 `plan_pool` 取空 plan 却锁全局 `d.inner`（**`98` 样本阻塞！**），加上 `nm_v2_resource_destroy`（`68` 样本）、`create_view`/`alloc`（`39` 样本）及 `LrzCommitPin`/`VscCommitPin` 每 submit 额外 2 次锁解锁（每 submit 共 4 次 `d.inner` 锁！），全进程累计 **`250+` 线程样本纯锁竞争**！
+- **下一步（直冲 `20+ Avg FPS`：`cd88bp` 双线合击 GPU + CPU 锁护航，纯 payload 构建、零 HW-VSC 风险！）**：
+  1. **GPU 侧（已三连实机验证 `+0.45 FPS` / `P50 -1.67 ms`）**：落地 **`a740_3d_sysmem_1x`** 默认路由（A740 1-tile 3D 深度 / HDR 浮点 / `mrt>=2` / `0-draw` 含 `f53/LINS` 走 SYSMEM + 跨通道 `SYS+LRZ`，保留 2D 桌面单 RT `BGRA8`/`RGBA8` 在 GMEM，带 `NATIVE_METAL_DISABLE_A740_3D_SYSMEM_1X=1` 回退）+ 只读深度 `LOAD+DONT_CARE`（零 `z_write`）保留 `lrz_tracker`；
+  2. **CPU 侧（实机 `sample` 铁证，预计直接消除 `submit` 线程 `~25%` 锁气泡与 `completion`/`redDispatcher` 护航！）**：① 将 `plan_pool` / `wire_buf_pool` / `prepared_vecs_pool` 拆出 `DeviceInner` 独立极短锁（`nm_v2_batch_create` 零碰 `d.inner`，`98->0`），并将 `NmV2CommandBatch.plan` 改为 `Option<CommandPlan>` 消除 `batch_commit_impl` 冗余分配与 `batch_destroy` 释放；② 为 fire-and-forget `nm_v2_resource_destroy` 新增独立 `pending_destroys` 批量回收队列，在 Phase 3 / `destroy_ex` / `try_retire` / `sweep` / `purge` / `drop` 一次锁内批量消化（`completion` 锁等 `49->0`、消除 `submit` `13` 样本唤醒风暴）；③ 在 Phase 3 持锁末尾直接 disarm `LrzCommitPin` / `VscCommitPin`（每 submit `d.inner` 加解锁 `4->2` 次）；
+  3. **后续可选（需重编内核）**：为 `UniXNU-sheng` `ThermalPolicy.h` 自动旁路补 `bat_temp` 冷却期滞回保护（`>=38->36 °C`）。当前本地提交均未 push。
 
 ### 0-cd88bm. Wave A–D（零 GX MMIO DCVS + RBBM Fault IRQ BootLog + `P3-3 mem_bcm` 热态降档 + A740 `v35` 禁用 `early_preamble` + 独立 Binning SDS / VSC Overflow Test + `P0-1` 100-Submit 全帧剖析 + `nm-a740-vsc-smoke` T1–T15）实机验证完成（2026-12-09 16:00；已 RAM 启动稳态 `cd88bm`，`T1..T15` HW-VSC 100% 逐像素 PASS 提速 `1.41×..3.33×`，2077 Run A 仍于 ~20 s 复位、A740 HW-VSC 继续严格锁定默认 OFF）
 
