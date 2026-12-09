@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-09 18:55
+更新时间：2026-12-09 19:16
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -48,10 +48,15 @@
        2. **`#05/#06` `512×384 mrt=3` 光照 pass（`c0=f92/UBWCLS ds=f252/TL`）由 GMEM `2.87–2.92 ms`（92 draws）骤降至 SYSMEM `1.99–2.03 ms`（128 draws）——单 pass 净省 `~0.90 ms/帧`！** 根因是 1-tile GMEM 强制 DDR↔GMEM UBWC 解压/重压缩 + `emit_gmem_pass_epilogue` CCU 切换刷清，而 SYSMEM 下 `512×384` 全驻 3 MiB CCU 零切换；
        3. **小 1-tile 0-draw/1-draw pass 全部省掉 CCU 切换**（`f94/UBWCS 21.6->0.5 us`、`f65/UBWCS 8.7->0.5 us`、`f65/UBWCLS 35.6->13.1 us`）；仅剩 `sub=#20710 #00 GMEM 512×384 mrt=3 draws=0 c0=f53/LINS -> 67.6 us`（5 次/100 submit）因 `emitter.cpp:2842` 要求 `has_tiled_or_ubwc || total_tiles > 1` 留在 GMEM 造成无谓 CCU 切换；
        4. **桌面 2D 安全隔离设计**：对照 `795f122` 确认 A740 唯一需要留在 1-tile GMEM 的是**单 RT、无深度、非 HDR 浮点、有绘制的 2D 桌面 `BGRA8`/`RGBA8` pass**（WindowServer / 系统设置），而 A740 **3D/HDR/深度/MRT/0-draw 1-tile pass**（`rp.has_depth_stencil || has_hdr_float_color || rp.color_count >= 2u || early_draw_count == 0u`，且排除 MSAA / FB-fetch / memoryless / transient）应默认路由至 SYSMEM（附 `NATIVE_METAL_DISABLE_A740_3D_SYSMEM_1X=1` 一键回退开关）！
-- **下一步（直冲 `20+ Avg FPS`）**：
-  1. **优先级 #1（已实机验证 `+0.45 FPS` / `P50 -1.67 ms`，预计凉机未插电逼近 `~18.8–19.0+ FPS`！）**：在 `NativeMetal` 落地精准的 **`a740_3d_sysmem_1x`** 默认路由（覆盖 3D 深度 / HDR 浮点 / MRT≥2 / 0-draw 含 LINEAR 清屏，保留 2D 桌面 `BGRA8`/`RGBA8` 单 RT 在 GMEM），并检查 `sub=#20709` 只读深度 `LOAD+DONT_CARE`（零 `z_write`）保留 `lrz_tracker` 惠及 `sub=#20710`；
-  2. **优先级 #2（向 `20+ FPS` 最后 `-2.5 ms/帧` 冲刺）**：在 `cd88bo` 或 `cd88bp` 上开 `NATIVE_METAL_LOG_FAST_SYNC=1` 检查 **`COMPUTE + CS_IND`（`30.77 ms/帧` = `46.5%`）** 的 `zero / cs_tex / cs_ubwc / cs_nonsp / uche_clean` 屏障分布与 `CS-TPG-SPEC` `8×8×1` 残留 `512 B` 溢出；
-  3. **优先级 #3**：为 `UniXNU-sheng` `ThermalPolicy.h` 自动旁路补 `bat_temp` 冷却期滞回保护（`>=38->36 °C`）。当前本地提交均未 push。
+     - **补充摸底（`LOG_FAST_SYNC=1` + `v35` 缓存普查 + `CS-UBWC` / `thread64` 零重编实测，均恢复 `UserSettings.json` `cmp OK` 并清理 `/tmp/nm_t64_cache`）**：
+       - **`LOG_FAST_SYNC=1`（250,000 屏障）**：`cs_buf_only=41,930`、`wfi_saved=111,095`、`ccu_saved=203,036`、`zero=26,687`、`cs_tex=8`、`cs_ubwc=0`、`cs_nonsp=588`、`noncs=180,794`（A740 的 `CACHE_FLUSH7` 路径位于 `else` 分支未计入 `uche_clean`）；
+       - **`v35` 实机缓存普查（`DARWIN_USER_CACHE_DIR` 共 10,248 份 `.nmir3`，~760 去重 CS）**：`71.5%` CS 为 `W128`（~303 份 `pvt==0` 未走 `CS-TPG-SPEC`），10+ 份 `tpg=(8,8,1)` `CS-TPG-SPEC` 仍残留 `pvt=512 B`；
+       - **`probe_no_csubwc`（`PREFER_SYSMEM_1X=1 NATIVE_METAL_DISABLE_HEAP_CS_ONLY_UBWC=1`, `bat 32.9->34.8 °C`, `benchmark_2026-12-09_03-07-30`）**：`17.88 Avg FPS`（`P50 53.94 ms`, `P99 107.77 ms`, `1%Low 7.77`, Slice 8 `18.8`），`128×128 +8.3%`、`BLIT_CTEX +38%` 变慢 → **保留纯 Compute 纹理 UBWC 默认开启**（同时也第三次印证 `PREFER_SYSMEM_1X=1` 稳胜默认 `cd88bo` `17.50`！）；
+       - **`probe_thread64_cold`（`PREFER_SYSMEM_1X=1 IR3_SHADER_DEBUG=thread64` + 隔离缓存, `bat 35.2->36.6 °C`, `benchmark_2026-12-09_03-11-27`）**：冷编 `16.24 Avg FPS`；同分辨率 `P0-1` 对比显示 `128×96`（`1429 vs 1425 us`）与 `64×48`（`134 vs 133 us`）几乎无变化（`<1%`），而 `1×512`（`+25.6%`）与 `16×16×1` 明显退化 → **放弃全局 `thread64`，保留 IR3 默认波宽策略**。
+- **下一步（距 `20+ Avg FPS` 仅差 `~2.7 ms/帧`，`gpu_busy=81–92%` 暴露 `8–19%` CPU/提交气泡！）**：
+  1. **优先级 #1（已三连实机验证 `+0.38..+0.45 FPS` / `P50 -1.67 ms`，预计凉机未插电直奔 `~18.85–19.0 FPS`）**：落地 **`a740_3d_sysmem_1x`** 默认路由（覆盖 3D 深度 / HDR 浮点 / MRT≥2 / 0-draw 含 `f53/LINS` 清屏，保留 2D 桌面单 RT 在 GMEM）+ 只读深度 `LOAD+DONT_CARE` 保持 `lrz_tracker` + 核查 A740 `ib_writer.cpp:1262` `CACHE_FLUSH7` vs `CACHE_CLEAN`；
+  2. **优先级 #2（攻击 `8–19%` CPU/提交气泡 = `+0.5–1.5 FPS`！）**：用 macOS `sample` 在实机抓 5 秒 Cyberpunk 2077 热点火焰图，定位 `NativeMetal`（ObjC 编码 / Rust `batch_builder` hazard 追踪 / PM4 发射）或内核 `Adreno740` ioctl 的 CPU 瓶颈，与 `a740_3d_sysmem_1x` 一并打进 `cd88bp`；
+  3. **优先级 #3**：为 `UniXNU-sheng` `ThermalPolicy.h` 自动旁路补 `bat_temp` 冷却期滞回保护（`>=38->36 °C`），避免冷却回充触发 LMh 拖垮 `d1/d2`。当前本地提交均未 push。
 
 ### 0-cd88bm. Wave A–D（零 GX MMIO DCVS + RBBM Fault IRQ BootLog + `P3-3 mem_bcm` 热态降档 + A740 `v35` 禁用 `early_preamble` + 独立 Binning SDS / VSC Overflow Test + `P0-1` 100-Submit 全帧剖析 + `nm-a740-vsc-smoke` T1–T15）实机验证完成（2026-12-09 16:00；已 RAM 启动稳态 `cd88bm`，`T1..T15` HW-VSC 100% 逐像素 PASS 提速 `1.41×..3.33×`，2077 Run A 仍于 ~20 s 复位、A740 HW-VSC 继续严格锁定默认 OFF）
 
