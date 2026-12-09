@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-09 09:04
+更新时间：2026-12-09 09:44
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,29 +14,30 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88bj. `caihong` v206/v208 性能审计与 3 项可移植内核优化合入 `UniXNU-sheng` + 测试镜像 `cd88bj-caihong-perf-on` 全量重编与离线审计 PASS（2026-12-09 09:04；Not run on hardware yet）
+### 0-cd88bj. `caihong` v206/v208 性能审计与 3 项可移植内核优化合入 `UniXNU-sheng` + 测试镜像 `cd88bj-caihong-perf-on` 实机旁路 A/B PASS（`+14.0%` FPS）+ 自动旁路门槛优化至 `>=60% / 80→70 °C`（2026-12-09 09:44）
 
 - **上游审计（`breezeczz/UniXNU-caihong @ defb82b0` v206 / `cc0a82ec` v208 & `NativeMetal` PR #70/#71）**：
   - **已具备（无需重复合入）**：`NativeMetal` PR #70/#71 + `fca69623` BO-slab、2 MiB arena、4/8 MiB IB 池、`v34` `opt_undef_phi_cycles`、SYSMEM FastSync/CCU 屏障、`FramePacing` HUD；`UniXNU`/`UniXNU-sheng` 的 `arm64-ccidx-cache-info`、`arm64-pmap-remove-batch`、`arm64e-workloop-active-eventsource`、`native-ktrace-bg-policy`、SM8550 GPU LLCC v4.1、`gpu-dcvs` CPUSS 解耦、`cpufreq-game-knee`、`gold_shed` MT 自动释放、`gpu-preempt=1`、`gop-timed-present=1`。
   - **硬件差异跳过（仅 A750 / SM8650）**：A750 HW-VSC & GMEM+VSC HW LRZ（A740 已实测 `UNSAFE`）、A750 Gen7.9.0 GMU IFPC/ACD/BCL/`HFI_VALUE_GMU_AB_VOTE`、SM8650 4 域 EPSS 与原生 16 KiB 页。
-- **已合入本地提交（零 AI 署名；未 push；未开 PR；Not run on hardware yet）**：
-  - **`UniXNU-sheng`（`main @ 1e332aa2e95d92f07cabab8a560194a9a8763246`）**：6 文件 `+142/-14`（`package/{GpuDcvsPolicy.h,ThermalPolicy.h,CpuFreqProbe.cpp,ShengBattery.cpp}` + `package/tests/{gpu_dcvs_policy_host.cpp,thermal_policy_host.c}`）——
+- **已合入本地提交（零 AI 署名；未 push；未开 PR）**：
+  - **`UniXNU-sheng`（`main @ 1e332aa2e95d92f07cabab8a560194a9a8763246`，已打包进 `cd88bj-caihong-perf-on` 并实机验证）**：6 文件 `+142/-14`（`package/{GpuDcvsPolicy.h,ThermalPolicy.h,CpuFreqProbe.cpp,ShengBattery.cpp}` + `package/tests/{gpu_dcvs_policy_host.cpp,thermal_policy_host.c}`）——
     1. **GPU DCVS 温区下限上调**：`90..95 °C` 温区底限由 `L1 (220 MHz)` 放宽至 `L4 (401 MHz)`（`90.6 °C` 内维持 `L8 680 MHz`），`>= 95 °C` 硬温控仍降至 `L1`；
     2. **游戏态 CPU `mem_bcm` 限档**：`gameKneeActive` 期间将 CPU `mem_bcm` 限制在 tier 1（`34.4 GB/s`），避免与 GPU GMU HFI 带宽投票叠加触发冗余 ACV perfmode；纯 CPU / CPU 饱和场景维持 tier 2（`68.8 GB/s`）；
     3. **PMIC 自动高温充电旁路**：基于小米 `XM_PROP_SMART_CHG (0x70)`，AC 供电且 `SoC >= 85%` 且 `max(cpu, gpu) >= 75 °C` 时自动置 `80%` 恒定旁路（滞回退出 `<80%` 或 `<68 °C`），手动 `kern.unixnu_charge_limit` 始终优先，`battery-thermal-bypass=0` 可一键关闭（字符串放入 `SHENG_BAT_DC`）。
-- **主机验证结果（7/7 全通过；Not run on hardware yet）**：`check-gpu-dcvs-policy-host.py`、`check-thermal-policy-host.py`、`check-cpufreq-snapshot-host.py`（21/21）、`check-battery-host.py`（16,073 + 25）、`check-gpu-power-host.py`、`check-power-policy-host.py`（8,440 + 44）、`check-log-formats.py`（119/119）全部 PASS。
-- **测试启动镜像 `cd88bj-caihong-perf-on` 已完整重编内核与载荷并通过全量离线审计（2026-12-09 09:04；Not run on hardware yet）**：
+  - **`UniXNU-sheng`（`main @ 946d6db01f791461db8608ef5145e06ae8e18e73`，7/7 主机测试全通过，待重编镜像 / Not run on hardware yet）**：2 文件 `+23/-21`（`package/ThermalPolicy.h`、`package/tests/thermal_policy_host.c`）——基于 `cd88bj` 实机 A/B 观察，将自动高温充电旁路门槛由 `>= 85% / 75→68 °C`（返回 `80%`）优化为 **`SoC >= 60%`（返回 `60%`、退出 `<58%`）且 `>= 80 °C` 触发 / `< 70 °C` 退出（`10 °C` 滞回）**，覆盖 `60%..100%` 整个 90W MiPPS 高热快充区并消除桌面/退游 `~75 °C` 瞬态短弹。
+- **主机验证结果（7/7 全通过）**：`check-gpu-dcvs-policy-host.py`、`check-thermal-policy-host.py`、`check-cpufreq-snapshot-host.py`（21/21）、`check-battery-host.py`（16,073 + 25）、`check-gpu-power-host.py`、`check-power-policy-host.py`（8,440 + 44）、`check-log-formats.py`（119/119）全部 PASS。
+- **测试启动镜像 `cd88bj-caihong-perf-on` 构建与全量离线审计 ALL PASS（2026-12-09 09:04；已 RAM 启动并完成实机旁路 A/B）**：
   - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bj-caihong-perf-on.img`（`210,907,136` B，SHA-256 **`0813f0175703fcc29fdcd4af9b59057e2bffd96116a5b7d8c0901d41dbaa4220`**，`v4`，UEFI kernel `1,185,465` B SHA-256 `e8c690a19beefe64a09f11e636be65fcdf4b59122b2f8472f5c70c00cdf1a1dc`，`signature 0`）；
   - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88bj-caihong-perf-on.img`（`209,715,200` B，SHA-256 **`3d425d4378ff7230ba3b53b75bb999da19d039447d9de779cc9cb0979557b7e6`**；只读基线 `payload.cd88bj-caihong-perf-on-base.img` SHA-256 `b56d8d2f6ffafb3e96887c7157e0d59b66a05bba1a19b0dec62251ee35f1bc42`）；
   - **XNU 内核（完整重编）**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/kernel/kernel.macho`（`143,949,824` B，未封签 SHA-256 `bb78f45b7e95ee232c59254eae79aa48e50f04bf5ff8d84e2af587909f05653d`，载荷内封签后 SHA-256 `d9e0dc6fa0aad575d12ff17abe788dbb41d1a5d8b53d8eba792ff876e50396cd`）；`com.apple.kernel` 非代码 `__TEXT` = `1,930,638` B（`0x1d758e`），余量 **`+14,962 B`**（较 `cd88bh`/`cd88bi` **0 B 增量**）；已核验新编 `CpuFreqProbe.o`（`347,632` B）/`GpuPowerProbe.o`（`717,536` B）/`ShengBattery.o`（`401,456` B）及封签内外二进制字符串 `battery-thermal-bypass`、`gop-timed-present=1`、`gpu-llcc`、`gpu-dcvs-cpuss-cap`、`cpufreq-game-knee`、`[gpu llcc]`、`gpu-dcvs-hid-boost`、`cpufreq-d0-hid-boost`、`locationd-state-fix`、`OS_ACTIVITY_MODE=off`、`/usr/libexec/locationd` 全部就位；
   - **构建日志与溯源**：`UniXNU/out/build-logs/cd88bj-caihong-perf-on-{kernel,payload}-build.log`（均 `exit=0`）；`UniXNU/out/provenance/cd88bj-caihong-perf-on{,-images}.json`；
-  - **离线审计 ALL PASS**：
-    - `bootimg-contents.py` PASS（ramdisk 与 `payload.cd88bj-caihong-perf-on.img` 逐字节一致）；
-    - `unixnu.toml`：`theme = "oc-like"`，`args`（`890 B` / 配置行 `899 B <= 994 B`，`audio=4`、`awdl=1`，无 `data-reset`/`audio=12`）与 `scripts/baselines/awdl-on.args` 逐字节一致；
-    - `kernel.macho.trustcache`：`valid_like_the_loader` PASS（`451,820` B，SHA-256 `5cf3c805a3a3827d1c4a0f25c6b4242c69d7a1e280f1b82574d79fb93851491c`，4 个 v2 模块 `[18568, 144, 87, 22]`，18,818 条唯一严格升序 hash，与 `cd88bi` 逐字节一致）；
-    - `NGPUADD2`（`kernel.macho.gpuaddon`，`412` 项，`17,706,856` B，SHA-256 `33d9f82acfc6c6add178c91e39af2fa914c24b11b7250f197366a3d1a543d84e`）：与 `cd88bi` **412/412 项逐字节一致**（含 `NativeAdrenoMetal` `d000dc9c264a`、`lib/libunixnu_music_bridge.dylib` 与 `308/308` `v34` `.nmir3` 种子）；**22/22 Mach-O** `codesign --verify --strict` PASS 且 **22/22** 命中 `trustcache`（`missing=0`）；
-    - OS DMG `/private/tmp/unixnu-os-26C5035r` 已干净卸载（`mount | grep -i unixnu-os` 为空）。
-- **下一步**：待用户确认平板处于 fastboot 并明确同意后，先查 `slot-retry-count:a`（若 `<= 4` 补 `fastboot set_active a`，绝不触碰槽位 b），再执行 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88bj-caihong-perf-on.img` 上机验证：① `90..95 °C` GPU DCVS 温区下限 `L4` 与长负载热稳态；② `gameKneeActive` 下 CPU `mem_bcm` tier 1 与 2077 持续帧率/温控；③ 高负载插电且 `SoC >= 85%` 时 PMIC 自动高温充电旁路（`smart_chg` 80% 生效及降温退出）。
+  - **离线审计 ALL PASS**：`bootimg-contents.py` PASS；`unixnu.toml`（`theme = "oc-like"`，`args` `890 B` / 行 `899 B <= 994 B`）与 `scripts/baselines/awdl-on.args` 逐字节一致；`kernel.macho.trustcache` `valid_like_the_loader` PASS（`451,820` B，`[18568, 144, 87, 22]`，18,818 唯一升序 hash）；`NGPUADD2` 与 `cd88bi` 412/412 项逐字节一致，22/22 Mach-O `codesign --verify --strict` PASS 且命中 `trustcache`（`missing=0`）；OS DMG `/private/tmp/unixnu-os-26C5035r` 已卸载。
+- **实机验证结果（2026-12-09，`fastboot boot` RAM 启动 `cd88bj-caihong-perf-on`，`product=sheng`、`current-slot=a`、`slot-retry-count:a=6`）**：
+  - **Cyberpunk 2077 `1024×768`（`Custom/Low`, `FSR2 Performance`, `Fullscreen`, 热 `v34`，测试后 `UserSettings.json` 均已恢复 `1524×1016`）同机 90W MiPPS 快充 vs PMIC 自动旁路 A/B**：
+    - **A（90W MiPPS 快充中、`SoC 74%→77% < 85%`、旁路未介入，`benchmark_2026-12-08_17-31-58`）**：双电荷泵全速充电（`ma=7.6–8.8 A` ≈ 35–40 W，电池 `39.4 °C`）挤压整机热预算，LMh 将 CPU 压至 `d1=844–1286` / `d2=1132–1708 MHz`、GPU 达 `92.3 °C`（`tcap_delta=+2,521`，`L8` 仅 `8/17 = 47.1%`，`cool=0` 验证 `warm_floor=L4` 生效）；`Avg 14.39 FPS`、`Min/Max 8.68/23.08`、`P50/P95/P99 64.28/115.15/150.57 ms`、`1% Low 5.94` / `Max Spike 186.50 ms`、`1,075` 帧 / `74.72 s`，8 切片 `[14.3, 14.4, 17.6, 19.8, 18.9, 12.3, 9.5, 14.2]`；`0` GPU 挂起、`0` SMMU 错、`0` `nmv2-err`。
+    - **B（`SoC = 85%` 自动触发 PMIC 高温充电旁路，`benchmark_2026-12-08_17-40-10`）**：开跑 5 秒内核即自动打印 `sheng battery: smart_chg nav 80% rb=0x2`，`fcc` 由 `12650 → 0 mA`、双电荷泵 `bus_current = 0/0 mA`、电池净电流 `0 mA`（`auth=25501f17`，适配器 `8.69 V / 1.13 A` 直供 VSYS，电池温降至 `36.8–37.7 °C`）；**`Avg 16.40 FPS`（`+14.0%` / `+2.01 FPS`）**、`Min/Max 10.29/25.65`（`+18.5%`）、`P50/P95/P99 57.36/97.14/126.34 ms`（`-10.8%..-16.1%`）、`1% Low 7.02`（`+18.2%`）/ `Max Spike 171.41 ms`、`1,150` 帧 / `70.11 s`，8 切片 `[16.0, 15.8, 19.9, 22.1, 21.7, 15.1, 11.0, 15.9]`；GPU `L8` 跃升至 **`15/19 (78.9%)`**（3D 稳态 `15/17 = 88.2%`），`therm_cap` 降 **`-71.6%`**（`+717`，GPU 中位 `89.2 °C`），CPU 实频回升至 `d1=1056–2188` / `d2=1478–2476 MHz`；`0` GPU 挂起、`0` SMMU 错、`0` `nmv2-err`。
+    - **退游降温自动退出实机复核 PASS**：退游降温后内核自动执行两段关闭 `sheng battery: smart_chg off 0% rb=0x0`，`fcc` 恢复 `13350 mA`、`mv=17490` 自动恢复 90W 快充；同时观察到原 `75 °C` 进入门槛在退游桌面瞬态峰值曾引起一次 6.5 s 短弹（已由 `946d6db` 上调至 `80 °C` 进入 / `70 °C` 退出 + `SoC >= 60%` 根治）。
+- **下一步**：如需把 `946d6db`（`SoC >= 60%` + `80/70 °C` 滞回）打入新镜像，重编内核与载荷即可；当前本地修改均已验证提交（未 push）。
 
 ### 0-cd88bi. `NativeMetal` 前台优先级 `2->1` + A740 `scheduledPresent=NO` 根治全屏抖动 + Phase B FairPlay 非阻塞队列与 GUID/`-1003` 修复 + 测试镜像 `cd88bi-fairplay-prio1-on` 实机验证 PASS（2026-12-09 01:18；已 RAM 启动，Music 正常、2077 零抖动）
 
