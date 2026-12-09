@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-09 09:44
+更新时间：2026-12-09 09:57
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -37,7 +37,7 @@
     - **A（90W MiPPS 快充中、`SoC 74%→77% < 85%`、旁路未介入，`benchmark_2026-12-08_17-31-58`）**：双电荷泵全速充电（`ma=7.6–8.8 A` ≈ 35–40 W，电池 `39.4 °C`）挤压整机热预算，LMh 将 CPU 压至 `d1=844–1286` / `d2=1132–1708 MHz`、GPU 达 `92.3 °C`（`tcap_delta=+2,521`，`L8` 仅 `8/17 = 47.1%`，`cool=0` 验证 `warm_floor=L4` 生效）；`Avg 14.39 FPS`、`Min/Max 8.68/23.08`、`P50/P95/P99 64.28/115.15/150.57 ms`、`1% Low 5.94` / `Max Spike 186.50 ms`、`1,075` 帧 / `74.72 s`，8 切片 `[14.3, 14.4, 17.6, 19.8, 18.9, 12.3, 9.5, 14.2]`；`0` GPU 挂起、`0` SMMU 错、`0` `nmv2-err`。
     - **B（`SoC = 85%` 自动触发 PMIC 高温充电旁路，`benchmark_2026-12-08_17-40-10`）**：开跑 5 秒内核即自动打印 `sheng battery: smart_chg nav 80% rb=0x2`，`fcc` 由 `12650 → 0 mA`、双电荷泵 `bus_current = 0/0 mA`、电池净电流 `0 mA`（`auth=25501f17`，适配器 `8.69 V / 1.13 A` 直供 VSYS，电池温降至 `36.8–37.7 °C`）；**`Avg 16.40 FPS`（`+14.0%` / `+2.01 FPS`）**、`Min/Max 10.29/25.65`（`+18.5%`）、`P50/P95/P99 57.36/97.14/126.34 ms`（`-10.8%..-16.1%`）、`1% Low 7.02`（`+18.2%`）/ `Max Spike 171.41 ms`、`1,150` 帧 / `70.11 s`，8 切片 `[16.0, 15.8, 19.9, 22.1, 21.7, 15.1, 11.0, 15.9]`；GPU `L8` 跃升至 **`15/19 (78.9%)`**（3D 稳态 `15/17 = 88.2%`），`therm_cap` 降 **`-71.6%`**（`+717`，GPU 中位 `89.2 °C`），CPU 实频回升至 `d1=1056–2188` / `d2=1478–2476 MHz`；`0` GPU 挂起、`0` SMMU 错、`0` `nmv2-err`。
     - **退游降温自动退出实机复核 PASS**：退游降温后内核自动执行两段关闭 `sheng battery: smart_chg off 0% rb=0x0`，`fcc` 恢复 `13350 mA`、`mv=17490` 自动恢复 90W 快充；同时观察到原 `75 °C` 进入门槛在退游桌面瞬态峰值曾引起一次 6.5 s 短弹（已由 `946d6db` 上调至 `80 °C` 进入 / `70 °C` 退出 + `SoC >= 60%` 根治）。
-- **下一步**：如需把 `946d6db`（`SoC >= 60%` + `80/70 °C` 滞回）打入新镜像，重编内核与载荷即可；当前本地修改均已验证提交（未 push）。
+- **下一步**：后续冲刺 20+ FPS 的分阶段优化方案（Wave 0 `PROFILE_PASSES` + 19 路计数器 + `946d6db` 净基线 → Wave 1 防 LMh 软顶 / `a740_gmem_clear_ubwc` / Shared-RT UBWC A/B → Wave 2 A740 HW-VSC + GMEM+VSC HW LRZ 冻结二分与解锁 → Wave 3 `preamble_consts` / IR3 spill / `mem_bcm` 中间档）已落盘 [`docs/superpowers/specs/2026-12-09-sheng-a740-aaa-20fps-perf-design.md`](docs/superpowers/specs/2026-12-09-sheng-a740-aaa-20fps-perf-design.md)；可先从 Wave 0（`946d6db` 重编 + `NATIVE_METAL_PROFILE_PASSES=1` 逐 pass 剖析）启动。当前本地提交均未 push。
 
 ### 0-cd88bi. `NativeMetal` 前台优先级 `2->1` + A740 `scheduledPresent=NO` 根治全屏抖动 + Phase B FairPlay 非阻塞队列与 GUID/`-1003` 修复 + 测试镜像 `cd88bi-fairplay-prio1-on` 实机验证 PASS（2026-12-09 01:18；已 RAM 启动，Music 正常、2077 零抖动）
 
