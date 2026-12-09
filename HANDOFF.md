@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-09 13:42
+更新时间：2026-12-09 16:00
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,44 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0-cd88bm. Wave A–D（零 GX MMIO DCVS + RBBM Fault IRQ BootLog + `P3-3 mem_bcm` 热态降档 + A740 `v35` 禁用 `early_preamble` + 独立 Binning SDS / VSC Overflow Test + `P0-1` 100-Submit 全帧剖析 + `nm-a740-vsc-smoke` T1–T15）实机验证完成（2026-12-09 16:00；已 RAM 启动稳态 `cd88bm`，`T1..T15` HW-VSC 100% 逐像素 PASS 提速 `1.41×..3.33×`，2077 Run A 仍于 ~20 s 复位、A740 HW-VSC 继续严格锁定默认 OFF）
+
+- **已合入本地的提交（零 AI 署名；未 push；未开 PR）**：
+  - **`UniXNU-sheng`（`main @ 25d8b33d33b6cc6dc2d2e89f2f6f9289558c9116`）**：
+    - `70171cc`：移除 16 ms GPU DCVS 周期的 GX MMIO 轮询（改零 MMIO `ringPendingNoMmio()`），为 `gpuIrq()` 增加 `[adreno fault-irq]` / `[gpu fault-irq]` `BootLog` 与 `native_gpu_trace_record(65)` 快照，为 `heartbeat()` 增加 GMU AHB 洁净守卫；
+    - `25d8b33`：`P3-3` `sheng_mem_bcm_effective_max_tier()`——在热态重 3D（`>= 88 °C / < 84 °C` 滞回或 `tl >= 2`）将 CPU `mem_bcm` 钳至 `tier 1`（`34.4 GB/s, acv_vote=0`），避免与 GPU GMU HFI 带宽投票叠加耗电；`thermal_policy_host` ASan/UBSan PASS；
+  - **`UniXNU`（`main @ 77b6ba9f91412f4956ebbbb089c567cbd88dbff8`）**：修复 `local-tools/record-build-provenance.py` 顶层 `components` 记录实检出子模块 revision（实证 `Adreno740` 现已准确记录 `checked_out = 2e7fcc383656049f3fba99371206393086a88730`）；
+  - **`NativeMetal`（`local/integration-20261202-2077 @ cde39f6`，基于 `199675a`）**：
+    - `199675a`（已编入 `cd88bm`）：A740 编译期禁用 `has_early_preamble`（`air-to-nir-v35-a740noep-a750r3-up67`，支持 `NM_AIR_A740_EARLY_PREAMBLE=1` 回退）；新增可选 `P2-2` 开关 `NM_AIR_ENABLE_A740_PREAMBLE_CONSTS=1`（默认 OFF）；移除 `clear_ps_cntl0_before_sds` 内联 `SP_PS_CNTL_0=0`；新增独立 `binning_sds_va` + `SP_REG_PROG_ID_0..3=0xFC`、单段 `bin_scratch`、Mesa `CP_COND_WRITE5` VSC overflow test、`NATIVE_METAL_VSC_MAX_DRAWS`、`NATIVE_METAL_A740_VSC_PROMOTE=1`、`NATIVE_METAL_A740_DEMOTE_LINEAR_MRT_LS=1`；新增 `P0-1` 全帧连续 N-submit 剖析（`echo N > /tmp/nm_prof_trigger_<pid>` -> `/tmp/nm_prof_dump_<pid>.txt`）；新增 `tools/nm-a740-vsc-smoke`（`T1..T7`）；**`hw_vsc_disabled(A740)` 默认严格保持 `true`**；
+    - `cde39f6`（实机已独立编测验证 PASS，未触发重编镜像）：将 `tools/nm-a740-vsc-smoke/nm_a740_vsc_smoke.mm` 默认分辨率扩至 `2048×1536`（`10–22` tiles）并补齐 `T8..T15` 压力套件。
+- **测试启动镜像 `cd88bm-vscobs-membcm-on` 构建与离线审计 ALL PASS（2026-12-09 14:35；已 RAM 启动并作为当前稳态镜像留在平板）**：
+  - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bm-vscobs-membcm-on.img`（`210,907,136` B，SHA-256 **`c7241ee779b2e950a705dd8cdd67e67194208b49dd68b181d52061a37ad71f25`**，`v4`，UEFI kernel `1,185,465` B SHA-256 `e8c690a19beefe64a09f11e636be65fcdf4b59122b2f8472f5c70c00cdf1a1dc`，`signature 0`）；
+  - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88bm-vscobs-membcm-on.img`（`209,715,200` B，SHA-256 **`da1a6e78babb51404bf348b95ed13a31baa49a473bfc2724d5eca427dbe85594`**，`--arg awdl=1` 与 `cd88bk` 逐字节一致）；
+  - **XNU 内核（完整重编）**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/kernel/kernel.macho`（`143,949,824` B，SHA-256 **`7273fedd875929e47458150da12ded70b70e106674ac95a44cf657867a688a00`**）；`com.apple.kernel` 非代码 `__TEXT` = `1,930,638` B（余量 **`+14,962 B`**，较 `cd88bk` **`0 B` 增量**）；
+  - **NativeMetal 驱动与离线校验**：`driver_rev=199675ad6eebe64789f78e1aa2b1e3b79859b795`、`signed_executable_sha256=a96268bb88a519ce083ea1baa7e8ece655e8a8b803e9064780e450f7a2f49345`、`cdhash=d3d1683a0a0061b584114225e609ab0d271765e5` 已确认写入 `kernel.macho.trustcache`（`451,820` B）；`bootimg-contents.py` PASS；构建日志 `UniXNU/out/build-logs/cd88bm-vscobs-membcm-on-{kernel,payload}-build.log`（均 `exit=0`）；溯源 `UniXNU/out/provenance/cd88bm-vscobs-membcm-on{,-images}.json`；OS DMG 已卸载。
+- **实机验证结果（2026-12-09，`fastboot boot` RAM 启动 `cd88bm-vscobs-membcm-on`，`current-slot=a`，`slot-retry-count:a=6`；实机核实驱动 SHA-256 `a96268bb…`、`[gpu llcc] fail=0:0x0:0x0`）**：
+  1. **`nm-a740-vsc-smoke`（`2048×1536`, `T1..T15` 全 15 项压力套件）实机 100% 逐像素 BIT-EXACT PASS（`0` fault-irq / `0` recovery / `0` 复位）**：
+     - **`T1..T7`**（10-tile 散射、16-PSO 切换、100% 剔除 tile、768 draw、Early-Z/Discard Late-Z LRZ、5-tile 深度预通道 + 22-tile MRT3 跨通道 LRZ、120 帧流水线浸泡 `1,200+` tiles）在 **纯 HW-VSC / 单通道 GMEM LRZ / 跨通道 GMEM LRZ / `P2-2` Preamble Consts** 四档下均与 `DISABLE_HW_VSC=1` **逐像素 FNV-1a 哈希 100% 一致**，总 GPU 耗时提速 **`2.90×`**（`100.31 -> 34.54 ms`；`T4` 768 draw **`3.33×`** `88.88 -> 26.70 ms`；`T6` 22-tile MRT3 **`1.65×`** `3.04 -> 1.85 ms`）；
+     - **`T8..T15`** 全部 **BIT-EXACT PASS**：`T8`（VFD 属性 + `UINT32` 索引 + 32 实例化 + `TriangleStrip` + prim restart，`0x41b032b7249ae1e0`）、`T9`（子矩形 scissor + transient depth，`0xbbb3f6f48fa4b415`）、`T10`（VS bindless 槽 0 + 32 KiB VS UBO，`0x51cecfe959ba52d1`）、`T11`（融合多 pass + `MTLFence`，`0x0316819ed909fde5`）、`T12`（`4096×2048` MRT3 -> **`60 tiles`** 多槽 `CP_SET_BIN_DATA5_OFFSET`，`0x7a6ca5876a1a8305`）、`T13`（Occlusion Query `Boolean`，`0xaed568d916a642c0`）、`T14`（`819,200` 三角形 / 400 draw，`0x991910a72f5c00cf`，提速 **`2.03×`** `152.40 -> 75.01 ms`）、`T15`（双队列 60 帧 `Compute ↔ HW-VSC(VFD+U32+instancing) ↔ Compute ↔ 22-tile MRT3 HW-VSC ↔ Compute` 交错，LRZ OFF/跨通道 ON 均 `0xe14917ef2080ed97`，提速 **`1.41×`** `219.03 -> 154.96 ms`）；
+     - 同时定位一处前置门控小缺陷：`NativeMetal/cpp/pm4-a740/src/emitter.cpp:2601` 的 `keep_a750_vsc_transient` 仍硬编码 `is_a750_chip`，导致多 tile 持久深度 pass 在到达 `:4023` `a740_vsc_promote_ok` 之前已被提前降回 `SYS+LRZ`（后续若解锁 A740 HW-VSC 须同步放行）。
+  2. **Cyberpunk 2077 `1024×768` Run 0（非 VSC 基线 + 首次 `v35` 冷缓存预热 + `P0-1` 100-Submit 全帧剖析，`benchmark_2026-12-08_23-01-32`）**：
+     - **`17.01 Avg FPS`**（`Min 10.94 / Max 26.86`, `1,172` 帧 / `68.91 s`, `therm_cap +42`, `L8` 100%, `0` fault-irq / `0` recovery）；
+     - **`P3-3 mem_bcm` 实机端到端 PASS**：重 3D 期间（`gpu_busy=83–84%`）自动稳定降档至 **`tier=1 mc0_vote=8191 sh0_vote=8191 acv_vote=0`**，退游自动恢复 `tier=2`；
+     - **首次完整 100-submit 全帧 `P0-1` 拆解（~2 帧，`total=98.88 ms`, `5,288` draws, `768` barriers）**：
+       - `COMPUTE`: **`33.44 ms`（`33.8%`, 408 dispatches）**；
+       - `SYSMEM`: **`28.05 ms`（`28.4%`, 69 passes）**——最大单项为 `512×384 mrt=3/4` G-buffer（`f94/UBWCLS + f260/TLS`，每帧 `4.66 + 3.80 + 1.25 + 0.28 = 9.99 ms`，占整帧 ~20%）及 `1700²..2048²` shadow maps（`2.05 ms/帧`）；
+       - `GMEM`: **`19.78 ms`（`20.0%`, 75 passes）**——检出 `1024×1024 mrt=3 tiles=4 draws=0` 纯 `LINLS`/`LINS` 空 4-tile pass（每帧 **`~1.05 ms`** 无效 Load+Store 开销：`785.5 + 768.2 + 561.5 us / 2 帧`！）；
+       - `OTHER`: **`17.61 ms`（`17.8%`）**——高度集中于每帧 2 次 submit（`sub=#14347` `3.16 ms` + `sub=#14348` `3.48 ms` = **`6.65 ms/帧`** = 整帧 `13.5%`！）。
+  3. **Cyberpunk 2077 Run A（`NATIVE_METAL_DISABLE_HW_VSC=0 NATIVE_METAL_DISABLE_GMEM_LRZ=1 VSC_PROMOTE=0`, 热 `v35`, `benchmark_2026-12-08_23-05-05`）**：
+     - 进入 3D 约 ~20 s 后（`[1466.361088]` 后）仍触发瞬间 SoC 硬复位回到 fastboot；经用户同意重新 RAM 启动 `cd88bm` 并解码 `kern.unixnu_prev_log`（`4,395,008` B `SHPREV01`），`msgbuf` 截至 `[1466.361088]` 为止 **`0` `[adreno fault-irq]` / `0` SMMU 错 / `0` recovery / `0` panic**（在下一轮 2 s `BootLog` UFS 刷盘前即整机复位）。**A740 HW-VSC 继续严格锁定默认 OFF**。
+  4. **非 VSC 安全 A/B 与供电/热浸复盘（`UserSettings.json` 已恢复为 `1524×1016` 且 `cmp OK`）**：
+     - **供电条件勘误与说明**：`Run 0` 至 `Exp 2` 全程平板接在**笔记本 USB-A 口慢充**（`5V` 输入低于 2077 ~15W 负载，系统实测显示 `46% -> 45% -> 44%; AC attached; not charging`，并非 90W 快充）；`Run 1`（`15.97 FPS`）/ `Run 1B`（`15.06 FPS`, `benchmark_2026-12-08_23-47-40`, `therm_cap +1,509`）/ `Exp 1` / `Exp 2` 的 `therm_cap` 爬升源于**连续零冷却 3D 热浸 + 低电压电池放电内阻发热 + `Run 1/1B` 期间后台 `DeveloperStorageExtension`（91.8% CPU）与 `ApplicationsStorageExtension`（70.5% CPU）抢占**。随后已切接 **65W 小米 MiPPS 快充**（`svid=2717, watts=65, ma=11091 mA, temp=40.2 °C`，`45%` 充电中）。
+     - **`Exp 1`（`prefer_gmem_novsc`: `PREFER_GMEM_1X=1 DISABLE_HW_VSC=1`, `benchmark_2026-12-08_23-50-46`）**：`13.84 Avg FPS`（`P50=68.09 ms`）；`P0-1`（`total=143.55 ms`, `gmem=86.58 ms`）**决定性证实**：A740 GMEM 仅 `3 MiB`，在**无 HW-VSC** 时将 `512×384 mrt=3/4`（`2 tiles`）强塞 GMEM 反而比 `SYSMEM` **慢 `1.59×..2.37×`**（`4.66 -> 11.05 ms`, `3.80 -> 6.05 ms`, `1.25 -> 1.99 ms`），无 VSC 时必须留在 SYSMEM；
+     - **`Exp 2`（`p22_preamble_consts`: `NM_AIR_ENABLE_A740_PREAMBLE_CONSTS=1 DISABLE_HW_VSC=1`, `benchmark_2026-12-08_23-54-10`）**：**首次 `v35-a740pre` 冷编译**叠加最严重热浸（`therm_cap +2,108`）仍跑出 `14.06 Avg FPS`（胜热缓存 `Exp 1` `13.84`），全程 **`0` fault / `0` recovery / `0` 复位**；`P0-1`（`total=63.73 ms`, `gmem=6.38 ms`, `sys=14.66 ms`, `cs=31.40 ms`, `other=11.29 ms`）显示 `512×384 mrt=3` 单 draw 耗时降 **`-19.1%`**（`4.98 -> 4.03 us/draw`）、`#15` 光照 pass 由 `1,083.6 -> 138.4 us`，且 **`v35-a740pre` 着色器缓存已在平板落盘预热**，待充至 `>= 60%` 触发 `smart_chg` 旁路并降温后可直接做干净热对热 A/B。
+- **下一步（两条并行主线，均可直接推进）**：
+  1. **主线 A（零复位风险的非 VSC 提帧冲 20 FPS）**：① 待 65W 充至 `>= 60%` 并冷却后，在现有 `cd88bm` 上做干净热对热 A/B：`v35`（`early_preamble=0`）vs `NM_AIR_A740_EARLY_PREAMBLE=1` vs **`P2-2`（`NM_AIR_ENABLE_A740_PREAMBLE_CONSTS=1`）**；② 消除 `0-draw` 纯 Load+Store 空 4-tile GMEM pass（`~0.78–1.05 ms/帧` 零风险白捡 `+2%` FPS）；③ 剖析并优化每帧 **`6.65 ms`（13.5%）`other` 热点**（`sub=#14347/#14348`）。
+  2. **主线 B（A740 HW-VSC 2077 触发点最后二分）**：向 `nm-a740-vsc-smoke` 补 `T16`（`D32S8`/`D16` + stencil ops）、`T17`（不可压缩 `>128 KiB` 单管 VSC overflow）、`T18`（VSC + 多段 IB1 continuation），或直接用 `NATIVE_METAL_VSC_MAX_DRAWS=64` 定位 `T1..T15`（全过）与 2077 Run A（20 s 复位）之间唯一剩余差异。当前本地提交均未 push。
 
 ### 0-cd88bl. A740 HW-VSC 静默硬复位三项 PM4-Only 根因修复 + 测试镜像 `cd88bl-a740-vscfix-on` / `preempt0` 实机排查（2026-12-09 13:42；`preempt0` Test 1 仍于 ~6 s 3D 静默复位，已排清 6 项假设并切回稳态 `cd88bk`）
 
