@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-09 21:44
+更新时间：2026-12-09 22:51
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,7 +14,7 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88bq. 冲刺 `20+ Avg FPS` 镜像 `cd88bq-lrz12-fastfence-on`（12 槽 LRZ 防 5 张阴影贴图驱逐 + `D32F/D32S8` 同 VA 深度视图 LRZ 别名 + `stat()` 移出 `d.inner` + `retired_fence` 零锁快路径）构建与离线审计 ALL PASS（2026-12-09 21:44；**Not run on hardware**，待用户进入 fastboot 同意后 RAM 启动实测）
+### 0-cd88bq. 冲刺 `20+ Avg FPS` 镜像 `cd88bq-lrz12-fastfence-on`（12 槽 LRZ 防 5 张阴影贴图驱逐 + `D32F/D32S8` 同 VA 深度视图 LRZ 别名 + `stat()` 移出 `d.inner` + `retired_fence` 零锁快路径）实机验证完成——Cyberpunk 2077 `1024×768` 再刷全历史纪录 **`19.15 Avg FPS`（`P99 90.39 ms` / `1% Low 9.11` / Slice 8 首破 `20.3`）**（2026-12-09 22:51；已 RAM 启动稳态 `cd88bq`）
 
 - **已合入本地的提交（零 AI 署名；未 push；未开 PR）**：
   - **`NativeMetal`（`local/integration-20261202-2077 @ 2d9130b7cea8f04cccf8d111ae7c560c473ff8d1`，叠加在 `e62c4b4` 之上）**：
@@ -22,12 +22,18 @@
     - 新增 `lrz_depth_formats_compatible()`（`NATIVE_METAL_DISABLE_LRZ_FMT_ALIAS=1` 可回退），允许同 VA / 同尺寸的 `NM_FMT_DEPTH32_FLOAT`（`f252`）与 `NM_FMT_DEPTH32_FLOAT_STENCIL8`（`f260`）共享跨通道 `DEPTH6_32` LRZ（覆盖 `sub=#37608 #05/#06` 等光照 pass）；
     - 将 `/tmp/nm_prof_trigger_*` 存在性检查（`stat()` 系统调用，此前占 `batch_commit_impl` `5.6%` 且在 `d.inner` 锁内每 10 submit 执行）移出 `d.inner` 并降频至每 256 submit；
     - `DeviceInner` 共享 `retired_fence: Arc<AtomicU64>`，每次 `retire_completed_fences_up_to` 原子回写并在 `nm_v2_wait_fence` 唤醒前后短路返回（消除 `completion` 线程冗余锁争用）。
-    - **主机测试 ALL PASS（Not run on hardware）**：`verify_mesa_pin.py`（11/11）、`verify_schemas.py`（4/34）、`pm4_a740_test` ASan/UBSan `-Werror` 全 4 模式（默认 / `DISABLE_FAST_SYNC=1` / `DISABLE_A740_3D_SYSMEM_1X=1` / `DISABLE_LRZ_FMT_ALIAS=1`，含 12 槽防 6 阴影贴图驱逐与 `D32F/D32S8` 视图兼容单测）、`cargo test -p backend-xnu-adreno`（21/21）、`cargo test -p metal-plan`（47/47）、`cargo test -p native-metal-v2-ffi --features host-mock --lib`（含持锁并发 `nm_v2_wait_fence` 零锁快路径单测）、`cargo check -p native-metal-v2-ffi --release` 零新增警告。
-- **仅 payload 启动镜像 `cd88bq-lrz12-fastfence-on` 构建与离线审计 ALL PASS（复用 `cd88bm` 内核 `7273fedd…`，`__TEXT` 增量 `0 B`，308 份 `v35` AIR 种子 `45b05480…` 零重编；Not run on hardware）**：
+    - **主机测试 ALL PASS**：`verify_mesa_pin.py`（11/11）、`verify_schemas.py`（4/34）、`pm4_a740_test` ASan/UBSan `-Werror` 全 4 模式（默认 / `DISABLE_FAST_SYNC=1` / `DISABLE_A740_3D_SYSMEM_1X=1` / `DISABLE_LRZ_FMT_ALIAS=1`，含 12 槽防 6 阴影贴图驱逐与 `D32F/D32S8` 视图兼容单测）、`cargo test -p backend-xnu-adreno`（21/21）、`cargo test -p metal-plan`（47/47）、`cargo test -p native-metal-v2-ffi --features host-mock --lib`（含持锁并发 `nm_v2_wait_fence` 零锁快路径单测）、`cargo check -p native-metal-v2-ffi --release` 零新增警告。
+- **仅 payload 启动镜像 `cd88bq-lrz12-fastfence-on` 构建与离线审计 ALL PASS（复用 `cd88bm` 内核 `7273fedd…`，`__TEXT` 增量 `0 B`，308 份 `v35` AIR 种子 `45b05480…` 零重编；已 RAM 启动并留在平板）**：
   - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bq-lrz12-fastfence-on.img`（`210,907,136` B，SHA-256 **`60f5c97529538ad369abc7357b15fbd83bf5df98b5ca7f4897fc4c99ba9d0c54`**，`bootimg-contents.py` PASS）；
   - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88bq-lrz12-fastfence-on.img`（`209,715,200` B，SHA-256 **`052f69fb740d79b773286db2f36e38dde3da2491d9b0d0a0e91a4b37b10e5b62`**，`args: awdl=1`）；
   - **驱动与溯源**：`driver_rev=2d9130b7cea8f04cccf8d111ae7c560c473ff8d1`、`signed_executable_sha256=601b01b84e3b50bc4632aad924b76a5af8e47852982d86f080590cc59df45b76`、`cdhash=1d0adab1da8528a962ec90f3f55b046e241e59d2`（`codesign --verify --deep --strict` PASS，已写入 `kernel.macho.trustcache` `451,820` B）；溯源 `UniXNU/out/provenance/cd88bq-lrz12-fastfence-on{,-images}.json`；OS DMG 已干净卸载。
-- **下一步**：待平板进入 fastboot 且用户明确同意当次启动后，`fastboot boot` RAM 启动 `cd88bq-lrz12-fastfence-on`，核验驱动 SHA-256 `601b01b8…`，跑 2077 `1024×768` 冲击 `20+ Avg FPS` 并复查 `P0-1` 确认后半帧 `sub=#37602..#37608` 全部恢复 `SYS+LRZ`。
+- **实机验证结果（2026-12-09，`fastboot boot` RAM 启动 `cd88bq-lrz12-fastfence-on`，`product=sheng`、`current-slot=a`、`slot-retry-count:a=6`；实机核实驱动 SHA-256 `601b01b8…`、`WindowServer` 正常、全程零复位；`UserSettings.json` 均恢复 `1524×1016` `cmp OK`）**：
+  1. **热态 USB-A 慢充首跑（`benchmark_2026-12-09_06-23-10`，`48%->47%`，`bat 33.3->35.2 °C`，`therm_cap 0->30`，MID `d1=1920/2054 MHz`、`d2=2342/2227 MHz`）**：`17.77 Avg FPS`（`Min/Max 11.71/27.67`，`P50/P95/P99 53.99/85.39/106.92 ms`，`1% Low 7.42`，`Max Spike 203.94 ms`，`1,207` 帧 / `67.93 s`，8 切片 `[16.2, 16.1, 22.0, 24.3, 23.6, 17.0, 12.4, 17.3]`）。
+  2. **断电凉机无剖析器实测（`benchmark_2026-12-09_06-40-23`，`usb=0`、`43%`、`bat 30.0->29.7 °C`，`therm_cap 30` 零新增，MID `gpu 79.2 °C / cpu7 91.5 °C`、`mem_bcm tier=1`、`d1=2188 MHz`、`d2=2476 MHz`）**：**`19.15 Avg FPS`（刷新全历史纪录！**`Min/Max 13.13/28.88`，`P50/P95/P99 50.28/76.15/90.39 ms`［`P99` 较 `cd88bp` 再降 `13.81 ms`］，`1% Low 9.11`［`+19.1%`］，`Max Spike 143.55 ms`，`1,266` 帧 / `66.10 s`，8 切片 `[16.5, 16.7, 23.6, 25.3, 25.1, 18.5, 13.9, 20.3]`，Slice 8 首破 20）。
+  3. **断电凉机 + `P0-1` 100-submit 剖析（`benchmark_2026-12-09_06-47-35`，`usb=0`、`42%`、`bat 28.4 °C`，`therm_cap 30` 零新增，`d1=2188 / d2=2476 MHz`）**：`19.11 Avg FPS`（`Min/Max 13.05/28.83`，`P50/P95/P99 50.61/76.60/93.57 ms`，`1% Low 9.06`，`1,265` 帧 / `66.19 s`，8 切片 `[16.1, 16.9, 23.5, 25.1, 25.3, 18.4, 14.0, 20.3]`）。
+     - **`P0-1`（`/tmp/nm_prof_cd88bq_p01.txt`，`total=108.59 ms`，`6,230` draws，`794` barriers）**：`SYSMEM+SYS+LRZ 46.63 ms/142`、`COMPUTE 33.17 ms/340`、`BLIT 13.61 ms/395`、`CS_IND 10.54 ms/97`、`OTHER 3.90 ms`、`GMEM 0.74 ms/5`；
+     - **`512×384` `SYS+LRZ` 复查**：`ds=f260` `SYS+LRZ` 达 `41` pass / `35.42 ms`（后半帧 `#12/#31/#32/#39/#40` 等全部保住 `SYS+LRZ`，未被 5 张阴影贴图驱逐）；`ds=f252` 仅 `3` pass（`draws=0`, `1.5 us`）命中 `SYS+LRZ`，仍有 `8` pass（`1.49 ms`，如 `#06 512x384 mrt=3 draws=56 c0=f92/UBWCLS ds=f252/TL` `458.7–461.5 us`）留在 `SYSMEM`。
+- **下一步**：剖析 `/tmp/nm_prof_cd88bq_p01.txt` 中 `BLIT 13.61 ms/395` 突增来源、`ds=f252` 残留 8 pass 脱离 `SYS+LRZ` 的具体原因以及 `COMPUTE 33.17 ms + CS_IND 10.54 ms` 热点，制定突破 `20+ Avg FPS`（仅差 `0.85 FPS`）的下一轮优化方案。当前本地提交均未 push。
 
 ### 0-cd88bp. GPU + CPU 双线合击镜像 `cd88bp-sys1x-lockfree-on` 实机验证大捷——Cyberpunk 2077 `1024×768` 刷新全历史纪录 **`19.04 Avg FPS`（`P50 50.12 ms` / `P95 77.84 ms` / Slice 6 `+38.2%`）**，`d.inner` 锁竞争狂降 **80%**（2026-12-09 21:05；已 RAM 启动稳态 `cd88bp`）
 
