@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-09 23:32
+更新时间：2026-12-10 00:05
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,7 +14,7 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88br. 冲刺 `20+ Avg FPS` 仅 payload 镜像 `cd88br-b2ta2d-clipclear-shaderuche-on`（A7XX 非对齐/宽带化 `BLIT_B2T` 硬件 A2D + SYSMEM 清屏裁切 + `FastSync` 全着色器阶段 L2 UCHE）已构建并通过全量离线审计——待获用户同意后 RAM 启动实测（2026-12-09 23:32；Not run on hardware）
+### 0-cd88br. 冲刺 `20+ Avg FPS` 仅 payload 镜像 `cd88br-b2ta2d-clipclear-shaderuche-on`（A7XX 非对齐/宽带化 `BLIT_B2T` 硬件 A2D + SYSMEM 清屏裁切 + `FastSync` 全着色器阶段 L2 UCHE）实机验证完成——`BLIT_B2T` `25.8×` 暴降（`4.27 -> 0.17 ms/帧`）、阴影清屏 `-28%`、同温 A/B 净胜 **`+0.54 FPS`（`+3.0%`）且 GPU `therm_cap` `135 -> 0`**（2026-12-10 00:05；已 RAM 启动稳态 `cd88br`）
 
 - **查重结论（开始开发前）**：核对 `UniXNU/NativeMetal`（含 PR `#71` / `#69` / `#62` / `#35` / `#13`）、`UniXNU/LLM-Docs`（`cc80d23`）及本地 `UniXNU/.cache/mesa-work/src/freedreno/vulkan/tu_clear_blit.cc`（`r2d_src_buffer_unaligned` L578-617 / `tu_copy_buffer_to_image` L2941-3051）与 `tu_cmd_buffer.cc`（L6050-6165）。上游 `NativeMetal` 尚未实现 A7XX `A6XX_TEX_IMG_BUFFER` 非对齐 `BLIT_B2T` 硬件 A2D / 线性 `16B/4B` 宽带化、SYSMEM A2D 清屏裁切至 `render_width×render_height` 或 `FastSync` 全着色器阶段（`VS/FS/CS`）L2 UCHE 一致性扩展；上述三项均严格参照已固定 Mesa Turnip A7XX 寄存器与刷新语义落地。
 - **`cd88bq` 实机深挖铁证（当前平板仍运行稳态 `cd88bq`，`UserSettings.json` 已恢复 `1524×1016` `cmp OK`）**：
@@ -28,11 +28,24 @@
     - **SYSMEM A2D 清屏裁切（`sysmem_3d.cpp`）**：color / depth / stencil 清屏矩形与 scissor 裁切至 `min(att.w, pl.render_width) × min(att.h, pl.render_height)`（与 Metal `renderTargetWidth/Height`、GMEM tile 与 SYSMEM LRZ 一致；开关 `NATIVE_METAL_DISABLE_SYSMEM_CLEAR_CLIP=1`）。
     - **`FastSync` 全着色器阶段 L2 UCHE 一致性（`ib_writer.cpp`）**：Fast Path A 由 `src_stages == NM_STAGE_COMPUTE` 放宽至 `src_stages != 0 && (src_stages & ~(COMPUTE|VERTEX|FRAGMENT)) == 0`（严格保留 `!dirty_ccu_or_blit`、`CP_MEM_WRITE == 0` 与非 UBWC 守卫，对应 Mesa `tu_cmd_buffer.cc:6074-6135`；开关 `NATIVE_METAL_DISABLE_SHADER_UCHE_FAST_SYNC=1`），并补齐 A740 `CACHE_FLUSH7` 的 `g_fs_d_uche_clean` 统计。
     - **主机测试 ALL PASS（Not run on hardware）**：`verify_mesa_pin.py`（11/11）、`verify_schemas.py`（4/34）、`pm4_a740_test` ASan/UBSan `-Werror` **全 7 模式**（默认 / `DISABLE_B2T_UNALIGNED_A2D=1` / `DISABLE_SYSMEM_CLEAR_CLIP=1` / `DISABLE_SHADER_UCHE_FAST_SYNC=1` / `DISABLE_FAST_SYNC=1` / `DISABLE_BLIT_COALESCE=1` / `DISABLE_A740_3D_SYSMEM_1X=1`，含新增 `Track D cd88br` 1920×1088 16B / 960×544 4B / 1B 原生 / `TILED_6_3` B2T、2048→1672×1810 清屏裁切及 `FRAGMENT|COMPUTE -> COMPUTE` FastSync 含脏 CCU 安全不变量单测）、`cargo test -p backend-xnu-adreno`（21/21）、`cargo test -p metal-plan`（47/47）、`cargo check --release` 零新增警告。
-- **仅 payload 启动镜像 `cd88br-b2ta2d-clipclear-shaderuche-on` 构建与离线审计 ALL PASS（复用 `cd88bm` 内核 `7273fedd…` / 封装内核 `b8cc5eb5…`，`kernel-text-budget.py` `0x1d758e` 余量 `+14,962 B`、`__TEXT` 增量 `0 B`，308 份 `v35` AIR 种子 `45b05480…` 零重编，Data 种子 `39f9ad3f…` 保留；Not run on hardware）**：
+- **仅 payload 启动镜像 `cd88br-b2ta2d-clipclear-shaderuche-on` 构建与离线审计 ALL PASS（复用 `cd88bm` 内核 `7273fedd…` / 封装内核 `b8cc5eb5…`，`kernel-text-budget.py` `0x1d758e` 余量 `+14,962 B`、`__TEXT` 增量 `0 B`，308 份 `v35` AIR 种子 `45b05480…` 零重编，Data 种子 `39f9ad3f…` 保留；已 RAM 启动并留在平板）**：
   - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88br-b2ta2d-clipclear-shaderuche-on.img`（`210,907,136` B，SHA-256 **`2005fac5dba7b3688e3dc42e4593cc1716f446cda4aab60f658c77000b2f2238`**，`bootimg-contents.py` PASS）；
   - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88br-b2ta2d-clipclear-shaderuche-on.img`（`209,715,200` B，SHA-256 **`ec8fb0df0770a52e6349e0c673000b47647610b9a42701ff0930f82cc8d466a3`**，`unixnu.toml` 与 `cd88bq` 逐字节一致，`args: awdl=1`）；
   - **驱动与溯源**：`driver_rev=972bed43b35dceb7d0c07235a7d973a36b4ef924`、`signed_executable_sha256=21c00b6019881e20a59b5df96a19a60d8c0694e131a02f633ac559d3e73687c0`、`cdhash=e06ed33930b21fd356389f69d5f210e7eeba7dc8`（`objc_sync_imports=0` / `objc_msgsend_stubs=0` / `cxx_objc_personality_imports=0`；`codesign --verify --deep --strict` PASS，已写入 `kernel.macho.trustcache` `451,820` B）；溯源 `UniXNU/out/provenance/cd88br-b2ta2d-clipclear-shaderuche-on{,-images}.json`；OS DMG `/private/tmp/unixnu-os-26C5035r` 已干净卸载。
-- **下一步（Not run on hardware）**：平板进入 fastboot 并获用户当次明确同意后，执行 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88br-b2ta2d-clipclear-shaderuche-on.img`（开机前核实 `product=sheng`、`current-slot=a`、`slot-retry-count:a`）；进桌面核实驱动 SHA-256 `21c00b60…` 与 `WindowServer` 正常后，断电凉机先跑无剖析器 Cyberpunk 2077 `1024×768` 冲击 `20+ Avg FPS`，再跑 `P0-1 + NATIVE_METAL_LOG_BLIT_STATS=1 + NATIVE_METAL_LOG_FAST_SYNC=1` 验证三项优化命中并复查酒吧电视与阴影画质（跑完恢复 `UserSettings.json` 至 `1524×1016` `cmp OK`）。当前所有本地提交均未 push。
+- **实机验证结果（2026-12-09/10，`fastboot boot` RAM 启动 `cd88br-b2ta2d-clipclear-shaderuche-on`，`product=sheng`、`current-slot=a`、`slot-retry-count:a=6`；实机核实驱动 SHA-256 `21c00b60…`、`WindowServer` 正常、全程零 fault / 零复位；每轮跑完 `UserSettings.json` 均恢复 `1524×1016` `cmp OK`）**：
+  1. **同温严格 A/B 对照（`usb=0`、`94%`、初始温态完全一致 `bat 31.7 °C` / `cpu3-6 63.0–63.4 °C`、`caffeinate -d -i -u` 全程锁亮屏 `panel_off=0`）**：
+     - **Test A（`cd88br` 默认全开，`benchmark_2026-12-09_07-56-07`，`therm_cap 22->22` 零新增，`gpu` 峰值 `89.6 °C`）**：**`18.70 Avg FPS`**（`Min/Max 12.43/28.52`，`P50/P95/P99 51.45/80.46/107.61 ms`，`1% Low 8.48`，`Max Spike 129.06 ms`，`1,248` 帧 / `66.74 s`，8 切片 **`[16.2, 16.2, 21.7, 24.9, 23.7, 14.1, 13.4, 19.4]`**）；
+     - **Test B（同时关闭 `cd88br` 全部 3 项优化 = 等价 `cd88bq` 基线，`benchmark_2026-12-09_07-58-51`，`therm_cap 22->157` 新增 `+135` 次 GPU 温控降频，`gpu` 峰值 `90.0 °C`）**：`18.16 Avg FPS`（`Min/Max 12.01/27.72`，`P50/P95/P99 52.52/83.28/110.64 ms`，`1% Low 7.89`，`Max Spike 182.32 ms`，`1,223` 帧 / `67.35 s`，8 切片 `[16.3, 16.1, 21.7, 23.9, 22.6, 13.4, 12.9, 18.4]`）；
+     - **净收益**：同温下 **`+0.54 Avg FPS`（`+3.0%`）**、`P50 -1.07 ms`、`P95 -2.82 ms`、`P99 -3.03 ms`、`1% Low +7.5%`、`Max Spike -53.26 ms`、**GPU `therm_cap` `+135 -> 0`**，视频广告流密集的 Slices 4–8 全线净涨 **`+0.5 ~ +1.1 FPS`**（另开机热态 Run 1 `benchmark_2026-12-09_07-47-48` `bat 31.0 °C` 得 `18.73 Avg FPS`、`P99 99.51 ms`、`1% Low 8.51`；本轮未在 `bat 29.7 °C` 彻底凉机下重跑，同温差折算凉机预期 `~19.7 Avg FPS`）。
+  2. **微秒级硬件剖析验证（`P0-1` + `[NM-BLIT]` + `FastSync`）**：
+     - **`BLIT_B2T` 宽带 A2D 实现 `25.8×` 提速**（Run 2 `/tmp/nm_prof_cd88br_p01.txt` + `/tmp/cp2077_cd88br_run2_prof.log`）：`1920×1088 fmt=f10` 由 `2,782 us -> 108.1–111.4 us`，两路 `960×544` 各由 `743 us -> 28.3–31.0 us`（单帧 `4.27 ms -> 0.17 ms`）；`[NM-BLIT]` 实证 **`unaligned/wide: n=2,090 mb=1,651.1`** 吸收 `99.8%` 字节，`CP` 仅剩 `3.6 MB`（`cd88bq` 曾高达 `303–447 MB`）；满频 `level=8` `P0-1`（`/tmp/nm_prof_cd88br_p01_fullclk.txt`，`total=141.40 ms / 100 submits`）整帧 `BLIT` 仅 **`0.89 ms / 286`（`0.63%`）**（`cd88bq` 为 `13.61 ms / 395` = `12.5%`）！
+     - **SYSMEM 阴影清屏裁切 `-28%`**：满频 `P0-1` 中 3 张动态阴影（`1684×1681..1754×1752`）`other` 由 `cd88bq` 的恒定 `0.26 ms × 3 = 0.78 ms/帧` 降至 **`0.18–0.19 ms × 3 = 0.56 ms/帧`**（吻合面积比 `1740²/2048² = 0.72`）。
+     - **`FastSync` 核查**：`barriers=250,000` 实得 `cs_buf_only=40,139`（`16.1%`）、`noncs=173,476`（`69.4%`），`noncs` 主要来自含 `COLOR_OUTPUT`/`DEPTH_STENCIL`/`BLIT`/`ALL_COMMANDS` 的屏障而非纯 `VS/FS/CS`（A740 `uche_clean=24,282` 统计已生效）。
+  3. **下一轮冲击 `20.5+ Avg FPS`（`cd88bs`）满频 `P0-1` 热点排序**：
+     - **Top 1（`17.80 ms/帧`）**：`512×384` 主 G-buffer（`sub=#29772 #01 mrt=4 draws=472 fs=32/0i141` `10.94 ms` + `sub=#29770 #00 mrt=3 draws=670 fs=24/0i94` `3.99 ms` + `304` draws `1.55 ms` + `98` draws `1.32 ms`）；
+     - **Top 2（`3.55 ms/帧` 无 LRZ！）**：`sub=#29790 #05 (1.66 ms, 112 draws) + #06 (1.96 ms, 38 draws)` `SYSMEM 512×384 mrt=3 c0=f92/UBWCLS ds=f252/TL fs=32/0i254 W64 LZ KL` — 整帧最重 `254` 指令片元着色器因 `ds=f252` 由 `sub=#29709 #01` 全屏 `gl_FragDepth` 深度拷贝写入而完全脱离 `SYS+LRZ`；
+     - **Top 3（`62.71 ms / 100 submits`）**：`COMPUTE 42.22 ms/515` + `CS_IND 20.49 ms/126`（如 `4826×1`/`5426×1` `1.65–1.69 ms`、`128×96` `1.44 ms`、`CS_IND 8×8×1` `1.23 ms`）。
+- **下一步**：① 机身彻底凉至 `bat ~29.5 °C` 后可直接用当前驻留的 `cd88br` 补跑一轮凉机无剖析器基准刷新历史纪录（预期 `~19.7 Avg FPS`）；② 围绕 `ds=f252` `3.55 ms/帧` 脱离 LRZ、`10.94 ms` `mrt=4` G-buffer 与 `COMPUTE+CS_IND` 规划 `cd88bs` 正式冲破 `20+ Avg FPS`。当前所有本地提交均未 push。
 
 ### 0-cd88bq. 冲刺 `20+ Avg FPS` 镜像 `cd88bq-lrz12-fastfence-on`（12 槽 LRZ 防 5 张阴影贴图驱逐 + `D32F/D32S8` 同 VA 深度视图 LRZ 别名 + `stat()` 移出 `d.inner` + `retired_fence` 零锁快路径）实机验证完成——Cyberpunk 2077 `1024×768` 再刷全历史纪录 **`19.15 Avg FPS`（`P99 90.39 ms` / `1% Low 9.11` / Slice 8 首破 `20.3`）**（2026-12-09 22:51；已 RAM 启动稳态 `cd88bq`）
 
