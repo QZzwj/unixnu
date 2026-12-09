@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-09 19:22
+更新时间：2026-12-09 19:45
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,28 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0-cd88bp. GPU + CPU 双线合击镜像 `cd88bp-sys1x-lockfree-on`（A740 1–4 tile 3D/HDR/MRT/0-draw `SYSMEM+LRZ` 默认路由 + 只读深度 `LOAD+DONT_CARE` 跨通道 LRZ 保持 + Rust FFI `BatchPools` 拆锁 / `new_empty_shell()` 零分配 commit / 非阻塞批量 `pending_destroys` / Phase 3 `LrzCommitPin`/`VscCommitPin` 锁内 disarm）主机验证与离线审计 ALL PASS（2026-12-09 19:45；**Not run on hardware**，待用户进入 fastboot 同意后 RAM 启动实测）
+
+- **已合入本地的提交（零 AI 署名；未 push；未开 PR）**：
+  - **`NativeMetal`（`local/integration-20261202-2077 @ e62c4b4fa4b9d6c27f8bf7def3ba8f27b8cad5de`，叠加在 `6f42f77` 之上）**：
+    - **GPU 侧（`pm4-a740` `emitter.cpp` / `ib_writer.hpp` / `pm4_a740_cabi.h`）**：
+      - 新增 **`a740_3d_sysmem_1x`**（`NATIVE_METAL_DISABLE_A740_3D_SYSMEM_1X=1` 一键回退，`nm_pm4_a740_set_a740_3d_sysmem_1x_override` 主机单测开关）：在 3D 客户端（`limits.lrz_tracker != nullptr`）上，将 A740 1–4 tile 持久深度 / HDR 浮点（`RG11B10F`/`RGBA16F`/`R16F` 等）/ `mrt >= 2` TILED/UBWC / 纯 0-draw 清屏（含 `512×384 mrt=3 f53/LINS`）直接路由至 `SYSMEM`（激活 `SYS+LRZ`、消除 GMEM↔DDR UBWC 往返与 CCU 切换）；严格保留桌面 2D 单 RT `BGRA8`/`RGBA8`（`mrt==1, 无深度, 非 HDR, draws>=1`）与 transient depth / memoryless / MSAA / FB-fetch 在 GMEM；
+      - 新增只读深度 `LOAD+DONT_CARE` 跨通道 LRZ 保持：在 4 类绘制 opcode 上追踪 `pstate.lrz.depth_written_in_pass`；当 `SYSMEM` 复用槽位 pass 为 `LOAD+DONT_CARE` 且全 pass 零 `depth_write_enable` 时在 `END_PASS` 保持 `lrz_tracker` 有效（写深度时立即失效保证声音性）；
+    - **CPU 侧（`metal-plan/src/batch_builder.rs` / `native-metal-v2-ffi/src/lib.rs`）**：
+      - 将 `plan_pool` / `wire_buf_pool` / `prepared_vecs_pool` / `lease_set_pool` 拆出 `DeviceInner` 放入独立叶锁 `BatchPools`（`Arc<Mutex<BatchPools>>`，锁序严格 `inner -> batch_pools` 绝不反转），`nm_v2_batch_create` 零碰 `d.inner`（消除 `redDispatcher1..7` 98 样本阻塞），`plan.reset_for_reuse()` 与 wire/prepared_vecs 归还均移出 `d.inner` 持锁区间；
+      - 新增 `CommandPlan::new_empty_shell()`（`ops: Vec::new()` 零堆分配）用于 `batch_commit_impl` 占位替换，消除每 submit 一次 `Vec::with_capacity(64)` 分配及 `nm_v2_batch_destroy` 释放；
+      - 新增叶锁 `pending_destroys`（`AtomicBool` 1 ns 无锁快路径 + 256 高水位上限）：`nm_v2_resource_destroy` 无竞争时保持同步返回码，遇 `d.inner` 忙碌（`WouldBlock`）即刻入队并返回 `NM_V2_OK`，在 Phase 1/3、`destroy_ex`、`try_retire_for_reuse`、`memory_stats`/`get_telemetry`、`purge_pools`/`sweep_idle_pools`、alloc OOM/Quota 重试及 `device_destroy` 持锁内一次批量消化；
+      - 新增 `LrzCommitPin::disarm_locked(&mut g)` / `VscCommitPin::disarm_locked(&mut g)` 在 Phase 3 写入 `submitted_fences` 后锁内直接解除（每 submit `d.inner` 加解锁 `4 -> 2` 次，`Drop` 仅留作异常早退兜底）。
+    - **主机测试 ALL PASS（Not run on hardware）**：
+      - `verify_mesa_pin.py`（11/11）；`verify_schemas.py`（4 schemas / 34 structs / C++ ASan / 4 Rust tests）；
+      - `pm4_a740_test` ASan/UBSan `-Werror` 全 3 模式（默认 / `NATIVE_METAL_DISABLE_FAST_SYNC=1` / `NATIVE_METAL_DISABLE_A740_3D_SYSMEM_1X=1`，含新增 `Track B a740_3d_sysmem_1x, desktop 2D GMEM preservation, and read-only depth LRZ`）；
+      - `cargo test -p backend-xnu-adreno`（21/21）、`cargo test -p metal-plan`（47/47）、`cargo test -p native-metal-v2-ffi --features host-mock --lib` 专项全绿（`test_cd88bp_lock_split_batch_pools_pending_destroys_and_pin_disarm` 验证持锁并发 `batch_create` + 12 令牌非阻塞 `resource_destroy` + 批量 drain + `ops_capacity() == 0` + pin==0 + 4 池复用，以及 `committed_plans_are_pooled` / `r5_lrz_pin` / `test_vsc_bo_commit_pin` / `test_r14_draw_indexed_multi` / `phase5_resource_destroy_ex`）、`cargo check -p native-metal-v2-ffi --release` 零新增警告。
+- **仅 payload 启动镜像 `cd88bp-sys1x-lockfree-on` 构建与离线审计 ALL PASS（复用 `cd88bm` 内核 `7273fedd…`，`com.apple.kernel` 非代码 `__TEXT` = `1,930,638` B 余量 `+14,962 B`、`0 B` 增量，308 份 `v35` AIR 种子 `45b05480…` 零重编；Not run on hardware）**：
+  - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bp-sys1x-lockfree-on.img`（`210,907,136` B，SHA-256 **`1838bef57d847d2294ac8f46277d632374da5dae83a975edca490f6cb318c913`**，`v4`，UEFI kernel `1,185,465` B SHA-256 `e8c690a19beefe64a09f11e636be65fcdf4b59122b2f8472f5c70c00cdf1a1dc`，`bootimg-contents.py` PASS）；
+  - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88bp-sys1x-lockfree-on.img`（`209,715,200` B，SHA-256 **`378d585b14b5debc51e9bc420d8076ed9e6cdb098979d175fc360f00348ae035`**，`args: awdl=1` 与 `cd88bo` 一致，保留 Data 种子 `39f9ad3f…`）；
+  - **驱动与溯源**：`driver_rev=e62c4b4fa4b9d6c27f8bf7def3ba8f27b8cad5de`、`signed_executable_sha256=25d0a69d1a5118eec3892da6af0af5c37aeecbd1118ef5c6903a0193a586756b`、`cdhash=77be64e7b6ed151b8f735bb365b43f9c346c53b4`（`codesign --verify --deep --strict` PASS，`objc_sync_imports=0`/`objc_msgsend_stubs=0`/`cxx_objc_personality_imports=0`，已写入 `kernel.macho.trustcache` `451,820` B）；构建日志 `UniXNU/out/build-logs/cd88bp-sys1x-lockfree-on-payload-build.log`（`exit=0`）；溯源 `UniXNU/out/provenance/cd88bp-sys1x-lockfree-on{,-images}.json`；OS DMG 已干净卸载。
+- **下一步**：待平板进入 fastboot 且用户明确同意当次启动后，`fastboot boot` RAM 启动 `cd88bp-sys1x-lockfree-on`，先确认桌面 2D（系统设置 / WindowServer 1-tile GMEM 零回退）与驱动 SHA-256 `25d0a69d…`，随后跑 Cyberpunk 2077 `1024×768` 凉机未插电基准 + `sample` 火焰图复查 `d.inner` 锁竞争是否归零 + `P0-1` 确认 GMEM `0` pass 与 `sub=#20710` 跨通道 `SYS+LRZ` 生效（并对比 `DISABLE_A740_3D_SYSMEM_1X=1` 拆出纯 CPU 拆锁收益）。
 
 ### 0-cd88bo. 主线 A 二期（空多 tile GMEM 消除 + 0-draw LINEAR 早降级 + 跨 opcode `CP_MEMCPY` 合并与状态感知 L2 失效去重 + `P0-1` `BLIT`/`CS_IND` 全量分桶）实机验证完成，破译整帧 100% 耗时分布并锁定 **`512×384` G-buffer 跨通道 `SYS+LRZ` 断链（`11.60 ms/帧` = `17.5%`）**（2026-12-09 18:38；已 RAM 启动稳态 `cd88bo`）
 
