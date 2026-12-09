@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-09 23:25
+更新时间：2026-12-09 23:32
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,7 +14,7 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88br. 冲刺 `20+ Avg FPS` 深度诊断与 `pm4-a740` 三项优化已合入本地并通过主机全测——待插盘挂载 `/Volumes/UniXNUBuild` 打包仅 payload 镜像（2026-12-09 23:25；Not run on hardware）
+### 0-cd88br. 冲刺 `20+ Avg FPS` 仅 payload 镜像 `cd88br-b2ta2d-clipclear-shaderuche-on`（A7XX 非对齐/宽带化 `BLIT_B2T` 硬件 A2D + SYSMEM 清屏裁切 + `FastSync` 全着色器阶段 L2 UCHE）已构建并通过全量离线审计——待获用户同意后 RAM 启动实测（2026-12-09 23:32；Not run on hardware）
 
 - **查重结论（开始开发前）**：核对 `UniXNU/NativeMetal`（含 PR `#71` / `#69` / `#62` / `#35` / `#13`）、`UniXNU/LLM-Docs`（`cc80d23`）及本地 `UniXNU/.cache/mesa-work/src/freedreno/vulkan/tu_clear_blit.cc`（`r2d_src_buffer_unaligned` L578-617 / `tu_copy_buffer_to_image` L2941-3051）与 `tu_cmd_buffer.cc`（L6050-6165）。上游 `NativeMetal` 尚未实现 A7XX `A6XX_TEX_IMG_BUFFER` 非对齐 `BLIT_B2T` 硬件 A2D / 线性 `16B/4B` 宽带化、SYSMEM A2D 清屏裁切至 `render_width×render_height` 或 `FastSync` 全着色器阶段（`VS/FS/CS`）L2 UCHE 一致性扩展；上述三项均严格参照已固定 Mesa Turnip A7XX 寄存器与刷新语义落地。
 - **`cd88bq` 实机深挖铁证（当前平板仍运行稳态 `cd88bq`，`UserSettings.json` 已恢复 `1524×1016` `cmp OK`）**：
@@ -28,7 +28,11 @@
     - **SYSMEM A2D 清屏裁切（`sysmem_3d.cpp`）**：color / depth / stencil 清屏矩形与 scissor 裁切至 `min(att.w, pl.render_width) × min(att.h, pl.render_height)`（与 Metal `renderTargetWidth/Height`、GMEM tile 与 SYSMEM LRZ 一致；开关 `NATIVE_METAL_DISABLE_SYSMEM_CLEAR_CLIP=1`）。
     - **`FastSync` 全着色器阶段 L2 UCHE 一致性（`ib_writer.cpp`）**：Fast Path A 由 `src_stages == NM_STAGE_COMPUTE` 放宽至 `src_stages != 0 && (src_stages & ~(COMPUTE|VERTEX|FRAGMENT)) == 0`（严格保留 `!dirty_ccu_or_blit`、`CP_MEM_WRITE == 0` 与非 UBWC 守卫，对应 Mesa `tu_cmd_buffer.cc:6074-6135`；开关 `NATIVE_METAL_DISABLE_SHADER_UCHE_FAST_SYNC=1`），并补齐 A740 `CACHE_FLUSH7` 的 `g_fs_d_uche_clean` 统计。
     - **主机测试 ALL PASS（Not run on hardware）**：`verify_mesa_pin.py`（11/11）、`verify_schemas.py`（4/34）、`pm4_a740_test` ASan/UBSan `-Werror` **全 7 模式**（默认 / `DISABLE_B2T_UNALIGNED_A2D=1` / `DISABLE_SYSMEM_CLEAR_CLIP=1` / `DISABLE_SHADER_UCHE_FAST_SYNC=1` / `DISABLE_FAST_SYNC=1` / `DISABLE_BLIT_COALESCE=1` / `DISABLE_A740_3D_SYSMEM_1X=1`，含新增 `Track D cd88br` 1920×1088 16B / 960×544 4B / 1B 原生 / `TILED_6_3` B2T、2048→1672×1810 清屏裁切及 `FRAGMENT|COMPUTE -> COMPUTE` FastSync 含脏 CCU 安全不变量单测）、`cargo test -p backend-xnu-adreno`（21/21）、`cargo test -p metal-plan`（47/47）、`cargo check --release` 零新增警告。
-- **当前卡点（等待插盘）**：外置盘 `/Volumes/12873` 当前未接入本机（`disk7s1` `UniXNUBuild` 未挂载），暂无法构建仅 payload 启动镜像 `boot-v4-payload.bigwin-cd88br-b2ta2d-clipclear-shaderuche-on.img`。接入外置盘并 `hdiutil attach /Volumes/12873/UniXNU-build.sparsebundle` 后即可立即完成仅 payload 打包、离线审计并在获用户同意后 `fastboot boot` 上机实测冲击 `20+ Avg FPS`。
+- **仅 payload 启动镜像 `cd88br-b2ta2d-clipclear-shaderuche-on` 构建与离线审计 ALL PASS（复用 `cd88bm` 内核 `7273fedd…` / 封装内核 `b8cc5eb5…`，`kernel-text-budget.py` `0x1d758e` 余量 `+14,962 B`、`__TEXT` 增量 `0 B`，308 份 `v35` AIR 种子 `45b05480…` 零重编，Data 种子 `39f9ad3f…` 保留；Not run on hardware）**：
+  - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88br-b2ta2d-clipclear-shaderuche-on.img`（`210,907,136` B，SHA-256 **`2005fac5dba7b3688e3dc42e4593cc1716f446cda4aab60f658c77000b2f2238`**，`bootimg-contents.py` PASS）；
+  - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88br-b2ta2d-clipclear-shaderuche-on.img`（`209,715,200` B，SHA-256 **`ec8fb0df0770a52e6349e0c673000b47647610b9a42701ff0930f82cc8d466a3`**，`unixnu.toml` 与 `cd88bq` 逐字节一致，`args: awdl=1`）；
+  - **驱动与溯源**：`driver_rev=972bed43b35dceb7d0c07235a7d973a36b4ef924`、`signed_executable_sha256=21c00b6019881e20a59b5df96a19a60d8c0694e131a02f633ac559d3e73687c0`、`cdhash=e06ed33930b21fd356389f69d5f210e7eeba7dc8`（`objc_sync_imports=0` / `objc_msgsend_stubs=0` / `cxx_objc_personality_imports=0`；`codesign --verify --deep --strict` PASS，已写入 `kernel.macho.trustcache` `451,820` B）；溯源 `UniXNU/out/provenance/cd88br-b2ta2d-clipclear-shaderuche-on{,-images}.json`；OS DMG `/private/tmp/unixnu-os-26C5035r` 已干净卸载。
+- **下一步（Not run on hardware）**：平板进入 fastboot 并获用户当次明确同意后，执行 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88br-b2ta2d-clipclear-shaderuche-on.img`（开机前核实 `product=sheng`、`current-slot=a`、`slot-retry-count:a`）；进桌面核实驱动 SHA-256 `21c00b60…` 与 `WindowServer` 正常后，断电凉机先跑无剖析器 Cyberpunk 2077 `1024×768` 冲击 `20+ Avg FPS`，再跑 `P0-1 + NATIVE_METAL_LOG_BLIT_STATS=1 + NATIVE_METAL_LOG_FAST_SYNC=1` 验证三项优化命中并复查酒吧电视与阴影画质（跑完恢复 `UserSettings.json` 至 `1524×1016` `cmp OK`）。当前所有本地提交均未 push。
 
 ### 0-cd88bq. 冲刺 `20+ Avg FPS` 镜像 `cd88bq-lrz12-fastfence-on`（12 槽 LRZ 防 5 张阴影贴图驱逐 + `D32F/D32S8` 同 VA 深度视图 LRZ 别名 + `stat()` 移出 `d.inner` + `retired_fence` 零锁快路径）实机验证完成——Cyberpunk 2077 `1024×768` 再刷全历史纪录 **`19.15 Avg FPS`（`P99 90.39 ms` / `1% Low 9.11` / Slice 8 首破 `20.3`）**（2026-12-09 22:51；已 RAM 启动稳态 `cd88bq`）
 
