@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-09 18:04
+更新时间：2026-12-09 18:38
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,45 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0-cd88bo. 主线 A 二期（空多 tile GMEM 消除 + 0-draw LINEAR 早降级 + 跨 opcode `CP_MEMCPY` 合并与状态感知 L2 失效去重 + `P0-1` `BLIT`/`CS_IND` 全量分桶）实机验证完成，破译整帧 100% 耗时分布并锁定 **`512×384` G-buffer 跨通道 `SYS+LRZ` 断链（`11.60 ms/帧` = `17.5%`）**（2026-12-09 18:38；已 RAM 启动稳态 `cd88bo`）
+
+- **已合入本地的提交（零 AI 署名；未 push；未开 PR）**：
+  - **`NativeMetal`（`local/integration-20261202-2077 @ 6f42f77bf8bbd5e8e21dc0e831fdf86112f1acf3`，叠加在 `db99585` 之上）**：
+    - `db99585`：多 tile 空 GMEM `LOAD+STORE`/`DONT_CARE` pass 消除（`NATIVE_METAL_DISABLE_EMPTY_PASS_ELIDE=1` 可回退）；A740 0-draw 多 tile LINEAR clear-only 早降级 SYSMEM A2D 清屏（`NATIVE_METAL_DISABLE_ZERO_DRAW_SYSMEM=1` 可回退）；`P0-1` 剖析器补齐 `BLIT`（`kind=4`，全部 7 类 opcode + 尺寸/`UNALIGN64`）与 `CS_IND`（`kind=5`，`SCRATCH_M2M`）；
+    - `6f42f77`：跨 opcode `CP_MEMCPY` 合并（`CopyBuf CP` + `B2T/T2B CP`，`NATIVE_METAL_DISABLE_BLIT_COALESCE=1` 可回退）；新增状态感知 `IbWriter::emit_a740_cp_blit_pre_sync()`/`emit_a740_cp_blit_post_sync()` 消除连续 CP blit 间的冗余 `WFI` 与全 L2 UCHE 清空，并同步修补 `CP_MEM_WRITE -> Compute Fast Path A (resource_hints == 4)` 遗漏 `CACHE_INVALIDATE7` 的一致性边界；收紧 `BLIT_COPY_BUFFER` A2D 尾部屏障（`NM_STAGE_BLIT` + 跨 A2D 合并）；
+    - **主机测试 ALL PASS**：`verify_mesa_pin.py`（11/11）、`verify_schemas.py`（4/34）、`pm4_a740_test` ASan/UBSan `-Werror` 全 3 模式（FastSync ON / FastSync OFF / `DISABLE_BLIT_COALESCE=1`，含新增 6 项单测）、`cargo test -p backend-xnu-adreno -p metal-plan --lib`（68/68）、`cargo check -p native-metal-v2-ffi --features host-mock`。
+- **仅 payload 启动镜像 `cd88bo-emptyelide-blitcoal-on` 构建与离线审计 ALL PASS（复用 `cd88bm` 内核 `7273fedd…`，`__TEXT` 增量 `0 B`，308 份 `v35` AIR 种子 `45b05480…` 零重编；已 RAM 启动并留在平板）**：
+  - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bo-emptyelide-blitcoal-on.img`（`210,907,136` B，SHA-256 **`7ac7f88b6c17f1919aa2b1ba157aa64e6423cc631b9e96fd828adcaa3544840f`**，`bootimg-contents.py` PASS）；
+  - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88bo-emptyelide-blitcoal-on.img`（`209,715,200` B，SHA-256 **`cf28f9c3dd958578c637f68d0881d982d90720ff339f5fabe079d51753101c2e`**，`awdl=1`）；
+  - **驱动与溯源**：`driver_rev=6f42f77bf8bb`、`signed_executable_sha256=53b97338e9123f89d95b92e8439c1302b4839df4d502e117e228cf82cedef7e4`、`cdhash=c335110f60ebab4057cac5d39829a21f97b315e8` 已写入 `kernel.macho.trustcache`（`451,820` B）；溯源 `UniXNU/out/provenance/cd88bo-emptyelide-blitcoal-on{,-images}.json`；OS DMG 已干净卸载。
+- **实机验证结果（2026-12-09，`fastboot boot` RAM 启动 `cd88bo-emptyelide-blitcoal-on`，`product=sheng`、`current-slot=a`、`slot-retry-count:a=6`；实机核实驱动 SHA-256 `53b97338…`、`[gpu llcc] fail=0:0x0:0x0`；USB-A 供电 `5V 447 mA`、`bat 32.4->35.4 °C`、`79%->75%`；90 s 冷却；`UserSettings.json` 恢复 `1524×1016` `cmp OK`）**：
+  1. **三轮 A/B（`0` fault-irq / `0` recovery / `0` 复位）**：
+     - **`cd88bo_all_on`**（默认全部开启，`bat 32.4->33.8 °C`, `d1=2054/d2=2476`, `therm_cap +11`, `benchmark_2026-12-09_02-23-55`）：**`17.50 Avg FPS`**（`Min/Max 11.34/27.04`, `P50/P95/P99 54.48/88.15/119.44 ms`, `1%Low 6.79`, `1,196` 帧 / `68.33 s`, 8 切片 `[15.8, 15.7, 21.0, 23.0, 21.0, 13.6, 11.8, 18.0]`）；
+     - **`cd88bo_all_off_ctrl`**（`DISABLE_EMPTY_PASS_ELIDE=1 DISABLE_ZERO_DRAW_SYSMEM=1 DISABLE_BLIT_COALESCE=1`, `bat 33.7->34.7 °C`, `d1=1920/d2=2342`, `therm_cap +52`, `benchmark_2026-12-09_02-27-40`）：**`17.46 Avg FPS`**（`Min/Max 11.38/27.17`, `P50/P95/P99 55.09/87.86/109.11 ms`, `1%Low 7.52`, `1,190` 帧 / `68.16 s`, 8 切片 `[16.0, 15.6, 21.2, 22.8, 20.7, 13.3, 12.3, 17.9]`）；
+     - **`cd88bo_a2d4k_prof`**（`A2D_COPY_MIN_BYTES=4096` + `LOG_BLIT_STATS=1` + 100-submit `P0-1`, `bat 34.5->35.4 °C`, `therm_cap +95`, `benchmark_2026-12-09_02-31-24`）：`17.24 Avg FPS`（`P50 55.12 ms`）；`[NM-BLIT]` 验证 `CopyBuf A2D` 由 `4,000 -> 13,083` 次（`1,256 -> 1,441 MB`）、`CopyBuf CP` 由 `423 -> 239 MB`，无额外增益（默认阈值保持不变）。
+  2. **100% 账目清晰的全帧 `P0-1` 剖析（100 submits ≈ `2.0` 重广场帧，`total=132.33 ms` = `66.17 ms/帧`, `7,895` draws, `1,073` barriers；`OTHER` 由 `17.8%` 骤降至 `3.0%`！）**：
+     - **`COMPUTE`（直接计算）**：**`43.69 ms`**（`21.85 ms/帧`, **`33.0%`**, 541 次；Top：`4828×1` `1.82 ms`、`4676×1` `1.54 ms`、`128×96 bar=5` `1.43 ms`、`4920×1` `1.13 ms`、`4870×1` `1.10 ms`）；
+     - **`CS_IND`（间接计算）**：**`17.84 ms`**（`8.92 ms/帧`, **`13.5%`**, 113 次——**揭晓此前 `17.8%` `other` 的真实本体！** 仅 6/113 命中 `SCRATCH_M2M`，主耗时在 `#11/#22/#10/#09` `local=64×1×1` 与 `8×8×1` `direct16B`，单次 `450–1,269 us`；`CS-TPG-SPEC` 已将 `8×8×1` 溢出由 `4096->512 B`，但仍残留 `512 B` 私有内存溢出）；
+     - **`SYSMEM`（无 LRZ）**：**`28.52 ms`**（`14.26 ms/帧`, **`21.6%`**, 61 pass）；
+     - **`GMEM`**：**`19.91 ms`**（`9.96 ms/帧`, **`15.0%`**, 85 pass；`1024×1024 mrt=3 tiles=4 draws=0` 已彻底消失，主耗时为 1-tile `512×384` 光照 `#06` `2.87 ms` 与 `#40` `1.09 ms`）；
+     - **`SYS+LRZ`（阴影贴图）**：**`15.62 ms`**（`7.81 ms/帧`, **`11.8%`**, 9 pass：`1741×1836` `3.42 ms`、`1734×1805` `2.21 ms`、`1715×1815` `1.61 ms`；每 submit 另有 `0.26 ms` 位于 `prof_sys_start` 之前的 A2D 深度清屏计入 `OTHER`）；
+     - **`BLIT`**：**`2.73 ms`**（`1.37 ms/帧`, **`2.1%`**, 320 次——`BLIT_B2T 1.98 ms/30`, `BLIT_CBUF 0.49 ms/272` 均耗仅 `1.8 us`, `BLIT_CTEX 0.19 ms/8`, `BLIT_FILL 0.05 ms/8`, `BLIT_T2B 0.02 ms/2`，证明 BLIT 已彻底压干，无需再追）；
+     - **`OTHER`**：**`4.02 ms`**（`2.01 ms/帧`, **`3.0%`**）。
+  3. **重大非 VSC 新突破（源码实核确认，零 HW-VSC 复位风险！）——`512×384` G-buffer 跨通道 `SYS+LRZ` 断链（`11.60 ms/帧` = 整帧 `17.5%`！）**：
+     - 实测逐 pass 序列暴露每帧固定执行：
+       1. `#01 GMEM   512×384 mrt=0 tiles=1 draws=299 ds=f260/TS  ->   892.4 us`（主深度预通道，1-tile GMEM）；
+       2. `#00 SYSMEM 512×384 mrt=3 tiles=0 draws=592 ds=f260/TLS -> 3,663.0 us`（无 LRZ！）；
+       3. `#00 SYSMEM 512×384 mrt=3 tiles=0 draws=99  ds=f260/TLS ->   220.1 us`（无 LRZ！）；
+       4. `#01 SYSMEM 512×384 mrt=4 tiles=0 draws=295 ds=f260/TLS -> 5,832.7 us`（整帧 #1 最重 pass，无 LRZ！）；
+       5. `#00 SYSMEM 512×384 mrt=4 tiles=0 draws=61  ds=f260/TLS ->   716.8 us`（无 LRZ！）；
+       6. `#01 SYSMEM 512×384 mrt=3 tiles=0 draws=229 ds=f260/TL  -> 1,165.1 us`（无 LRZ！）。
+     - **源码实核根因（`emitter.cpp:2729, 2813, 2934, 4552, 5039` + `sysmem_3d.cpp:3657-3760`）**：`emit_sysmem_lrz_begin` **早已原生支持** `f260`（`D32S8` -> `DEPTH6_32`）及 `limits.lrz_tracker` 跨通道 `SYS+LRZ` 复用（且 `1741×1836` 阴影每帧已零错运行纯 `SYS+LRZ`）；唯独因为主深度预通道 `#01`（`mrt=0`, `512×384`, 仅 ~960 KiB）落入 **1-tile GMEM**（`plan.total_tiles == 1`），既不触发多 tile 早降级（要求 `total_tiles > 1`），又被 GMEM LRZ 门控（`total_tiles >= 2 && !hw_vsc_disabled(A740)`）跳过，并在 `emitter.cpp:4552` 主动调用 **`invalidate_lrz_va(ds.va)`**，导致随后全部 5 个共用 `f260` 的 `SYSMEM` G-buffer pass（共 `1,276` draw / **`11.60 ms/帧`**）全部 `lrz_tracker` 未命中、**零硬件 LRZ 裸奔**！
+     - **零 VSC 风险修复方向**：在 A740 早降级中增加 `a740_depth_prepass_lrz`——将 1-tile 纯深度预通道（`mrt=0`, `draws>=16`, `ds.load_action==CLEAR`, `ds.store_action==STORE`, `ds.pixel_format!=STENCIL8`, `lrz_tracker` 可用）路由至 **`SYSMEM` (`SYS+LRZ`)**（`768 KiB` 深度全驻 3 MiB CCU，零 HW-VSC），立即点亮预通道自身与后续全部 5 个 G-buffer pass（`11.60 ms/帧`）的跨通道硬件 LRZ 早剔除！
+- **下一步（直冲 `20+ Avg FPS`，距 `18.38` 仅差 `-4.4 ms/帧`）**：
+  1. **优先级 #1（零 VSC 风险、最高 ROI）**：实现 `a740_depth_prepass_lrz`（附 `NATIVE_METAL_DISABLE_A740_DEPTH_PREPASS_LRZ=1` 一键 A/B 开关）打通 `512×384` G-buffer `11.60 ms/帧` 的跨通道 `SYS+LRZ`（且可先用当前已开机 `cd88bo` 零重编实跑 `NATIVE_METAL_PREFER_SYSMEM_1X=1` + `P0-1` 立刻验证 `f260` 跨通道 `SYS+LRZ` 是否 100% 命中与省时！）；
+  2. **优先级 #2**：深入剖析 **`COMPUTE + CS_IND`（`30.77 ms/帧` = 整帧 `46.5%`）**（`536` barriers/帧的 compute 屏障冗余、`CS-TPG-SPEC` `8×8×1` 残留 `512 B` 私有内存溢出、`4828×1`/`128×96` 高耗时 shader）；
+  3. **优先级 #3**：为 `UniXNU-sheng` `ThermalPolicy.h` 自动旁路补 `bat_temp` 冷却期滞回保护（`>=38->36 °C`），避免快充后冷却回充诱发 LMh。当前本地提交均未 push。
 
 ### 0-cd88bm. Wave A–D（零 GX MMIO DCVS + RBBM Fault IRQ BootLog + `P3-3 mem_bcm` 热态降档 + A740 `v35` 禁用 `early_preamble` + 独立 Binning SDS / VSC Overflow Test + `P0-1` 100-Submit 全帧剖析 + `nm-a740-vsc-smoke` T1–T15）实机验证完成（2026-12-09 16:00；已 RAM 启动稳态 `cd88bm`，`T1..T15` HW-VSC 100% 逐像素 PASS 提速 `1.41×..3.33×`，2077 Run A 仍于 ~20 s 复位、A740 HW-VSC 继续严格锁定默认 OFF）
 
