@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-09 22:51
+更新时间：2026-12-09 23:25
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,22 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0-cd88br. 冲刺 `20+ Avg FPS` 深度诊断与 `pm4-a740` 三项优化已合入本地并通过主机全测——待插盘挂载 `/Volumes/UniXNUBuild` 打包仅 payload 镜像（2026-12-09 23:25；Not run on hardware）
+
+- **查重结论（开始开发前）**：核对 `UniXNU/NativeMetal`（含 PR `#71` / `#69` / `#62` / `#35` / `#13`）、`UniXNU/LLM-Docs`（`cc80d23`）及本地 `UniXNU/.cache/mesa-work/src/freedreno/vulkan/tu_clear_blit.cc`（`r2d_src_buffer_unaligned` L578-617 / `tu_copy_buffer_to_image` L2941-3051）与 `tu_cmd_buffer.cc`（L6050-6165）。上游 `NativeMetal` 尚未实现 A7XX `A6XX_TEX_IMG_BUFFER` 非对齐 `BLIT_B2T` 硬件 A2D / 线性 `16B/4B` 宽带化、SYSMEM A2D 清屏裁切至 `render_width×render_height` 或 `FastSync` 全着色器阶段（`VS/FS/CS`）L2 UCHE 一致性扩展；上述三项均严格参照已固定 Mesa Turnip A7XX 寄存器与刷新语义落地。
+- **`cd88bq` 实机深挖铁证（当前平板仍运行稳态 `cd88bq`，`UserSettings.json` 已恢复 `1524×1016` `cmp OK`）**：
+  1. **头号 GPU 热点：`BLIT_B2T 1920×1088 + 2× 960×544 fmt=f10 (R8Unorm) d/m=0` = `4.27 ms/帧`（占总 GPU 时间 `11.8%`，占全 `BLIT` 时间 `94%`！）**：实机 `P0-1`（`/tmp/nm_prof_cd88bq_p01.txt`）显示每帧游戏内 1080p YUV420p 视频上传（`3.13 MB/帧`）耗 `2,782 + 743 + 743 = 4,268 us`（仅 **`0.73 GB/s`**，比 A2D 慢 `50×+`）；实机补跑 `NATIVE_METAL_LOG_BLIT_STATS=1` 抓获确凿铁证：`B2T/T2B CP` 在基准切入 3D 场景时精确按 `+3 calls = +3.0 MiB/帧` 暴涨（15 s 内累计 `+247 MiB`、满跑 `303–447 MiB`），100% 证实其因 `buf_va` 未 64B 对齐落入单线程 SQE `CP_MEMCPY` + 全 L2 UCHE 清空！
+  2. **次号 GPU 热点：3 张阴影贴图每帧固定 `other = 0.26 ms × 3 = 0.78 ms/帧`**：`sub=#16671/#16672/#16673`（及下一帧 `#16709..#16711`）动态渲染尺寸各不相同（`1672×1810` / `1667×1812` / `1652×1794`），但位于 `prof_sys_start` 之前的 `emit_sysmem_render_pass_begin_mrt`（`sysmem_3d.cpp:992/1035/1114`）无视 `pl.render_width × pl.render_height`，固定按完整 `ds.width × ds.height` 清屏，导致全部 6 次 `other` 恒定 `0.26 ms`。
+  3. **屏障热点：`FastSync` 命中率仅 `19.1%`**：实机 `NATIVE_METAL_LOG_FAST_SYNC=1`（`barriers=300,000`）测得 `cs_buf_only=57,448`、`zero=41,883`、`noncs=200,126`；`ib_writer.cpp:1015` 仅匹配 `src_stages == NM_STAGE_COMPUTE`，导致 `VS/FS/CS` 混合或 `FRAGMENT -> COMPUTE` 的非 UBWC 纯着色器屏障在 CCU 干净时仍落入 `CACHE_FLUSH7 + CACHE_INVALIDATE7`（清空 2 MiB L2 UCHE）。
+  4. **CPU 复检确认已转 GPU 瓶颈**：实机 `sample`（`/tmp/cp2077_cd88bq_sample.txt`）显示 `NativeAdrenoMetalV2.submit` 仅 `18/90`（`20%` 忙碌），全进程 `NativeAdrenoMetal` 互斥等待仅 `21` 样本（CPU 已基本解除瓶颈，GPU 侧每省 `1 ms/帧` 直接兑现为帧率）。
+- **已合入本地的提交（零 AI 署名；未 push；未开 PR）**：
+  - **`NativeMetal`（`local/integration-20261202-2077 @ 972bed43b35dceb7d0c07235a7d973a36b4ef924`，叠加在 `2d9130b` 之上）**：
+    - **A7XX 非对齐/宽带化 `BLIT_B2T` 硬件 A2D（`emitter.cpp`）**：新增统一决策函数 `plan_b2t_t2b_a2d()`（`is_b2t_a2d_rec`、`is_cp_memcpy_blit_rec` 与发射分支共享，零分裂风险；开关 `NATIVE_METAL_DISABLE_B2T_UNALIGNED_A2D=1`，阈值 `NATIVE_METAL_B2T_UNALIGNED_A2D_MIN_BYTES` 默认 `4096`）。参照 Mesa Turnip `r2d_src_buffer_unaligned<A7XX>`，对 `>= 4 KiB` 线性 `B2T` 自动宽带化为 `16B`（`FMT6_32_32_32_32_UINT`）或 `4B`（`FMT6_32_UINT`）并启用 `TPL1_A2D_BLT_CNTL(.type = A6XX_TEX_IMG_BUFFER, .start_offset_texels = (buf_va & 63) / eff_bpp)` + `buf_va & ~63`；对非 4B 对齐线性及 `TILED_6_3`/`UBWC_4` 原生格式同样启用 `A6XX_TEX_IMG_BUFFER`；`< 4 KiB` 小拷贝继续走已合并的 `CP_MEMCPY`/`M2M` 零回退。更新 `[NM-BLIT]` 统计输出 `unaligned/wide` 计数与 MB。
+    - **SYSMEM A2D 清屏裁切（`sysmem_3d.cpp`）**：color / depth / stencil 清屏矩形与 scissor 裁切至 `min(att.w, pl.render_width) × min(att.h, pl.render_height)`（与 Metal `renderTargetWidth/Height`、GMEM tile 与 SYSMEM LRZ 一致；开关 `NATIVE_METAL_DISABLE_SYSMEM_CLEAR_CLIP=1`）。
+    - **`FastSync` 全着色器阶段 L2 UCHE 一致性（`ib_writer.cpp`）**：Fast Path A 由 `src_stages == NM_STAGE_COMPUTE` 放宽至 `src_stages != 0 && (src_stages & ~(COMPUTE|VERTEX|FRAGMENT)) == 0`（严格保留 `!dirty_ccu_or_blit`、`CP_MEM_WRITE == 0` 与非 UBWC 守卫，对应 Mesa `tu_cmd_buffer.cc:6074-6135`；开关 `NATIVE_METAL_DISABLE_SHADER_UCHE_FAST_SYNC=1`），并补齐 A740 `CACHE_FLUSH7` 的 `g_fs_d_uche_clean` 统计。
+    - **主机测试 ALL PASS（Not run on hardware）**：`verify_mesa_pin.py`（11/11）、`verify_schemas.py`（4/34）、`pm4_a740_test` ASan/UBSan `-Werror` **全 7 模式**（默认 / `DISABLE_B2T_UNALIGNED_A2D=1` / `DISABLE_SYSMEM_CLEAR_CLIP=1` / `DISABLE_SHADER_UCHE_FAST_SYNC=1` / `DISABLE_FAST_SYNC=1` / `DISABLE_BLIT_COALESCE=1` / `DISABLE_A740_3D_SYSMEM_1X=1`，含新增 `Track D cd88br` 1920×1088 16B / 960×544 4B / 1B 原生 / `TILED_6_3` B2T、2048→1672×1810 清屏裁切及 `FRAGMENT|COMPUTE -> COMPUTE` FastSync 含脏 CCU 安全不变量单测）、`cargo test -p backend-xnu-adreno`（21/21）、`cargo test -p metal-plan`（47/47）、`cargo check --release` 零新增警告。
+- **当前卡点（等待插盘）**：外置盘 `/Volumes/12873` 当前未接入本机（`disk7s1` `UniXNUBuild` 未挂载），暂无法构建仅 payload 启动镜像 `boot-v4-payload.bigwin-cd88br-b2ta2d-clipclear-shaderuche-on.img`。接入外置盘并 `hdiutil attach /Volumes/12873/UniXNU-build.sparsebundle` 后即可立即完成仅 payload 打包、离线审计并在获用户同意后 `fastboot boot` 上机实测冲击 `20+ Avg FPS`。
 
 ### 0-cd88bq. 冲刺 `20+ Avg FPS` 镜像 `cd88bq-lrz12-fastfence-on`（12 槽 LRZ 防 5 张阴影贴图驱逐 + `D32F/D32S8` 同 VA 深度视图 LRZ 别名 + `stat()` 移出 `d.inner` + `retired_fence` 零锁快路径）实机验证完成——Cyberpunk 2077 `1024×768` 再刷全历史纪录 **`19.15 Avg FPS`（`P99 90.39 ms` / `1% Low 9.11` / Slice 8 首破 `20.3`）**（2026-12-09 22:51；已 RAM 启动稳态 `cd88bq`）
 
