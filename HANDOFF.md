@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-09 01:18
+更新时间：2026-12-09 08:40
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,19 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0-cd88bj. `caihong` v206/v208 性能审计与 3 项可移植内核优化合入 `UniXNU-sheng`（2026-12-09 08:40；主机测试全通过，未重编镜像 / Not run on hardware）
+
+- **上游审计（`breezeczz/UniXNU-caihong @ defb82b0` v206 / `cc0a82ec` v208 & `NativeMetal` PR #70/#71）**：
+  - **已具备（无需重复合入）**：`NativeMetal` PR #70/#71 + `fca69623` BO-slab、2 MiB arena、4/8 MiB IB 池、`v34` `opt_undef_phi_cycles`、SYSMEM FastSync/CCU 屏障、`FramePacing` HUD；`UniXNU`/`UniXNU-sheng` 的 `arm64-ccidx-cache-info`、`arm64-pmap-remove-batch`、`arm64e-workloop-active-eventsource`、`native-ktrace-bg-policy`、SM8550 GPU LLCC v4.1、`gpu-dcvs` CPUSS 解耦、`cpufreq-game-knee`、`gold_shed` MT 自动释放、`gpu-preempt=1`、`gop-timed-present=1`。
+  - **硬件差异跳过（仅 A750 / SM8650）**：A750 HW-VSC & GMEM+VSC HW LRZ（A740 已实测 `UNSAFE`）、A750 Gen7.9.0 GMU IFPC/ACD/BCL/`HFI_VALUE_GMU_AB_VOTE`、SM8650 4 域 EPSS 与原生 16 KiB 页。
+- **已合入本地提交（零 AI 署名；未 push；未重编镜像；Not run on hardware）**：
+  - **`UniXNU-sheng`（`main @ 1e332aa`）**：6 文件 `+142/-14`（`package/{GpuDcvsPolicy.h,ThermalPolicy.h,CpuFreqProbe.cpp,ShengBattery.cpp}` + `package/tests/{gpu_dcvs_policy_host.cpp,thermal_policy_host.c}`）——
+    1. **GPU DCVS 温区下限上调**：`90..95 °C` 温区底限由 `L1 (220 MHz)` 放宽至 `L4 (401 MHz)`（`90.6 °C` 内维持 `L8 680 MHz`），`>= 95 °C` 硬温控仍降至 `L1`；
+    2. **游戏态 CPU `mem_bcm` 限档**：`gameKneeActive` 期间将 CPU `mem_bcm` 限制在 tier 1（`34.4 GB/s`），避免与 GPU GMU HFI 带宽投票叠加触发冗余 ACV perfmode；纯 CPU / CPU 饱和场景维持 tier 2（`68.8 GB/s`）；
+    3. **PMIC 自动高温充电旁路**：基于小米 `XM_PROP_SMART_CHG (0x70)`，AC 供电且 `SoC >= 85%` 且 `max(cpu, gpu) >= 75 °C` 时自动置 `80%` 恒定旁路（滞回退出 `<80%` 或 `<68 °C`），手动 `kern.unixnu_charge_limit` 始终优先，`battery-thermal-bypass=0` 可一键关闭（字符串放入 `SHENG_BAT_DC`）。
+- **主机验证结果（7/7 全通过；Not run on hardware）**：`check-gpu-dcvs-policy-host.py`、`check-thermal-policy-host.py`、`check-cpufreq-snapshot-host.py`（21/21）、`check-battery-host.py`（16,073 + 25）、`check-gpu-power-host.py`、`check-power-policy-host.py`（8,440 + 44）、`check-log-formats.py`（119/119）全部 PASS。
+- **下一步**：如需上机实测 `1e332aa`，再重编 XNU 内核与启动镜像并通过 `fastboot boot` RAM 启动验证。
 
 ### 0-cd88bi. `NativeMetal` 前台优先级 `2->1` + A740 `scheduledPresent=NO` 根治全屏抖动 + Phase B FairPlay 非阻塞队列与 GUID/`-1003` 修复 + 测试镜像 `cd88bi-fairplay-prio1-on` 实机验证 PASS（2026-12-09 01:18；已 RAM 启动，Music 正常、2077 零抖动）
 
