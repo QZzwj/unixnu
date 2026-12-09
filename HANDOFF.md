@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-09 12:58
+更新时间：2026-12-09 13:27
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,27 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0-cd88bl. A740 HW-VSC 静默硬复位三项 PM4-Only 根因修复（VS-Only Binning + Culled-Draw Early-Preamble 防护 + Epilogue/Fence 修复）+ 测试镜像 `cd88bl-a740-vscfix-on` 与单环伴随镜像离线审计 PASS（2026-12-09 13:27；Not run on hardware yet）
+
+- **A740 (`0x43050a01`, `a7xx_gen2`) HW-VSC 静默硬复位深度审计结论（对照 Mesa `85fda3b36405` 与 `Adreno740`/`GpuPowerProbe`）**：
+  1. **头号根因（`SP_PS_CNTL_0.EARLYPREAMBLE=1` + `BINNING_PASS` 绑定 FS SDS + 剔除绘制 A7xx 硬件缺陷）**：`air_to_nir_cabi.cpp` 仅对 A750 关闭 `has_early_preamble`，A740 编译出的 FS 携带 `EARLYPREAMBLE=1`；`emitter.cpp` 在 `BINNING_PASS`（`CP_SET_MODE=1`）仍绑定 VS+FS 合并 SDS 并开启 `SP_PS_CONFIG.enabled=true`（而 FS bindless slot 1/常量均跳过），且在 `USE_VISIBILITY` 剔除绘制时撞上 Mesa `tu_cmd_buffer.cc:2307-2324` 记录的 A7xx 硬件 bug（跳过的绘制仍可能执行上一绘制的 FS early preamble）；
+  2. **并列根因（`emit_gmem_pass_epilogue` 状态残留 + L1 `SKIP_SAVE_RESTORE` 缺 `BIN_PREAMBLE`）**：`emit_gmem_pass_epilogue` 退出时留下 `CP_SET_VISIBILITY_OVERRIDE=0` 与 `RM6_BIN_RENDER_END`（未恢复 `1` 与 `RM6_DIRECT_RENDER`），且双环 `gpu-preempt=1` 下 `priority=2/3` 仍可触发缺 `BIN_PREAMBLE` 的 L1 抢占；
+  3. **可证 bug（`BINNING_PASS` 内部 `WAIT_FENCE` 发 `CACHE_INVALIDATE7`）**：`emitter.cpp:1921` 在 `VSC_BINNING_START..END` 内无 `CACHE_CLEAN` 直接 `CACHE_INVALIDATE7`，丢弃 UCHE 中尚未落盘的 VSC 可见性流数据；同时查明 `gpuIrq()`/`hangCheck()` 同步 `gpuRd()` 在 GX AHB/NOC 锁死时挂起 CPU 致 ~4.6 s 后硬件看门狗静默复位。
+- **已合入本地的修复提交（零 AI 署名；未 push；未开 PR；`@verifier` 复核全通过；Not run on hardware yet）**：
+  - **`NativeMetal`（`local/integration-20261202-2077 @ 71328d6bc241b665f652c18cce768cdb1d10ef47`）**：5 文件 `+966/-13`（`cpp/pm4-a740/{include/pm4_a740/ib_writer.hpp,src/{gmem_a740,sysmem_3d,emitter}.cpp,tests/pm4_a740_test.cpp}`，`cpp/air-to-nir/` 零改动，完整保留 308/308 `v34` `.nmir3` 种子；**`hw_vsc_disabled(A740)` 继续保持默认 `true` 直至实机验证通过**）——
+    1. **Fix #1（VS-Only `BINNING_PASS` + Culled-Draw Early-Preamble 防护）**：`emit_gmem_binning_pass_begin` 清零 `SP_PS_CNTL_0`/`SP_PS_CONFIG`/`SP_PS_CONST_CONFIG`；新增 `emit_render_pipeline_state_binning_vs_only()` 仅发 VS/VPC/PC/VFD/GRAS/LRZ 状态（零 FS/SDS）；`emit_gmem_binning_pass_end`、`emit_gmem_tile_begin` 及 VSC GMEM tile 回放每次 `CP_SET_DRAW_STATE(group=0)` 前均内联写 `SP_PS_CNTL_0=0`（剔除绘制安全关闭 early preamble，可见绘制照常从延迟 SDS 加载真实 `SP_PS_CNTL_0`）；
+    2. **Fix #2（`emit_gmem_pass_epilogue`）**：末尾恢复 `CP_SET_VISIBILITY_OVERRIDE(1)` 与 `CP_SET_MARKER(RM6_DIRECT_RENDER, USES_GMEM=0)`；
+    3. **Fix #3（`BINNING_PASS` 栅栏跳过）**：`pstate.binning_only` 时跳过 `NM_CMD_WAIT_FENCE`/`SIGNAL_FENCE`（杜绝 `VSC_BINNING_START..END` 内 `CACHE_INVALIDATE7`）。
+  - **`UniXNU`（`main @ a5b2db21cd543b899e81880e5a39d323a4bf37f1`）** 与 **`UniXNU-sheng`（`main @ 04650b479a8715a277a13fd6b48efd5400a572f6`）**：零变动，直接复用 `cd88bk` 已验证 XNU 内核。
+- **主机验证结果（`@verifier` 独立复核全通过；Not run on hardware yet）**：`verify_mesa_pin.py`（11/11）、`verify_schemas.py`（4/34）、`cargo test -p backend-xnu-adreno -p metal-plan --lib`（21+47=68/68）、`pm4_a740_test`（ASan/UBSan `-Werror`，FastSync ON/OFF，含新增 `test_vsc_binning_vs_only_earlypreamble_epilogue_and_fence`）、`arm64e -fno-exceptions -fno-rtti -Werror` 0 禁用 stub 全部 **PASS**。
+- **仅更新 payload 的测试启动镜像 `cd88bl-a740-vscfix-on`（及伴随单环测试镜像）离线审计 ALL PASS（2026-12-09 13:26；Not run on hardware yet）**：
+  - **主启动镜像（默认 `gpu-preempt=1`，`awdl-on.args`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bl-a740-vscfix-on.img`（`210,907,136` B，SHA-256 **`f25258cc22226d2c4688ee06af3980cb9956b5ae13f7e1d7654356664114f9db`**，`v4`，UEFI kernel `1,185,465` B SHA-256 `e8c690a19beefe64a09f11e636be65fcdf4b59122b2f8472f5c70c00cdf1a1dc`，`signature 0`）；载荷 `payload.cd88bl-a740-vscfix-on.img`（`209,715,200` B，SHA-256 **`d3f465a14b402fa8f0035adc3e464e0a0982067b3c76de7bcc061feb4289f35a`**；只读基线 `payload.cd88bl-a740-vscfix-on-base.img` SHA-256 `80a4a93a766c2018bdfdacab02b18202c54f1be53a92a0556e8d15f7003eb7e5`）；
+  - **单环伴随测试镜像（仅 ramdisk `unixnu.toml` 追加 `+gpu-preempt=0`，行长 `913 B <= 994 B`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bl-a740-vscfix-preempt0.img`（`210,907,136` B，SHA-256 **`7c0288c9e62f7b7318f3774624ddd3eec0b661b150e7354abbb8234f1c334306`**；载荷 `payload.cd88bl-a740-vscfix-preempt0.img` SHA-256 `c673eebb550f305da28c5db7b0853b55f16420f5b75ddb0a955451a92e9d33b0`；`bootimg-contents.py` PASS）；
+  - **XNU 内核（直接复用 `cd88bk`，未重编）**：`143,949,824` B，未封签 SHA-256 `ac41705fa61d73d3b7b72e540055b99dbf4cc187844804128d3b94d08d9312fd`，载荷内封签后 SHA-256 `79731b32040398a1a5a6beff105a00e2867f0f8274b7c2ab112f7f9ddce63ee6`（与 `cd88bk` 逐字节一致）；`com.apple.kernel` 非代码 `__TEXT` = `1,930,638` B（`0x1d758e`），余量 **`+14,962 B`**；
+  - **构建日志与溯源**：`UniXNU/out/build-logs/cd88bl-a740-vscfix-on-payload-build.log`（`exit=0`）；`UniXNU/out/provenance/cd88bl-a740-vscfix-on{,-images}.json`；
+  - **离线审计 ALL PASS**：`bootimg-contents.py` PASS；主镜像 `unixnu.toml`（`theme="oc-like"`，`890 B / 899 B <= 994 B`）与 `scripts/baselines/awdl-on.args` 逐字节一致；`kernel.macho.trustcache` `valid_like_the_loader` PASS（`451,820` B，SHA-256 `faa8dc352e0c3a20f009c97b4c25833f9cff5f764c18d01437b1a36c9c28b0ab`，`[18568, 144, 87, 22]`，18,818 唯一升序 hash）；`NGPUADD2`（`412` 项，`17,709,304` B，SHA-256 `fab5459fd8fc78ed97afd89c44b7b2f55bd1219c431c515f029bc1348a844ae9`）与 `cd88bk` 逐项对比 **`409` 项逐字节未变（含 308/308 `v34` `.nmir3` 种子与 `libunixnu_music_bridge.dylib` `b65faf62…`）**，仅变更 `NativeAdrenoMetal.bundle` 3 文件；**22/22 Mach-O** `codesign --verify --strict` PASS 且命中 `trustcache`（`missing=0`）；新 `NativeAdrenoMetal` `driver_rev=71328d6bc241`、`cdhash=253ec74df41c74418dc01f93a87d04c245bc8043`、`signed_executable_sha256=31464eef53b464af91ad9b156194390daeb81cfd06c226c71162766257ed0cd0`（与 `bundle-receipt.json` 一致，0 禁用 stub）；OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载。
+- **下一步**：待用户明确同意后，优先用单环伴随镜像 `boot-v4-payload.bigwin-cd88bl-a740-vscfix-preempt0.img` 或主镜像 `boot-v4-payload.bigwin-cd88bl-a740-vscfix-on.img` RAM 启动验证 `NATIVE_METAL_DISABLE_HW_VSC=0`（分别配合 `DISABLE_GMEM_LRZ=1` 与 `=0`）是否彻底根除 A740 静默硬复位并测得完整 2077 `1024×768` FPS 收益，同时可推进 Wave 3（`mem_bcm` `tier=2` 修复、`P2-2` + A740 `has_early_preamble=false`、`record-build-provenance.py:159` 修复与 Widevine EME 归档）。当前本地提交均未 push。
 
 ### 0-cd88bk. Wave 1 `P3-2` 防 LMh 软顶 + `946d6db` `>=60% / 80→70 °C` 旁路 + Wave 2 `H2` VSC BO 加固 + `P2-1` 可选 `a740_gmem_clear_ubwc` + 测试镜像 `cd88bk-antilmh-vscprep-on` 实机验证 PASS（2026-12-09 12:58；已 RAM 启动，2077 创 `17.71 FPS` 新纪录、A740 HW-VSC 锁定默认关闭）
 
