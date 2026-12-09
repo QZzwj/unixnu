@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-09 10:37
+更新时间：2026-12-09 12:58
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,23 +14,23 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88bk. Wave 1 `P3-2` 防 LMh 软顶 + `946d6db` `>=60% / 80→70 °C` 旁路 + Wave 2 `H2` VSC BO 加固 + `P2-1` 可选 `a740_gmem_clear_ubwc` + 测试镜像 `cd88bk-antilmh-vscprep-on` 离线审计 PASS（2026-12-09 10:37；Not run on hardware yet）
+### 0-cd88bk. Wave 1 `P3-2` 防 LMh 软顶 + `946d6db` `>=60% / 80→70 °C` 旁路 + Wave 2 `H2` VSC BO 加固 + `P2-1` 可选 `a740_gmem_clear_ubwc` + 测试镜像 `cd88bk-antilmh-vscprep-on` 实机验证 PASS（2026-12-09 12:58；已 RAM 启动，2077 创 `17.71 FPS` 新纪录、A740 HW-VSC 锁定默认关闭）
 
 - **上游与架构只读审计结论（2026-12-09，对接 [`2026-12-09-sheng-a740-aaa-20fps-perf-design.md`](docs/superpowers/specs/2026-12-09-sheng-a740-aaa-20fps-perf-design.md)）**：
   1. **`UniXNU` PR `#348`（`MERGED @ 5ab47f07b714`）核对**：13/13 份 XNU 补丁已全部存在并编入本机 `xnu-patches.list`（0 缺失；本机 `xnuconfig-macos-idle-compressor.patch` 更优，保留 12 GiB 50% 零 swap 上限）。
   2. **Provenance `Adreno740` SHA 偏差根因（`3f458383` vs `2e7fcc3`）**：`UniXNU/local-tools/record-build-provenance.py:159` 顶层 `components` 静态读取 `components.toml` 固定 revision，而 `repositories.core.submodules` 已正确记录实际子模块 `2e7fcc3`。
   3. **Mesa `85fda3b36405` A740 (`a7xx_gen2`) 可行性核实**：① 5 项 HW-VSC 核查确认 4-dw `CP_SET_BIN_DATA5_OFFSET`、`CP_SET_PSEUDO_REG`、`REG_A7XX_VSC_UNKNOWN_0D08`、`binning_only` FS 状态与 `0x26` LRZ flush 均洁净，同时修补 2 处真实 `vsc_bo` 缺陷（见下）；② `P2-2` (`load_shader_consts_via_preamble`) 在 A740 仅可作为后续独立开关实验且须同步关闭 `has_early_preamble`；③ `P2-4` (`has_alias_rt`) 为 `a7xx_gen3` (A750) 专属指令，A740 不可用。
   4. **Wave 3 `P3-3`（`mem_bcm` 中间档）评估延后**：`thermal_level >= 1` 与 `gameKneeActive` 已将 CPU `mem_bcm` 钳在 Tier 1（`34.4 GB/s`），待 Wave 0 实机复核 `kern.unixnu_cpufreq` `mem_bcm` 实时投票后再定。
-- **已合入本地的修复提交（零 AI 署名；未 push；未开 PR；`@verifier` 复核全通过；Not run on hardware yet）**：
+- **已合入本地的修复提交（零 AI 署名；未 push；未开 PR；`@verifier` 复核全通过）**：
   - **`UniXNU-sheng`（`main @ 04650b479a8715a277a13fd6b48efd5400a572f6`）**：含 `946d6db`（PMIC 自动高温充电旁路门槛优化为 `SoC >= 60%` / `80→70 °C` 滞回）与新增 Wave 1 `P3-2`（4 文件 `+156/-14`，`package/{ThermalPolicy.h,CpuFreqProbe.cpp}` + 主机测试，非代码 `__TEXT` 增量 **`0 B`**）——新增与 `gameKneeActive` 解耦的 `sheng_anti_lmh_cap_khz()`，在 `renderFraming && gpu_busy_pm >= 500 && pHotMc >= 86 °C` 时启用 3 阶平滑 `VDD_APC1` 软顶（`d2`: `2515.2 / 2323.2 / 2092.8 MHz`，`d1`: `2188.8 / 2054.4 / 1920.0 MHz` 对应 `86 / 90 / 94 °C`，同步阻断 `d>0` turbo 并设 `thermalUrgent`），不触碰纯 CPU、1T Minecraft、桌面突发、`HID_FULL`、LPM、熄屏与 `d0`，支持 `cpufreq-anti-lmh=0` 回退（`CF_RO_CONST`）。
   - **`NativeMetal`（`local/integration-20261202-2077 @ 5dc45a85a3cd452a417172aef4f7eda2b8874626`）**：7 文件 `+629/-37`（`cpp/pm4-a740/` + `rust/native-metal-v2-ffi/src/lib.rs`，`cpp/air-to-nir/` 零改动，复用 `v34` 308 种子）——
     - **Wave 2 `H2` VSC BO 加固**：新增 `VscCommitPin` RAII 守卫与 `pending_vsc_bo_frees` 延迟释放队列（根治 `as_gen` 切换时提前 `free_bo` 风险），并新增可选 `NATIVE_METAL_VSC_BO_MB`（`8..64 MiB`，默认 `8 MiB` 逐位一致，按比例缩放 prim/draw pitch）供零重编 Wave 2 Exp 2B 排查；**A740 HW-VSC 与 GMEM+VSC HW LRZ 继续默认严格关闭**；
     - **Wave 1 `P2-1` 可选 `a740_gmem_clear_ubwc`**：新增 `NATIVE_METAL_ENABLE_A740_GMEM_CLEAR_UBWC=1`（默认 `0` 关闭，Wave 0 默认路由逐位一致），覆盖 A740 Clear+Store UBWC4/TILED6_3 且无存储 LINEAR 颜色目标的 `(tiles <= 4 || draws <= 8)` pass 供零重编 Wave 1 A/B。
   - **`UniXNU`（`main @ a5b2db21cd543b899e81880e5a39d323a4bf37f1`）**：零变动（完整保留 `cd88bi` Phase B FairPlay + Widevine EME 回退）。
-- **主机验证结果（`@verifier` 独立复核全通过；Not run on hardware yet）**：
+- **主机验证结果（`@verifier` 独立复核全通过）**：
   - `UniXNU-sheng`：全部 7 套主机 ASan/UBSan 套件 PASS（`check-gpu-dcvs-policy-host.py`、`check-thermal-policy-host.py`、`check-cpufreq-snapshot-host.py` 21/21 含 `game-knee-policy: 230`、`check-battery-host.py` 16,073+25、`check-gpu-power-host.py`、`check-power-policy-host.py` 8,440+44、`check-log-formats.py` 119/119）；
   - `NativeMetal`：`verify_mesa_pin.py`（11/11）、`verify_schemas.py`（4/34）、`backend-xnu-adreno + metal-plan`（21+47=68/68）、`native-metal-v2-ffi --features host-mock`（34 PASS 含新 `test_vsc_bo_commit_pin_deferred_free_and_size_override`，3 项为既有 PR #69/#70 漂移）、`pm4_a740_test`（ASan/UBSan `-Werror`，FastSync ON/OFF 含新增 `2b`/`2c`）、`run_objc_tests.py` 5/5 定向套件及 arm64e `-fno-exceptions` 0 禁用 stub 全部 **PASS**。
-- **测试启动镜像 `cd88bk-antilmh-vscprep-on` 已完整重编内核与载荷并通过全量离线审计（2026-12-09 10:36；Not run on hardware yet）**：
+- **测试启动镜像 `cd88bk-antilmh-vscprep-on` 已完整重编内核与载荷并通过全量离线审计（2026-12-09 10:36；已 RAM 启动并完成 Wave 0/1/2 实机实测）**：
   - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bk-antilmh-vscprep-on.img`（`210,907,136` B，SHA-256 **`a3f374305236aee19f6a28743d56c60cec014e567f15e47f3dcc0e9504698ef5`**，`v4`，UEFI kernel `1,185,465` B SHA-256 `e8c690a19beefe64a09f11e636be65fcdf4b59122b2f8472f5c70c00cdf1a1dc`，`signature 0`）；
   - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88bk-antilmh-vscprep-on.img`（`209,715,200` B，SHA-256 **`65a004fd11ce56726de566584103c401099d6e0e82631e109b9c00323634dc38`**；只读基线 `payload.cd88bk-antilmh-vscprep-on-base.img` SHA-256 `ec7cbb23423e068322bc0b04357c7746ccde9c158e7ed775a59fb084527381f7`）；
   - **XNU 内核（完整重编）**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/kernel/kernel.macho`（`143,949,824` B，未封签 SHA-256 `ac41705fa61d73d3b7b72e540055b99dbf4cc187844804128d3b94d08d9312fd`，载荷内封签后 SHA-256 `79731b32040398a1a5a6beff105a00e2867f0f8274b7c2ab112f7f9ddce63ee6`）；`com.apple.kernel` 非代码 `__TEXT` = `1,930,638` B（`0x1d758e`），余量 **`+14,962 B`**（较 `cd88bj` **0 B 增量**）；已核验新编 `CpuFreqProbe.o`（`349,968` B）/`GpuPowerProbe.o`（`717,536` B）/`ShengBattery.o`（`401,456` B）/`BootWatchdogPolicy.o`（`82,000` B）及封签内外 12 项关键二进制字符串（`cpufreq-anti-lmh`、`battery-thermal-bypass`、`gop-timed-present=1`、`gpu-llcc`、`gpu-dcvs-cpuss-cap`、`cpufreq-game-knee`、`[gpu llcc]`、`gpu-dcvs-hid-boost`、`cpufreq-d0-hid-boost`、`locationd-state-fix`、`OS_ACTIVITY_MODE=off`、`/usr/libexec/locationd`）全部就位；
@@ -43,7 +43,22 @@
       - `NativeAdrenoMetal`：`driver_rev=5dc45a85a3cd`、`cdhash=91dcaa3114bfe2acfc5aaf2bf9a09d21c23eec13`、`signed_executable_sha256=793052fb13ec310ab1bf5d63e20af79d97c136a34283abefe1a0340c26dedc24`（与 `bundle-receipt.json` 严格一致，`objc_sync_imports=0`、`objc_msgsend_stubs=0`、`cxx_objc_personality_imports=0`）；
       - `308/308` `v34` `.nmir3` 种子（`air_cache_tar_sha256=771cd7c743fc969756cc9919236ccf8a02d6018b49b34aaa64ab7b07a801ff10`，头校验 `magic=0x43414d4e`、`fmt=11`、`cabi=5`、`chip=0x43050a01`）、`libunixnu_music_bridge.dylib`（`b65faf62…`）、`ShengAudio.driver`（`e1aadd7a…`）、`unixnu-corefp-helper`（`7efdb999…`）、`sheng-session-restorer`（`203d1df3…`）、`org.unixnu.icon-cache.generation.plist` 均与 `cd88bj` 逐字节一致；
     - OS DMG `/tmp/unixnu-os-26C5035r` 已干净卸载（`mount | grep -i unixnu-os` 为空）。
-- **下一步**：待用户确认平板处于 fastboot 并明确同意后，先查 `slot-retry-count:a`（若 `<= 4` 补 `fastboot set_active a`，绝不触碰槽位 b），再执行 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88bk-antilmh-vscprep-on.img` 上机验证 Wave 0 + Wave 1：① 跑 `1024×768` 2077 净基线验证 `946d6db` `>=60% / 80→70 °C` 自动旁路与 `P3-2` 平滑防 LMh 软顶收益，并采 `touch /tmp/nm_prof_trigger_<pid>` 逐 pass 剖析与 `mem_bcm` 实时投票；② 零重编 A/B 测试 `NATIVE_METAL_ENABLE_A740_GMEM_CLEAR_UBWC=1` 与 Wave 2 `NATIVE_METAL_DISABLE_HW_VSC=0` + `NATIVE_METAL_VSC_BO_MB=16`。
+- **实机验证结果（2026-12-09，`fastboot boot` RAM 启动 `cd88bk-antilmh-vscprep-on`，`product=sheng`、`current-slot=a`、`slot-retry-count:a=6`；零刷写）**：
+  1. **Run 1 净基线创 `sheng` 历史新高 `17.71 Avg FPS`（Cyberpunk 2077 `1024×768`, `Custom/Low`, `FSR2 Performance`, `Fullscreen`, 热 `v34`, `benchmark_2026-12-08_18-53-21`）**：
+     - **`Avg 17.71 FPS`**（`+67.5%` vs `cd85` `10.57`、`+0.9%` vs `cd88bh` `17.55`、`+6.5%` vs `cd88bi` `16.63`）、**`Min/Max 11.33 / 28.38`**、**`P50/P95/P99 53.80 / 88.27 / 118.06 ms`**、`1% Low 6.81`（P99 瞬时 `8.47`）/ `Max Spike 249.72 ms`、`1,212` 帧 / `68.43 s`，8 切片等时 `[15.8, 15.8, 21.5, 23.8, 21.7, 13.4, 11.7, 18.1]`（Slice 8 新高 `18.1`）；
+     - **`gpu_busy 82.6%` 均值 / `87%` 中位 / `93%` 峰值**，GPU `L8 (680 MHz)` **`14/15`**（`tcap +30`, `cool=0`），`gold_shed=0 (0xff)` `15/15`，`[mfb e1] r0/r1 = +3,995/0`（**100% Ring 0**，零全屏抖动），`[gpu llcc] fail=0:0x0:0x0`，全程 **`0` GPU 挂起、`0` SMMU 错、`0` `nmv2-err`**。
+  2. **`946d6db` `>=60% / 80→70 °C` PMIC 自动高温充电旁路端到端实机 PASS**：全部测试均按预期触发 `sheng battery: smart_chg nav 60% rb=0x2`（`fcc=0`, `auth=253c1f10`），并在 3 次退游降温至 `<70 °C` 时干净关闭 `sheng battery: smart_chg off 0% rb=0x0`（`fcc=2000`, `auth=1f00`），**70–75 °C 桌面零短弹**。
+  3. **`P3-2` 平滑防 LMh 软顶实机判定**：在 Run 1（机身 `bat 34.1 °C`）显著生效——将投票稳定在 `d1=1920/2054`、`d2=2092/2227 MHz`，`d2` **0 次跌破 `1500 MHz`**（min `1593` / med `2092`），`d1` **0 次 `940 MHz` 悬崖**；但在连续热浸后的 Run 3–4（机身 `bat 36.7–37.7 °C`）硬件 LMh 仍会压低至 `1920/2092` 以下（`d1` 8–9/17 拍落至 `940–1171`、`d2` 2/17 拍落至 `1248–1363`）。
+  4. **Wave 1 `P2-1` 与 `P2-3` 零重编 A/B 结论（均未达 `>=3%` 保留线）**：
+     - Run 3（`P2-1`: `NATIVE_METAL_ENABLE_A740_GMEM_CLEAR_UBWC=1`，热机 `bat 36.7 °C`）：`16.07 FPS`（`10.21/25.39`, `P99 127.22 ms`），GMEM 占比仅 `+0.20 pp`（`57.85% -> 58.05%`），连前期 Slice 1–2 亦弱于 Run 1（`15.4–15.5` vs `15.8`）→ **保持默认 OFF**；
+     - Run 4（`P2-3`: `NATIVE_METAL_DISABLE_SHARED_RT_UBWC=0`，热机匹配 `bat 37.7 °C` / `t_gpu=89.6 °C`）：`16.11 FPS`（较热机匹配 Run 3 仅 `+0.04 FPS / +0.25%`），且 P99（`131.41` vs `127.22 ms`）、1% Low（`6.69` vs `7.10`）与 GMEM 占比（`-1.72 pp`）均变差 → **按 `<3%` 门槛放弃**。
+  5. **Wave 0 `P0-1` 逐 Pass 剖析与 `P3-3` `mem_bcm` 实时发现**：
+     - Run 2 采得 3 次辅助 submit（`0.07–1.78 ms`，GMEM 65.7% / Compute 21.6% / Other 12.7%），检出 `GMEM 1024×1024 mrt=3 tiles=4 draws=1 c0=f30/LINLS ds=f250/TLS fs=24/0i84 W64`（`1.14 ms`）LINEAR Load+Store 热点；因 2077 每帧 ~80 submit，单次 `nm_prof_trigger_<pid>` 未采到重型 SYSMEM/G-buffer 主 submit（若需全帧剖析需扩展连续 N submit 采样）；
+     - **`P3-3` 关键实证**：`mem_bcm` 在全部 **49/49** 活跃 3D 采样拍（以及 Exp 1A/2B 中 `thermal_level=2` 时）始终停留在 **`tier=2`（`mc0=16381 sh0=16381 acv=8`, `68.8 GB/s + ACV=8`）**，并未如预期在 `thermal_level >= 1` 时回落 Tier 1。
+  6. **Wave 2 A740 HW-VSC 二分实测均触发零 panic 静默硬复位（A740 默认保持严格锁定 OFF）**：
+     - **Exp 1A**（`NATIVE_METAL_DISABLE_HW_VSC=0 NATIVE_METAL_DISABLE_GMEM_LRZ=1`, 8 MiB `vsc_bo`, 100% Ring 0 + `H2` `VscCommitPin`）：持续跑完 `+75,085` 次 GPU submit（~35–40 s 3D / `+745` 帧）后于进入高几何人群广场切片（`t=75–80 s`）静默硬复位；解码 `kern.unixnu_prev_log`（`4,395,008` B `SHPREV01`）确认 **0 panic / 0 watchdog / 0 GPU hang / 0 SMMU fault / 0 overtemp**（最后日志 `[1884.555079]`）；
+     - **Exp 2B**（`NATIVE_METAL_VSC_BO_MB=32` 32 MiB `vsc_bo`）：进入 3D 约 ~15 s（`t=145–150 s`）再次发生同类静默硬复位（存在 session-restorer 自动重开原 `PID=886` 伴随运行的混杂因素，双进程 `bo` 达 `4,874 MiB` / `swap 1,925 MiB`、`refused=0`）；综合 3 次 A740 HW-VSC 复位 vs 8+ 次非 VSC 零复位，指向 A740 (`a7xx_gen2`) 硬件级 VSC binning 缺陷，**A740 HW-VSC 维持默认严格关闭**；随后已干净 RAM 重启回稳态 `cd88bk-antilmh-vscprep-on`（`slot a`, `retry-count=6`）并安排恢复 `UserSettings.json.bak-w2`。
+- **下一步**：① 可选低风险单进程 `Exp 1B`（`gpu-preempt=0` 隔离多环抢占）或直接转入 Wave 3 高收益稳态项：修复 `mem_bcm` 在 `thermal_level >= 1` 仍停 `tier=2` 的热预算漏洞、评估 `P2-2`（`load_shader_consts_via_preamble` 独立开关 + 强制 A740 `has_early_preamble=false`）、修补 `UniXNU/local-tools/record-build-provenance.py:159` 读取实检出 `Adreno740` 子模块 SHA；② 待纯 Phase B FairPlay 稳态进一步收口后按计划归档/移除 Widevine EME 回退。当前本地提交均未 push。
 
 ### 0-cd88bj. `caihong` v206/v208 性能审计与 3 项可移植内核优化合入 `UniXNU-sheng` + 测试镜像 `cd88bj-caihong-perf-on` 实机旁路 A/B PASS（`+14.0%` FPS）+ 自动旁路门槛优化至 `>=60% / 80→70 °C`（2026-12-09 09:44）
 
@@ -85,7 +100,7 @@
     - 提取 `nm_v2_default_gpu_priorities()` 统一修复全部 3 处 ObjC 默认优先级 `2u -> 1u`（合成器 `(0, 0)`、非合成器客户端 `(1, 3)`：`1 = MTLGPUPriorityNormal` 在 `gpu-preempt=1` 下真正共享 Ring 0 FIFO，同时保留 `gpu-preempt=2` 回退与后台 `bg=3` Ring 1 隔离）；
     - `nm_v2_scheduled_present_enabled(chipId)` 在双环 Adreno 740 默认恢复 `NO`（单环 A750 保持 `YES`，保留 `NATIVE_METAL_SCHEDULED_PRESENT=1` 零重编 A/B 开关），彻底消除跨环抢占全屏抖动；A740 HW-VSC 与 GMEM+VSC HW LRZ 继续默认严格关闭。
   - **`UniXNU-sheng`（`main @ 65124059257cb9a7f3f041fdabace8390ef76267`）**：零变动，直接复用已验证 `cd88bh` XNU 内核。
-- **主机验证结果（`@verifier` 独立复核全通过；Not run on hardware yet）**：
+- **主机验证结果（`@verifier` 独立复核全通过）**：
   - `UniXNU`：`test_music_bridge.py` + `test_corefp_helper.py` + `test_ids_compat.py` + `test_macos27_fairplay.py` **17/17 OK**（ASan/UBSan + arm64e 4K 打包，含新增 `paused_renderer_no_deadlock` / `per_track_1003_retry_with_guid` / `bg_pump_error_no_spam`），`test-runtime-inputs.py` **7/7 OK**；
   - `NativeMetal`：`verify_mesa_pin.py`（11/11）、`verify_schemas.py`（4/34）、`pm4_a740_test`（ASan/UBSan `-Werror`，FastSync ON/OFF）、`run_objc_tests.py` 8/8 定向套件（含更新后的 `test_a740_scheduled_present_and_ios_feature_sets`）及 arm64e `-fno-exceptions -fno-objc-exceptions` 0 禁用 stub 全部 **PASS**。
 - **仅更新 payload 的测试启动镜像 `cd88bi-fairplay-prio1-on` 构建与全量离线审计 ALL PASS（2026-12-08 23:44；Not run on hardware yet）**：
@@ -129,7 +144,7 @@
     - **A740 默认启用 `scheduledPresent = YES`**（`NativeAdrenoMetalV2.mm`）：配合 `gpu-preempt=1` 消除帧间 present 气泡与 CEF 弹窗首帧延迟，保留 `NATIVE_METAL_SCHEDULED_PRESENT=0` / `POST_COMPLETE_PRESENT=1` / `PRESENT_CPU_SYNC=1` 三重回退及延迟 present 严格 FIFO；
     - **Mesa `85fda3b36405` Turnip SYSMEM CCU 边界修复**（`cpp/pm4-a740/{include/pm4_a740/ib_writer.hpp,src/{ib_writer,sysmem_3d}.cpp}`）：新增 A2D 清色前 `emit_a740_sysmem_pre_color_clear_sync()`（干净时 0 事件）及多 MRT/分层 SYSMEM 后的 Fast Path B 保护（单 MRT layer-0 仍保持 WFI-only）；
     - **macOS `supportsFeatureSet:` iOS 门控**（`NativeAdrenoMetalV2.mm`）：macOS 默认返回 `NO`（`NATIVE_METAL_DISABLE_IOS_FEATURE_SETS=0` 可 opt-in，`supportsASTCTextureCompression` 保持独立）；A740 HW-VSC 与 GMEM+VSC HW LRZ 继续严格默认关闭。
-- **主机验证结果（`@verifier` 独立复核全通过；Not run on hardware yet）**：
+- **主机验证结果（`@verifier` 独立复核全通过）**：
   - `UniXNU`：`test_music_bridge.py` + `test_corefp_helper.py` + `test_ids_compat.py` + `test_macos27_fairplay.py` **17/17 OK**（ASan/UBSan + arm64e 打包），`test_music_sidecar.py` **6/6 OK**，`test-runtime-inputs.py` **7/7 OK**；
   - `UniXNU-sheng`：全部 12 套主机 ASan/UBSan 套件 PASS（含 `check-cpufreq-snapshot-host.py` 21/21、`check-gpu-power-host.py` 含 `gpu-preempt=1`/`gop-timed-present=1`/`gpu_llcc_host`、`check-thermal-policy-host.py`、`check-gpu-dcvs-policy-host.py`、`check-log-formats.py` 119/119）；
   - `NativeMetal`：`verify_mesa_pin.py`（11/11）、`verify_schemas.py`（4/34）、`backend-xnu-adreno + metal-plan`（21+47=68/68）、`pm4_a740_test`（ASan/UBSan `-Werror`，FastSync ON/OFF 含新增 `1o`–`1r`）、`run_objc_tests.py`（8/8 含 `test_a740_scheduled_present_and_ios_feature_sets`）及 arm64e `-fno-exceptions` 0 禁用 stub 全部 **PASS**。
@@ -167,7 +182,7 @@
     - **GPU DCVS 与 CPUSS `thermal_level <= 2` 解耦**（`package/{GpuDcvsPolicy.h,GpuPowerProbe.cpp}`）：解除 CPUSS 温控对 Adreno 740 `max_level` 与耦合 GMU HFI DDR IB 投票的限制，改由 GPU 自身 `90.5..95 °C` 曲线保护，保留 `thermal_level >= 3`（`TRAPPING->L2`/`SLEEPING->L1`）安全钳制与 `gpu-dcvs-cpuss-cap=1` 回退；
     - **SM8550 GPU LLCC v4.1 系统缓存**（`package/{GpuLlcc.h,GpuPowerProbe.cpp,BootDiagExport.c}`、`scripts/build-gop-legacy-display-27.py`）：按 mainline Linux v7.0.14 核验 4 banks `0x25000000` / 广播 `0x25800000` 与 `0x0401xxxx` 版本校验，激活 `SCID 9`（`LLCC_GPU`, 3,096 KiB）与 `SCID 11`（`LLCC_GPUHTW`, 512 KiB）并写 `GBIF_SCACHE_CNTL0/1`（`0x3c01=0x2500`/`0x3c02=0x1294a529`），含 4-bank 回读校验与失败回滚、`gpuRestart()` 重写、默认 `gpu-llcc=1`（`gpu-llcc=0` 回退）及 `[gpu llcc]` 诊断输出；
     - **持续 GPU 渲染 CPU/L3 效率拐点共享热预算**（`package/{ThermalPolicy.h,CpuFreqProbe.cpp}`）：仅在 `renderFraming && gpu_busy_pm >= 650`（滞回 `>= 550`）激活，对 `d2`（`2515.2..1920.0 MHz`）、`d1`（`2054.4..1651.2 MHz`）与 `L3`（`1344/1152 MHz`）做温控阶梯限频，不影响桌面突发、`HID_FULL` 与 CPU 敏感游戏，支持 `cpufreq-game-knee=0` 回退。（`gpu-owned-coherent=1` 已在 `BootWatchdogPolicy.c:84` 对 macOS 默认开启；`ShengBattmgr` 充电温控暂停延后独立验证。）
-- **主机验证结果（`@verifier` 独立复核全通过；Not run on hardware yet）**：
+- **主机验证结果（`@verifier` 独立复核全通过）**：
   - `NativeMetal`：`verify_mesa_pin.py`（11/11）PASS、`verify_schemas.py`（4 schemas / 34 structs）PASS、`cargo test -p backend-xnu-adreno -p metal-plan --lib`（21+47=68/68）PASS、`cargo test -p native-metal-v2-ffi --features host-mock --lib` 33 PASS（含新增 `heap_ubwc_alloc_inits_flags_when_unaliased_and_preserves_live_overlap`；3 项为既有 PR #69/#70 基线漂移）、`pm4_a740_test`（ASan/UBSan `-Werror`，FastSync ON/OFF 双模式，含新增 `1f`–`1n` 用例）PASS、`run_objc_tests.py` 9/9 定向套件（含 `test_a740_shared_rt_ubwc_gate_small_slab_and_wc_iosurface`）PASS、`arm64e -fno-exceptions` 编译 0 禁用 stub；
   - `UniXNU-sheng`：全部 7 套核心主机 ASan/UBSan 套件 PASS（`check-gpu-dcvs-policy-host.py`、`check-gpu-power-host.py` 含 `gpu_llcc_host`、`check-thermal-policy-host.py`、`check-cpufreq-snapshot-host.py` 21/21 含 `game-knee-policy` 105 checks、`check-thermal-level-host.py`、`check-power-policy-host.py` 8440+44 checks、`check-log-formats.py` 119/119）；全量独立可运行 `check-*-host.py` 58/58 PASS。
 - **测试启动镜像 `cd88bg-llcc-flicker-on` 已完整重编内核与载荷并通过全量离线审计（2026-12-08 21:32；Not run on hardware yet）**：
