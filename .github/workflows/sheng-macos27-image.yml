@@ -1,0 +1,990 @@
+name: sheng macOS 27.3 image
+
+# Builds the complete Xiaomi Pad 6S Pro (sheng / SM8550) macOS 27.3 (26C5035r) image set on a
+# GitHub macOS runner and uploads it as artifacts. It never talks to a device: no fastboot, no
+# adb, no flashing, no boot.
+#
+# This workflow lives in its own repository and checks the three UniXNU repositories out by name,
+# so no fork is needed. board.toml has [package] unixnu = "../UniXNU", so the checkouts must stay
+# siblings: UniXNU, UniXNU-sheng, uefi-sheng.
+#
+# Apple tooling that a Windows or Linux host cannot supply:
+#   xcrun --sdk macosx clang -target arm64e-apple-macos27.0 + codesign  (payload boot shim, Metal plugin)
+#   hdiutil / diskutil / ditto                                        (Data seed, userdata root image)
+#   /usr/bin/aea + blacktop/tap/ipsw                                  (the system image ships AEA encrypted)
+
+on:
+  workflow_dispatch:
+    inputs:
+      xcode:
+        description: Xcode version on the macos-26 image
+        type: string
+        default: "26.6"
+      core_ref:
+        description: UniXNU/UniXNU commit (the kernel, patches and GPU stack)
+        type: string
+        default: "137740473de6ce9026484f69eb3c5d1703cf77ee"
+      device_ref:
+        description: UniXNU/UniXNU-sheng commit (board.toml and the sheng drivers)
+        type: string
+        default: "9a69dc2de2a8aade744b2187693e9c69c03625a0"
+      uefi_ref:
+        description: UniXNU/uefi-sheng commit (SILICIUM_UEFI.fd)
+        type: string
+        default: "4e782bdcb040f3e5b1754b7f11f28a75e1a98871"
+      unique_chip_id:
+        description: Platform seed for the device tree (8 hex digits)
+        type: string
+        default: b714917c
+      build_userdata:
+        description: Also build userdata-root.img (about 16.4 GiB); requires the full root policies
+        type: boolean
+        default: true
+      apply_scanout_patch:
+        description: Apply the layered scanout patch (gop-scanout-layer + -device); false builds the 468-style single-layer scanout
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sheng-macos27-image-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+  HOMEBREW_NO_ENV_HINTS: "1"
+  GITHUB_TOKEN: ${{ github.token }}
+  CORE_REF: ${{ inputs.core_ref }}
+  DEVICE_REF: ${{ inputs.device_ref }}
+  UEFI_REF: ${{ inputs.uefi_ref }}
+  OS_PROFILE: macos-27
+  # out/<board>/<resolved profile>/<defconfig without _defconfig>
+  WORK: UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos
+  BUILD_USERDATA: ${{ inputs.build_userdata }}
+  APPLY_SCANOUT_PATCH: ${{ inputs.apply_scanout_patch }}
+  UNIXNU_IPSW_JOBS: "16"
+  UNIXNU_UNIQUE_CHIP_ID: ${{ inputs.unique_chip_id }}
+  UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  image:
+    # macos-26 is arm64 and carries the Xcode 26 line the payload is built with.
+    runs-on: macos-26
+    timeout-minutes: 360
+    steps:
+      - name: Select Xcode
+        env:
+          XCODE_INPUT: ${{ inputs.xcode }}
+        run: |
+          set -euo pipefail
+          wanted="/Applications/Xcode_${XCODE_INPUT}.app"
+          if [ ! -d "$wanted" ]; then
+            wanted=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1)
+            echo "::warning::Xcode ${XCODE_INPUT} is not on this image; using ${wanted}"
+          fi
+          [ -d "$wanted" ] || { echo "::error::no Xcode under /Applications"; exit 1; }
+          echo "DEVELOPER_DIR=$wanted/Contents/Developer" >> "$GITHUB_ENV"
+          echo "XCODE_PATH=$wanted" >> "$GITHUB_ENV"
+          echo "XCODE_VERSION=$("$wanted/Contents/Developer/usr/bin/xcodebuild" -version | head -n 1 | awk '{print $2}')" >> "$GITHUB_ENV"
+          sudo xcode-select -s "$wanted" 2>/dev/null || true
+          "$wanted/Contents/Developer/usr/bin/xcodebuild" -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Report and free disk
+        run: |
+          set -euo pipefail
+          echo "before:"; df -g /
+          # The build overlaps an 11.4 GiB AEA archive with its plaintext, the Data seed, the
+          # kernel/mesa build tree and a 16.4 GiB userdata image. The other Xcodes and the
+          # simulator runtimes are the largest free block on the image.
+          for app in /Applications/Xcode_*.app; do
+            [ -e "$app" ] || continue
+            [ "$app" = "$XCODE_PATH" ] && continue
+            echo "removing $app"
+            sudo rm -rf "$app"
+          done
+          sudo rm -rf /Library/Developer/CoreSimulator/Profiles/Runtimes 2>/dev/null || true
+          sudo rm -rf /Library/Developer/CoreSimulator/Volumes 2>/dev/null || true
+          rm -rf "$HOME/Library/Developer/CoreSimulator/Caches" "$HOME/Library/Developer/CoreSimulator/Devices" 2>/dev/null || true
+          brew cleanup -s >/dev/null 2>&1 || true
+          rm -rf "$HOME/Library/Caches/Homebrew" 2>/dev/null || true
+          echo "after:"; df -g /
+          free=$(df -g / | awk 'NR==2 {print $4}')
+          echo "free: ${free} GiB"
+          if [ "$free" -lt 45 ]; then
+            echo "::error::only ${free} GiB free; the full run needs about 80 GiB. Dispatch with build_userdata=false, or use a larger runner."
+            exit 1
+          elif [ "$free" -lt 70 ]; then
+            echo "::warning::only ${free} GiB free; build_userdata=true may run out of space"
+          fi
+
+      - name: Check out the core
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: ${{ inputs.core_ref }}
+          path: UniXNU
+          submodules: recursive
+
+      - name: Check out the device repository
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU-sheng
+          ref: ${{ inputs.device_ref }}
+          path: UniXNU-sheng
+          submodules: recursive
+
+      - name: Patch the reboot-reason mark
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          # boot_reset_arm() marks the PMIC SDAM reboot-reason cell (byte 0x48, bits 7:1,
+          # bootloader = 2) whenever the inherited watchdog argument or autoreset=<s> is on
+          # the command line. The macOS profile passes the inherited watchdog argument on
+          # every boot, so the cell stayed marked after a clean start and ABL read the
+          # reason as 2 on the next one: "BootReason:2 / Fastboot=1 / Launching fastboot"
+          # instead of the system. A restart from macOS therefore always ended in fastboot,
+          # while "fastboot reboot" (cell already clear) booted normally. The mark exists
+          # for unattended runs, where any later restart, the timed one or a watchdog bite,
+          # must return to fastboot: keep it for autoreset, drop it for a normal boot. The
+          # inherited 30 s gunyah watchdog is still taken over and pinged.
+          path = Path('UniXNU-sheng/package/BootLog.c')
+          text = path.read_text()
+          before = 'if (&boot_reset_mark_bootloader) boot_reset_mark_bootloader(boot_log_reset_mark'
+          after = 'if (autoreset && &boot_reset_mark_bootloader) boot_reset_mark_bootloader(boot_log_reset_mark'
+          if text.count(before) != 1:
+              raise SystemExit(str(path) + ': expected one mark call, found ' + str(text.count(before)))
+          path.write_text(text.replace(before, after))
+          print(str(path) + ': reboot-reason cell is marked only for autoreset runs')
+          PY
+          git -C UniXNU-sheng diff --stat
+
+      - name: Check out the firmware
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/uefi-sheng
+          ref: ${{ inputs.uefi_ref }}
+          path: uefi-sheng
+          submodules: false
+
+      - name: Check out the builder
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: builder
+          persist-credentials: false
+
+      - name: Apply the layered scanout patch
+        if: ${{ inputs.apply_scanout_patch }}
+        run: |
+          set -euo pipefail
+          git -C UniXNU/drivers/GopFramebuffer apply --check "$GITHUB_WORKSPACE/builder/.github/patches/gop-scanout-layer.patch"
+          git -C UniXNU/drivers/GopFramebuffer apply "$GITHUB_WORKSPACE/builder/.github/patches/gop-scanout-layer.patch"
+          git -C UniXNU-sheng apply --check "$GITHUB_WORKSPACE/builder/.github/patches/gop-scanout-layer-device.patch"
+          git -C UniXNU-sheng apply "$GITHUB_WORKSPACE/builder/.github/patches/gop-scanout-layer-device.patch"
+          git -C UniXNU/drivers/GopFramebuffer diff --stat
+          git -C UniXNU-sheng diff --stat
+
+      - name: Apply the timed present patch
+        run: |
+          set -euo pipefail
+          # NativeTimedPresent / NativeLegacyDisplay: escape the macOS 27.3 IOMFBDisplay 2-frame
+          # latch-up (free_pages==1 stamps nextFrameEnd + 0.875*P, trapping 120 Hz at 60 Hz), estimate
+          # the panel period from a 64-frame span instead of a fixed 2*period phase age, and report
+          # every completed swap through the family's relbufinfo_notify_dispatch (SupportRelbufInfoCb).
+          P="$GITHUB_WORKSPACE/builder/.github/patches/gop-pr14-timed-present.patch"
+          git -C UniXNU/drivers/GopFramebuffer apply --check "$P"
+          git -C UniXNU/drivers/GopFramebuffer apply "$P"
+          # The dispatch is a family export: bind it by name in the device's board ABI so the driver
+          # links against the real symbol instead of an undefined stub.
+          B="$GITHUB_WORKSPACE/builder/.github/patches/legacy-relbufinfo-bind.patch"
+          git -C UniXNU-sheng apply --check "$B"
+          git -C UniXNU-sheng apply "$B"
+          git -C UniXNU/drivers/GopFramebuffer diff --stat
+          git -C UniXNU-sheng diff --stat
+
+      - name: Apply the refresh range and forward pin patch
+        run: |
+          set -euo pipefail
+          # NativeLegacyDisplay: vsync-fixed=1 keeps the family's 24..vsync Hz interval range instead
+          # of collapsing it to a single rate (a collapsed range makes the render server skip the
+          # vsync client and fall back to its 60 Hz timer, which lost the desktop's 120 Hz), and a
+          # snapshot pin no longer cancels the whole forward: the pinned root is excluded from the
+          # copy set as skip2 while every other root still receives the completed frame (skipping the
+          # forward left the others stale and the moving software keyboard smeared over an old frame).
+          # Depends on the layered scanout patch, which introduces forwardFrame/forwardDirectFrame.
+          R="$GITHUB_WORKSPACE/builder/.github/patches/gop-refresh-range-forward-pin.patch"
+          git -C UniXNU/drivers/GopFramebuffer apply --check "$R"
+          git -C UniXNU/drivers/GopFramebuffer apply "$R"
+          git -C UniXNU/drivers/GopFramebuffer diff --stat
+
+      - name: Apply the video delivery patch
+        run: |
+          set -euo pipefail
+          # VtHost: return a pool surface this side cannot use, give a slot whose Dbuf failed a
+          # buffer of its own, treat a session cut short as no failure, drain only with CAPTURE
+          # streaming, and cap delivery at 30 fps (board.toml vt-max-fps=30).
+          P="$GITHUB_WORKSPACE/builder/.github/patches/vt-host-video.patch"
+          git -C UniXNU-sheng apply --check "$P"
+          git -C UniXNU-sheng apply "$P"
+          git -C UniXNU-sheng diff --stat
+
+      - name: Apply the account recovery patch
+        run: |
+          set -euo pipefail
+          # BootWatchdogPolicy: boot arg recover=1 plants /Library/LaunchDaemons/com.unixnu.recover.plist
+          # before launchd exec. The job fetches the recovery script from the build host and runs it as
+          # root with no session (the tablet has no usable local input and no account that can log in).
+          P="$GITHUB_WORKSPACE/builder/.github/patches/unixnu-recover.patch"
+          git -C UniXNU-sheng apply --check "$P"
+          git -C UniXNU-sheng apply "$P"
+          git -C UniXNU-sheng diff --stat
+
+      - name: Apply the battery fast-charge patch
+        run: |
+          set -euo pipefail
+          # ShengBattmgr: a dedicated charging port, Type-C current and a PD contract used to receive no
+          # USB_SET, so the firmware kept its own 1.5 A limit and a PD supply was never asked for more.
+          # usb-pd-ma sets the limit for those port types, a port with none configured asks for its
+          # advertised maximum (capped at 3 A), and a supply that reports "not charging" while the
+          # battery still takes current is published as charging.
+          P="$GITHUB_WORKSPACE/builder/.github/patches/battery-fastcharge.patch"
+          git -C UniXNU-sheng apply --check "$P"
+          git -C UniXNU-sheng apply "$P"
+          git -C UniXNU-sheng diff --stat
+
+      - name: Apply the battery boot arguments patch
+        run: |
+          set -euo pipefail
+          # board.toml: usb-pd-ma=3000 asks a PD contract for 3 A instead of leaving the port at what the
+          # firmware configured, and log-power=1 opens the charger/battery/thermal log groups, so the limit
+          # sets and the authentication chain are visible in the boot log after the flash.
+          P="$GITHUB_WORKSPACE/builder/.github/patches/battery-boot-args.patch"
+          git -C UniXNU-sheng apply --check "$P"
+          git -C UniXNU-sheng apply "$P"
+          git -C UniXNU-sheng diff --stat
+
+      - name: Apply the union capacity patch
+        run: |
+          set -euo pipefail
+          P="$RUNNER_TEMP/macos-union-capacity.patch"
+          # An XNU patch for bsd/vfs/kpi_vfs.c: it adds native_union_capacity() to vfs_getattr(),
+          # so "/" reports the Data volume's capacity instead of the SystemOS cryptex's 145 MB
+          # (PKInstallErrorDomain Code=107). It is landed as a file and listed in the series;
+          # patches.py applies it to the cloned XNU feed during the kernel build.
+          cat > "$RUNNER_TEMP/cap.b64" <<'B64'
+          VGhlIFN5c3RlbU9TIHVuaW9uIG9uICIvIiBpcyBvbmUgdm9sdW1lIHRvIG1hY09TLiBUaGUgb3du
+          ZXIgY2hhaW4gdW5pb24tbW91bnRzIHRoZSBTeXN0ZW1PUyB2b2x1bWUgb3ZlciB0aGUgcm9vdAp2
+          b2x1bWUsIHNvIGZpbGVzIHVuZGVyICIvIiBjb21lIGZyb20gdHdvIEFQRlMgdm9sdW1lcyBhbmQg
+          Z2V0ZnNzdGF0IGxpc3RzIHR3byBtb3VudHMgb24gIi8iOyBtYWNPUyBDb3JlU2VydmljZXMKKEZp
+          bGVJRFRyZWUpIGFib3J0cyBvbiB0d28gdm9sdW1lcyB3aXRoIG9uZSBkZXZpY2UgaWQgb3Igb24g
+          YSBkZXZpY2UgaWQgbm8gbW91bnQgbGlzdHMgKG1hY09TLURyb2lkVk0ncwp2aXJ0LXVuaW9uLXNp
+          bmdsZS1kZXYgYW5kIHZpcnQtdW5pb24taGlkZS1sb3dlciBtZWV0IHRoZSBzYW1lKS4gT24gWE5V
+          X1RBUkdFVF9PU19PU1ggdGhlIHJvb3Qgdm9sdW1lIHVuZGVyIHRoZSB1bmlvbiBpcwpyZXBvcnRl
+          ZCBhcyB0aGUgdW5pb24sIGFzIERyb2lkVk0ncyB2aXJ0X3VuaW9uX3RvcCBkb2VzOiBnZXRmc3N0
+          YXQgbGVhdmVzIHRoZSByb290IHZvbHVtZSBvdXQsIGFuZCBzdGF0LCBzdGF0ZnMgYW5kCmdldGF0
+          dHJsaXN0IGdpdmUgdGhlIFN5c3RlbU9TIHZvbHVtZSdzIGRldmljZSBpZCBhbmQgc3RhdGZzICh3
+          aXRoIE1OVF9VTklPTiwgd2hpY2ggbGliYydzIG9wZW5kaXIgbmVlZHMgdG8gbWVyZ2UgYW5kCmRl
+          ZHVwbGljYXRlIHRoZSB0d28gbGF5ZXJzOyByZXBvcnRlZCB0aGUgb3RoZXIgd2F5IHJvdW5kLCBy
+          ZWFkZGlyIGxpc3RlZCB0aGUgdXBwZXIgbGF5ZXIgb25seSwgbWFjT1MgcnVuMzMpLgoKT25lIHZv
+          bHVtZSBtZWFucyBvbmUgY2FwYWNpdHkgdG9vLiBPbiBhIHJlYWwgTWFjICIvIiBhbmQgL1N5c3Rl
+          bS9Wb2x1bWVzL0RhdGEgYXJlIHR3byB2b2x1bWVzIG9mIG9uZSBBUEZTIGNvbnRhaW5lciwKYW5k
+          IEFQRlMgcmVwb3J0cyB0aGUgY29udGFpbmVyJ3MgY2FwYWNpdHkgZm9yIGJvdGgsIHNvIHN0YXRm
+          cygiLyIpIGFuZCB0aGUgdm9sdW1lIGF0dHJpYnV0ZXMgb2YgIi8iIGFyZSB0aGUgd2hvbGUKZGlz
+          aydzICg0MSBHQiBmcmVlIG9uIGEgMTI4IEdCIE1hYykuIEhlcmUgdGhlIFN5c3RlbU9TIHZvbHVt
+          ZSBpcyBpdHMgb3duIDIuOSBHQiBjcnlwdGV4IGltYWdlIChkaXNrMCAtPiBkaXNrM3MxKSBhbmQK
+          dGhlIERhdGEgdm9sdW1lIHNpdHMgb24gdGhlIDIyNSBHQiBkaXNrIChkaXNrMSAtPiBkaXNrMnMx
+          KSwgc28gIi8iIHJlcG9ydGVkIHRoZSBjcnlwdGV4J3MgMTQ1IE1CCigzNTQxMiBibG9ja3MgeCA0
+          MDk2ID0gMTQ1MDQ3NTUyIGJ5dGVzLCBpbnN0YWxsLmxvZyAyMDI2LTEyLTA2IDE2OjMyOjIwKSBh
+          bmQgZXZlcnkgaW5zdGFsbGVyIHRoYXQgcmVzb2x2ZWQgaXRzCnRhcmdldCB2b2x1bWUgdG8gIi8i
+          IGZhaWxlZCB0aGUgc3BhY2UgcHJlZmxpZ2h0OiBQS0luc3RhbGxFcnJvckRvbWFpbiBDb2RlPTEw
+          NywgIm5vIHNwYWNlIG9uCkZpenpTZWVkVXBkYXRlMjZDNTAzNXIuYXJtNjRlU3lzdGVtQ3J5cHRl
+          eCwgMTkxLjkgTUIgbW9yZSBuZWVkZWQiIChOU1VSTFZvbHVtZVVSTEtleT1maWxlOi8vLykuIGlu
+          c3RhbGxlcig4KSBnaXZlbgovIGFzIHRoZSB0YXJnZXQgY29uZmlndXJlZCAiRGF0YSIgd2l0aCAy
+          MTguOCBHQiBmcmVlIGFuZCBzdWNjZWVkZWQsIHRoZSBHVUkncyBvd24gcmVzb2x1dGlvbiB3ZW50
+          IHRvICIvIi4KCnZmc19nZXRhdHRyKCkgaXMgdGhlIG9uZSBmdW5uZWwgZXZlcnkgY2FwYWNpdHkg
+          cmVhZGVyIGdvZXMgdGhyb3VnaDogdmZzX3VwZGF0ZV92ZnNzdGF0KCkgKHN0YXRmcywgZnN0YXRm
+          cywgc3RhdGZzNjQsCmZzdGF0ZnM2NCwgYm90aCBnZXRmc3N0YXQgY2FsbGJhY2tzLCB0aGUgc3lz
+          Y3RsIFZGU19DVExfU1RBVEZTIHBhdGhzIGFuZCB0aGUgTU5UX05PV0FJVCBjYWNoZSBhbGwgcmVh
+          ZAptcC0+bW50X3Zmc3N0YXQsIHdoaWNoIHZmc191cGRhdGVfdmZzc3RhdCBmaWxscyBmcm9tIHZm
+          c19nZXRhdHRyKSBhbmQgZ2V0dm9sYXR0cmxpc3QoKSAoQVRUUl9WT0xfU0laRSwgU1BBQ0VGUkVF
+          LApTUEFDRUFWQUlMLCBTUEFDRVVTRUQsIE1JTkFMTE9DQVRJT04sIEFMTE9DQVRJT05DTFVNUCwg
+          SU9CTE9DS1NJWkUsIE9CSkNPVU5ULCBGSUxFQ09VTlQsIERJUkNPVU5ULCBNQVhPQkpDT1VOVCwK
+          UVVPVEFfU0laRSwgUkVTRVJWRURfU0laRSkuIEZvciB0aGUgdW5pb24gdG9wIGl0IGFuc3dlcnMg
+          d2l0aCB0aGUgRGF0YSB2b2x1bWUncyBudW1iZXJzLCB3aGljaCBpcyB3aGF0IHRoZSBzYW1lIGNh
+          bGwKcmV0dXJucyBvbiBhIHJlYWwgTWFjLiBObyBjYWxsZXIgb2YgdmZzX2dldGF0dHIoKSBob2xk
+          cyB0aGUgbW91bnQgbGlzdCBsb2NrLCBzbyB0aGUgRGF0YSBtb3VudCBpcyBsb29rZWQgdXAgYnkg
+          bmFtZQp1bmRlciBtb3VudF9saXN0X2xvY2soKSBhbmQgcmVmZXJlbmNlZCB3aXRoIG1vdW50X2l0
+          ZXJyZWYoKSBiZWZvcmUgdGhlIGNvcHkuCgpUaGUgYm9vdCBhcmd1bWVudCB1bmlvbi1jYXBhY2l0
+          eT0wIGxlYXZlcyB0aGUgU3lzdGVtT1Mgdm9sdW1lJ3Mgb3duIGNhcGFjaXR5IGluIHBsYWNlLgpk
+          aWZmIC0tZ2l0IGEvYnNkL3Zmcy9rcGlfdmZzLmMgYi9ic2QvdmZzL2twaV92ZnMuYwppbmRleCBi
+          NGE1ODMyLi4wZGIzNTQ4IDEwMDY0NAotLS0gYS9ic2QvdmZzL2twaV92ZnMuYworKysgYi9ic2Qv
+          dmZzL2twaV92ZnMuYwpAQCAtMTE1LDYgKzExNSw3IEBACiAKICNpbmNsdWRlIDxsaWJrZXJuL09T
+          Qnl0ZU9yZGVyLmg+CiAKKyNpbmNsdWRlIDxwZXhwZXJ0L3BleHBlcnQuaD4KICNpbmNsdWRlIDxt
+          aXNjZnMvc3BlY2ZzL3NwZWNkZXYuaD4KIAogI2luY2x1ZGUgPG1hY2gvbWFjaF90eXBlcy5oPgpA
+          QCAtNzQ3LDYgKzc0OCw5MSBAQCB2ZnNfc3RhdGZzKG1vdW50X3QgbXApCiAJcmV0dXJuICZtcC0+
+          bW50X3Zmc3N0YXQ7CiB9CiAKKyNpZiBYTlVfVEFSR0VUX09TX09TWAorLyogVGhlIGNhcGFjaXR5
+          IGZpZWxkcyBhIHZvbHVtZSBhbnN3ZXJzIHdpdGg7IG9ubHkgdGhlc2UgYXJlIHRha2VuIGZyb20g
+          dGhlIERhdGEgdm9sdW1lLiAqLworI2RlZmluZSBOQVRJVkVfVU5JT05fQ0FQQUNJVFlfRklFTERT
+          ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgXAorCShWRlNB
+          VFRSX2ZfYnNpemUgfCBWRlNBVFRSX2ZfaW9zaXplIHwgVkZTQVRUUl9mX2Jsb2NrcyB8IFZGU0FU
+          VFJfZl9iZnJlZSB8ICAgXAorCSBWRlNBVFRSX2ZfYmF2YWlsIHwgVkZTQVRUUl9mX2J1c2VkIHwg
+          VkZTQVRUUl9mX2ZpbGVzIHwgVkZTQVRUUl9mX2ZmcmVlIHwgICAgXAorCSBWRlNBVFRSX2Zfb2Jq
+          Y291bnQgfCBWRlNBVFRSX2ZfZmlsZWNvdW50IHwgVkZTQVRUUl9mX2RpcmNvdW50IHwgICAgICAg
+          ICAgICAgXAorCSBWRlNBVFRSX2ZfbWF4b2JqY291bnQgfCBWRlNBVFRSX2ZfcXVvdGEgfCBWRlNB
+          VFRSX2ZfcmVzZXJ2ZWQpCisKKy8qCisgKiBUaGUgY2FwYWNpdHkgb2YgIi8iIGlzIHRoZSBEYXRh
+          IHZvbHVtZSdzLiBPbiBhIHJlYWwgTWFjICIvIiBhbmQgL1N5c3RlbS9Wb2x1bWVzL0RhdGEgYXJl
+          IHR3byB2b2x1bWVzIG9mIG9uZSBBUEZTCisgKiBjb250YWluZXIgYW5kIEFQRlMgcmVwb3J0cyB0
+          aGUgY29udGFpbmVyJ3MgY2FwYWNpdHkgZm9yIGJvdGgsIHNvIHN0YXRmcygiLyIpIGlzIHRoZSB3
+          aG9sZSBkaXNrLiBIZXJlIHRoZSBTeXN0ZW1PUworICogdm9sdW1lIGlzIGEgMi45IEdCIGNyeXB0
+          ZXggaW1hZ2Ugb2YgaXRzIG93biBhbmQgRGF0YSBpcyBvbiB0aGUgMjI1IEdCIGRpc2ssIHNvICIv
+          IiByZXBvcnRlZCB0aGUgY3J5cHRleCdzIDE0NSBNQgorICogYW5kIGV2ZXJ5IGluc3RhbGxlciB3
+          aG9zZSB0YXJnZXQgcmVzb2x2ZWQgdG8gIi8iIGZhaWxlZCBpdHMgc3BhY2UgcHJlZmxpZ2h0IChQ
+          S0luc3RhbGxFcnJvckRvbWFpbiBDb2RlPTEwNywKKyAqIGluc3RhbGwubG9nIDIwMjYtMTItMDYg
+          MTY6MzI6MjApLiBUaGUgdW5pb24gdG9wIGFuc3dlcnMgd2l0aCBEYXRhJ3MgbnVtYmVycywgd2hp
+          Y2ggaXMgd2hhdCBhIHJlYWwgTWFjIHJldHVybnMuCisgKi8KK3N0YXRpYyB2b2lkCituYXRpdmVf
+          dW5pb25fY2FwYWNpdHkobW91bnRfdCBtcCwgc3RydWN0IHZmc19hdHRyICp2ZmEsIHZmc19jb250
+          ZXh0X3QgY3R4KQoreworCXN0YXRpYyBjb25zdCBjaGFyIGRhdGFfcGF0aFtdID0gIi9TeXN0ZW0v
+          Vm9sdW1lcy9EYXRhIjsKKwlzdGF0aWMgaW50IGVuYWJsZWQgPSAtMTsKKwl1aW50MzJfdCBib290
+          X2FyZyA9IDE7CisJbW91bnRfdCBkYXRhOworCXN0cnVjdCB2ZnNfYXR0ciBkYTsKKwlpbnQgZXJy
+          b3I7CisKKwkvKiBQYXJzZWQgb25jZTogdW5pb24tY2FwYWNpdHk9MCBsZWF2ZXMgdGhlIFN5c3Rl
+          bU9TIHZvbHVtZSdzIG93biBjYXBhY2l0eSBpbiBwbGFjZS4gKi8KKwlpZiAoZW5hYmxlZCA8IDAp
+          IHsKKwkJaWYgKCFQRV9wYXJzZV9ib290X2FyZ24oInVuaW9uLWNhcGFjaXR5IiwgJmJvb3RfYXJn
+          LCBzaXplb2YoYm9vdF9hcmcpKSkgeworCQkJYm9vdF9hcmcgPSAxOworCQl9CisJCWVuYWJsZWQg
+          PSBib290X2FyZyAhPSAwOworCX0KKwlpZiAoIWVuYWJsZWQpIHsKKwkJcmV0dXJuOworCX0KKwor
+          CS8qIE9ubHkgdGhlIHVuaW9uIHRvcDogdGhlIERhdGEgdm9sdW1lIGFuZCBldmVyeSBvdGhlciBt
+          b3VudCBrZWVwIHRoZWlyIG93biBudW1iZXJzLiAqLworCWlmIChtcCA9PSBOVUxMIHx8IHJvb3R2
+          bm9kZSA9PSBOVUxMVlAgfHwgcm9vdHZub2RlLT52X21vdW50ICE9IG1wIHx8ICEobXAtPm1udF9m
+          bGFnICYgTU5UX1VOSU9OKSB8fAorCSAgICBtcC0+bW50X3Zub2RlY292ZXJlZCA9PSBOVUxMVlAp
+          IHsKKwkJcmV0dXJuOworCX0KKworCS8qIE5vdGhpbmcgdG8gc3RhbmQgaW4gZm9yLiAqLworCWlm
+          ICgodmZhLT5mX2FjdGl2ZSAmIE5BVElWRV9VTklPTl9DQVBBQ0lUWV9GSUVMRFMpID09IDApIHsK
+          KwkJcmV0dXJuOworCX0KKworCWRhdGEgPSB2ZnNfZ2V0dmZzX2J5X21udG9ubmFtZSgoY2hhciAq
+          KWRhdGFfcGF0aCk7ICAgLyogaXRlcnJlZidkICovCisJaWYgKGRhdGEgPT0gTlVMTCkgeworCQly
+          ZXR1cm47CisJfQorCisJLyogQXNrIERhdGEgZm9yIGV4YWN0bHkgd2hhdCB0aGUgY2FsbGVyIGFz
+          a2VkIGZvciwgc28gb25seSBmaWVsZHMgaXQgc3VwcG9ydHMgY29tZSBiYWNrLiAqLworCVZGU0FU
+          VFJfSU5JVCgmZGEpOworCWRhLmZfYWN0aXZlID0gdmZhLT5mX2FjdGl2ZSAmIE5BVElWRV9VTklP
+          Tl9DQVBBQ0lUWV9GSUVMRFM7CisJaWYgKChlcnJvciA9IFZGU19HRVRBVFRSKGRhdGEsICZkYSwg
+          Y3R4KSkgIT0gMCkgeworCQltb3VudF9pdGVyZHJvcChkYXRhKTsKKwkJcmV0dXJuOworCX0KKwor
+          I2RlZmluZSBOQVRJVkVfVU5JT05fQ0FQQUNJVFkoZikgICAgICAgICAgICAgICAgICAgICAgICAg
+          ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgXAorCWlmIChWRlNBVFRSX0lTX0FD
+          VElWRSh2ZmEsIGYpICYmIFZGU0FUVFJfSVNfU1VQUE9SVEVEKCZkYSwgZikpIHsgICAgICAgICAg
+          ICAgICAgICAgICAgICBcCisJCXZmYS0+ZiA9IGRhLmY7ICAgICAgICAgICAgICAgICAgICAgICAg
+          ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgXAorCQlWRlNBVFRSX1NF
+          VF9TVVBQT1JURUQodmZhLCBmKTsgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg
+          ICAgICAgICAgICAgIFwKKwl9CisJTkFUSVZFX1VOSU9OX0NBUEFDSVRZKGZfYnNpemUpCisJTkFU
+          SVZFX1VOSU9OX0NBUEFDSVRZKGZfaW9zaXplKQorCU5BVElWRV9VTklPTl9DQVBBQ0lUWShmX2Js
+          b2NrcykKKwlOQVRJVkVfVU5JT05fQ0FQQUNJVFkoZl9iZnJlZSkKKwlOQVRJVkVfVU5JT05fQ0FQ
+          QUNJVFkoZl9iYXZhaWwpCisJTkFUSVZFX1VOSU9OX0NBUEFDSVRZKGZfYnVzZWQpCisJTkFUSVZF
+          X1VOSU9OX0NBUEFDSVRZKGZfZmlsZXMpCisJTkFUSVZFX1VOSU9OX0NBUEFDSVRZKGZfZmZyZWUp
+          CisJTkFUSVZFX1VOSU9OX0NBUEFDSVRZKGZfb2JqY291bnQpCisJTkFUSVZFX1VOSU9OX0NBUEFD
+          SVRZKGZfZmlsZWNvdW50KQorCU5BVElWRV9VTklPTl9DQVBBQ0lUWShmX2RpcmNvdW50KQorCU5B
+          VElWRV9VTklPTl9DQVBBQ0lUWShmX21heG9iamNvdW50KQorCU5BVElWRV9VTklPTl9DQVBBQ0lU
+          WShmX3F1b3RhKQorCU5BVElWRV9VTklPTl9DQVBBQ0lUWShmX3Jlc2VydmVkKQorI3VuZGVmIE5B
+          VElWRV9VTklPTl9DQVBBQ0lUWQorCisJbW91bnRfaXRlcmRyb3AoZGF0YSk7Cit9CisjZW5kaWYg
+          LyogWE5VX1RBUkdFVF9PU19PU1ggKi8KKwogaW50CiB2ZnNfZ2V0YXR0cihtb3VudF90IG1wLCBz
+          dHJ1Y3QgdmZzX2F0dHIgKnZmYSwgdmZzX2NvbnRleHRfdCBjdHgpCiB7CkBAIC03NTYsNiArODQy
+          LDExIEBAIHZmc19nZXRhdHRyKG1vdW50X3QgbXAsIHN0cnVjdCB2ZnNfYXR0ciAqdmZhLCB2ZnNf
+          Y29udGV4dF90IGN0eCkKIAkJcmV0dXJuIGVycm9yOwogCX0KIAorI2lmIFhOVV9UQVJHRVRfT1Nf
+          T1NYCisJLyogVGhlIGNhcGFjaXR5IG9mIHRoZSB1bmlvbiBhdCAiLyIgaXMgdGhlIERhdGEgdm9s
+          dW1lJ3MgKG5hdGl2ZV91bmlvbl9jYXBhY2l0eSkuICovCisJbmF0aXZlX3VuaW9uX2NhcGFjaXR5
+          KG1wLCB2ZmEsIGN0eCk7CisjZW5kaWYgLyogWE5VX1RBUkdFVF9PU19PU1ggKi8KKwogCS8qCiAJ
+          ICogSWYgd2UgaGF2ZSBhIGZpbGVzeXN0ZW0gY3JlYXRlIHRpbWUsIHVzZSBpdCB0byBkZWZhdWx0
+          IHNvbWUgb3RoZXJzLgogCSAqLwo=
+          B64
+          base64 -D < "$RUNNER_TEMP/cap.b64" > "$P"
+          want=51cd614461d265eed7156b267ed29bcc8092173f6e652307361ebe343592d4e5
+          got=$(shasum -a 256 "$P" | awk '{print $1}')
+          [ "$got" = "$want" ] || { echo "::error::patch sha256 $got, expected $want"; exit 1; }
+          # The patch is an XNU patch, so it is NOT applied here: bsd/vfs/kpi_vfs.c is not in the
+          # UniXNU repository. scripts/unixnu/patches.py clones the XNU feed into .cache/xnu-work
+          # and applies every patch the series lists, in order, before the kernel build. All this
+          # step does is land the file and list it in the series.
+          DEST=UniXNU/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-union-capacity.patch
+          cp "$P" "$DEST"
+          # The series must list it right after macos-union-one-volume.patch, or the kernel step never applies it.
+          # Bytes in, bytes out: a text write would rewrite the whole file's line endings, and
+          # git apply matches the patch context byte for byte.
+          python3 - <<'PY2'
+          from pathlib import Path
+          path = Path('UniXNU/profiles/os/macos-27.3-26C5035r/patches/xnu/series')
+          data = path.read_bytes()
+          before = b'../xnu-12377/macos-union-one-volume.patch\n'
+          after = before + b'../xnu-12377/macos-union-capacity.patch\n'
+          if data.count(before) != 1:
+              raise SystemExit(str(path) + ': expected one macos-union-one-volume.patch line, found ' + str(data.count(before)))
+          if b'../xnu-12377/macos-union-capacity.patch' in data:
+              raise SystemExit(str(path) + ': the series already lists macos-union-capacity.patch')
+          path.write_bytes(data.replace(before, after))
+          print(str(path) + ': macos-union-capacity.patch inserted after macos-union-one-volume.patch')
+          PY2
+          shasum -a 256 "$DEST"
+          grep -n 'macos-union' UniXNU/profiles/os/macos-27.3-26C5035r/patches/xnu/series
+
+      # SEC stamps the PMIC SDAM reboot-reason cell with "bootloader" (2) on every entry, so any
+      # later reset - a plain macOS restart included - comes back up in fastboot instead of UEFI.
+      # Keep the watchdog and the read-back check, but leave the cell at the normal-boot reason.
+      - name: Keep the PMIC reboot reason on normal boot
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          path = Path('uefi-sheng/Platforms/Xiaomi/shengPkg/Library/ShengPlatformSecLib/ShengPlatformSecLib.c')
+          text = path.read_text()
+          pattern = re.compile(
+              r'Mark = br_set_bootloader \(\(volatile uint32_t \*\)\(UINTN\)0xc440000,\s*\n'
+              r'\s*\(volatile uint32_t \*\)\(UINTN\)0xc500000,\s*\n'
+              r'\s*&Arbiter, Found\.apid, &Before, &After\);')
+          if len(pattern.findall(text)) != 1:
+              raise SystemExit('ShengPlatformSecLib.c: expected exactly one br_set_bootloader call')
+          replacement = '''\
+          Mark = br_read8 ((volatile uint32_t *)(UINTN)0xc440000, &Arbiter, Found.apid,
+                               BR_REBOOT_CELL, &Before);
+              if (Mark == 0) {
+                After = (uint8_t)(Before & 1u);
+                if (After != Before) {
+                  Mark = br_write8 ((volatile uint32_t *)(UINTN)0xc500000, Found.apid,
+                                    BR_REBOOT_CELL, After);
+                  if (Mark == 0) {
+                    Mark = br_read8 ((volatile uint32_t *)(UINTN)0xc440000, &Arbiter, Found.apid,
+                                     BR_REBOOT_CELL, &Before);
+                    if (Mark == 0 && Before != After) {
+                      Mark = 40;
+                    }
+                  } else {
+                    Mark = 20 + Mark;
+                  }
+                }
+              }'''
+          path.write_text(pattern.sub(lambda match: replacement, text, count=1))
+          print('sheng SEC now leaves the PMIC reboot reason at normal boot')
+          PY
+          sed -n '12,52p' uefi-sheng/Platforms/Xiaomi/shengPkg/Library/ShengPlatformSecLib/ShengPlatformSecLib.c
+
+      - name: Record the checked out revisions
+        run: |
+          set -euo pipefail
+          for repo in UniXNU UniXNU-sheng uefi-sheng builder; do
+            printf '%-14s %s\n' "$repo" "$(git -C "$repo" rev-parse HEAD)"
+          done
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Restore build inputs
+        id: build-cache
+        uses: actions/cache/restore@v4
+        with:
+          key: sheng-img-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: sheng-img-${{ runner.os }}-
+          path: |
+            UniXNU/out/feeds
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/gpu-reference
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/mesa-work
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/adreno-metal-bridge
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/m2v-target
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/mesa-tu-macos27
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/data.dbr
+            UniXNU-sheng/drivers/Ath12kWifi/deps
+            UniXNU-sheng/.cache/firmware
+
+      # The cache keeps the configured Mesa build directory but not the cross file next to it
+      # (build/mesa-tu-macos27.cross), because that file is written by build-turnip-darwin.py
+      # outside the cached paths. A restored build.ninja records `--cross-file` and reruns
+      # `meson --internal regenerate` on the first ninja call, which dies with
+      # FileNotFoundError when the cross file is missing. Rewrite it here, with the same
+      # contents build-turnip-darwin.py --target macos27 would generate.
+      - name: Restore the Mesa cross file
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          import subprocess
+          from pathlib import Path
+          build = Path('UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build')
+          ninja = build / 'mesa-tu-macos27' / 'build.ninja'
+          cross = build / 'mesa-tu-macos27.cross'
+          if not ninja.is_file() or cross.is_file():
+              print('Mesa build directory absent or cross file already present; nothing to do')
+              raise SystemExit(0)
+          read = lambda *cmd: subprocess.check_output(cmd, text=True).strip()
+          sdk = read('xcrun', '--sdk', 'macosx', '--show-sdk-path')
+          find = lambda tool: read('xcrun', '--sdk', 'macosx', '--find', tool)
+          flags = ['-target', 'arm64e-apple-macos27.0', '-isysroot', sdk, '-fstack-protector-strong']
+          cross.write_text(
+              '[binaries]\nc = %r\ncpp = %r\nobjc = %r\nar = %r\nstrip = %r\npkg-config = \'/usr/bin/false\'\n'
+              % (find('clang'), find('clang++'), find('clang'), find('ar'), find('strip')) +
+              "[host_machine]\nsystem = 'darwin'\ncpu_family = 'aarch64'\ncpu = 'arm64'\nendian = 'little'\n"
+              "[properties]\nneeds_exe_wrapper = true\n[built-in options]\n" +
+              ''.join('%s = %r\n' % (k, flags) for k in ('c_args', 'cpp_args', 'objc_args', 'c_link_args',
+                                                          'cpp_link_args', 'objc_link_args')))
+          print(f'wrote {cross} for the restored Mesa build directory')
+          PYTHON
+
+      - name: Refresh pinned translator checkout
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib, json, shutil, subprocess
+          from pathlib import Path
+          core = Path('UniXNU')
+          pin = json.loads((core / 'scripts/data/gpu-metal-vulkan-inputs.json').read_text())['translator']['commit']
+          source = core / 'out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/gpu-reference/metal2vulkan'
+          signature = hashlib.sha256((pin + '\n').encode() + (core / 'scripts/build-adreno-metal-bridge.py').read_bytes() + b''.join(path.read_bytes() for path in sorted((core / 'drivers/AdrenoMetal/bridge/patches').glob('*.patch')))).hexdigest()
+          stamp = source.with_name('unixnu-translator-patch.sha256')
+          if source.exists():
+              actual = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
+              if actual != pin or not stamp.exists() or stamp.read_text().strip() != signature:
+                  print(f'discarding translator checkout at {actual} (pin {pin})')
+                  shutil.rmtree(source)
+          stamp.parent.mkdir(parents=True, exist_ok=True)
+          stamp.write_text(signature + '\n')
+          PYTHON
+
+      - name: Install build tools
+        run: |
+          set -euo pipefail
+          brew install dtc llvm lld llvm@22 lld@22 cmake mtools ninja glslang shaderc \
+            spirv-tools bison pkgconf rustup unifdef openssl@3 zstd blacktop/tap/ipsw
+          {
+            echo "$HOME/.cargo/bin"
+            echo "/opt/homebrew/opt/bison/bin"
+          } >> "$GITHUB_PATH"
+          python3 - <<'PYTHON'
+          import os
+          from pathlib import Path
+          toolchain = Path('uefi-toolchain').resolve()
+          toolchain.mkdir(exist_ok=True)
+          for name in ('clang', 'llvm-lib', 'llvm-rc', 'lld-link'):
+              package = 'lld@22' if name == 'lld-link' else 'llvm@22'
+              link = toolchain / name
+              if link.is_symlink() or link.exists():
+                  link.unlink()
+              link.symlink_to(Path('/opt/homebrew/opt') / package / 'bin' / name)
+          with Path(os.environ['GITHUB_ENV']).open('a') as output:
+              output.write('CLANG_BIN=' + str(toolchain) + '/\n')
+          PYTHON
+          rustup toolchain install 1.98.0 --profile minimal --component rust-src
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Identify kernel SDK cache
+        id: kernel-sdk
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib, os, subprocess
+          from pathlib import Path
+          version = subprocess.check_output(['xcodebuild', '-version']) + subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-version'])
+          key = 'sheng-kernel-' + hashlib.sha256(version).hexdigest()[:16]
+          with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
+              output.write('key=' + key + '\n')
+          PYTHON
+
+      - name: Restore kernel compile records
+        id: kernel-cache
+        uses: actions/cache/restore@v4
+        with:
+          key: ${{ steps.kernel-sdk.outputs.key }}-${{ github.run_id }}
+          restore-keys: ${{ steps.kernel-sdk.outputs.key }}-
+          path: |
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/xnu-inputs.json
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/xnu-work
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/fakeroot
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/xnu
+
+      - name: Prepare the golden Data seed and lab credentials
+        run: |
+          set -euo pipefail
+          # The 468 golden seed's administrator password. The repository secret overrides it; a
+          # run without the secret still ships the LOGIN.txt the tablet's Data store expects.
+          PASSWORD="${UNIXNU_LAB_PASSWORD:-Jnjnjnn}"
+          # The tablet's Data store was made by the 468 golden run from this exact seed, and a
+          # store only resumes when the seed's hash matches, so every build reuses it instead of
+          # making a new one. runtime/inputs.json records the previous seed's hash; drop it.
+          SEED="$WORK/runtime/data.dbr"
+          mkdir -p "$(dirname "$SEED")"
+          rm -f "$SEED" "$WORK/runtime/inputs.json"
+          curl -fL --retry 3 -o "$SEED" "https://github.com/${{ github.repository }}/releases/download/golden-seed-468/data.dbr"
+          want=5d9b7c15ce5ce0e64d836a16cdc3574e2be12b284ccb898cbdd7a0f2fe7bb817
+          got=$(shasum -a 256 "$SEED" | awk '{print $1}')
+          [ "$got" = "$want" ] || { echo "golden Data seed hash $got, expected $want" >&2; exit 1; }
+          printf 'user: unixnu\npassword: %s\n' "$PASSWORD" > "$RUNNER_TEMP/LOGIN.txt"
+          printf 'UNIXNU_LAB_PASSWORD=%s\n' "$PASSWORD" >> "$GITHUB_ENV"
+          chmod 600 "$RUNNER_TEMP/LOGIN.txt"
+          echo "The image boots to the desktop as 'unixnu' with the 468 golden Data seed."
+
+      - name: Prepare the installation
+        run: |
+          set -euo pipefail
+          cd UniXNU
+          ./unixnu defconfig sheng_macos_defconfig -D ../UniXNU-sheng --os "$OS_PROFILE"
+          ./unixnu fetch --os "$OS_PROFILE"
+          ./unixnu ipsw info --os "$OS_PROFILE" | awk 'NR<=6'
+          # freebsd-src's releng/15.1 head has moved past the commit the device repo locks, and
+          # fetch-sources.py clones by branch before checking the commit, so it aborts on drift.
+          # Seed deps/freebsd at the locked commit first; the script then accepts the checkout.
+          lock=../UniXNU-sheng/drivers/Ath12kWifi/tools/source-lock.json
+          dep=../UniXNU-sheng/drivers/Ath12kWifi/deps/freebsd
+          want=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["freebsd"]["commit"])' "$lock")
+          have=$(git -C "$dep" rev-parse HEAD 2>/dev/null || true)
+          if [ "$have" = "$want" ]; then
+            echo "freebsd source already at $want"
+          else
+            rm -rf "$dep"
+            mkdir -p "$dep"
+            git -C "$dep" init -q
+            git -C "$dep" remote add origin https://github.com/freebsd/freebsd-src.git
+            git -C "$dep" sparse-checkout init --cone
+            git -C "$dep" sparse-checkout set sys/compat/linuxkpi sys/net80211 sys/sys
+            git -C "$dep" fetch --depth 1 --filter=blob:none origin "$want"
+            git -C "$dep" checkout --detach FETCH_HEAD
+            echo "freebsd source seeded at $(git -C "$dep" rev-parse HEAD)"
+          fi
+          # prepare-macos-install.py is the device repository's own first-install path: it extracts
+          # the proprietary files, assembles the tree, decrypts OS / SystemOS / App, makes the Data
+          # seed at runtime/data.dbr and signs one root policy per window. root_storage=false only
+          # reuses the checked-in policies and leaves userdata without its .vroot tables.
+          if [ "$BUILD_USERDATA" = true ]; then
+            python3 ../UniXNU-sheng/scripts/prepare-macos-install.py
+          else
+            python3 ../UniXNU-sheng/scripts/prepare-macos-install.py --reuse-policies
+          fi
+          df -g /
+
+      - name: Drop the AEA transport
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          cache = Path('UniXNU/out/ipsw/26C5035r')
+          dropped = kept = 0
+          for archive in sorted(cache.glob('*.dmg.aea')):
+              plain = archive.with_suffix('')
+              record = plain.with_suffix(plain.suffix + '.json')
+              origin = archive.with_suffix(archive.suffix + '.json')
+              if plain.is_file() and record.is_file() and origin.is_file():
+                  archive.unlink()
+                  dropped += 1
+                  print(f'dropped {archive.name}: {plain.stat().st_size >> 20} MiB plaintext and its records stay')
+              else:
+                  kept += 1
+                  print(f'::warning::keeping {archive.name}: the plaintext triple is incomplete')
+          print(f'{dropped} AEA archives dropped, {kept} kept')
+          PY
+          df -g /
+
+      - name: Disable the panic screen
+        run: |
+          set -euo pipefail
+          # The kernel keeps 0xb00 bytes of zero padding behind the entry-probe caves. Stage 1
+          # (92 B) and stage 2 (96 B) leave 0xa40 B for the panic renderer, and the current
+          # clang -Oz output is 0xa4f B: 15 B over, so patch-xnu-entry-probe.py refuses to patch
+          # and the payload stage aborts. The renderer is a diagnostic; this build keeps both
+          # boot-progress bars and drops the panic text screen. The device kernel is not a
+          # source-crypto kernel, so the sealing step inside the same branch does not apply.
+          # Re-enable by deleting this step once upstream widens the padding.
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('UniXNU-sheng/board.toml')
+          text = path.read_text()
+          old = '"panic_screen" = true'
+          if text.count(old) != 1:
+              raise SystemExit('board.toml does not carry exactly one "panic_screen" = true')
+          path.write_text(text.replace(old, '"panic_screen" = false', 1))
+          print('panic_screen disabled for this build')
+          PY
+          grep -n 'panic_screen' UniXNU-sheng/board.toml
+
+      - name: Build the images
+        id: build-images
+        run: |
+          set -euo pipefail
+          cd UniXNU-sheng
+          scripts/package.sh --os "$OS_PROFILE" --uefi ../uefi-sheng
+          df -g /
+
+      - name: Drop any remaining AEA archive
+        run: |
+          set -euo pipefail
+          rm -f UniXNU/out/ipsw/*/*.dmg.aea
+          df -g /
+
+      - name: Build the userdata root image
+        if: inputs.build_userdata
+        run: |
+          set -euo pipefail
+          cd UniXNU
+          python3 - <<'PY'
+          import subprocess, sys
+          sys.path.insert(0, 'scripts')
+          from unixnu.cli import parser
+          from unixnu.config import Context
+          ctx = Context(parser().parse_args(['build', 'userdata', '-D', '../UniXNU-sheng', '--os', 'macos-27']))
+          objects = []
+          for window in ctx.board['userdata']['windows']:
+              name = window['name']
+              table = ctx.tree / 'build' / f'verified-root-{name}' / 'hashes.bin'
+              if not table.is_file():
+                  raise SystemExit(f'missing {table}: the run needs the full root policies (build_userdata=true)')
+              objects += ['--object', f'{name}.vroot={table}']
+              print(f'root policy table {name}.vroot <- {table.name} ({table.stat().st_size} bytes)')
+          subprocess.run(['./unixnu', 'build', 'userdata', '--os', 'macos-27', *objects], check=True)
+          PY
+          df -g /
+
+      - name: Stage the image files
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/IMAGES"
+          rm -rf "$STAGE"; mkdir -p "$STAGE"
+          cp "$WORK/boot/boot.img" "$STAGE/boot.img"
+          cp "$WORK/payload/payload.img" "$STAGE/payload.img"
+          cp "$WORK/kernel/kernel.macho" "$STAGE/kernel.macho"
+          cp "$WORK/package.manifest.json" "$STAGE/package.manifest.json"
+          cp "$WORK/runtime/data.dbr" "$STAGE/data.dbr"
+          cp "$RUNNER_TEMP/LOGIN.txt" "$STAGE/LOGIN.txt"
+          cp "$WORK/tree/build/prime-list.txt" "$STAGE/prime-list.txt" 2>/dev/null || true
+          if [ -f "$WORK/userdata/userdata-root.json" ]; then
+            cp "$WORK/userdata/userdata-root.json" "$STAGE/userdata-root.json"
+          fi
+          python3 - "$STAGE" <<'PY'
+          import hashlib, json, os, platform, subprocess, sys
+
+          stage = sys.argv[1]
+
+          def digest(path):
+              h = hashlib.sha256()
+              with open(path, 'rb') as handle:
+                  for block in iter(lambda: handle.read(8 << 20), b''):
+                      h.update(block)
+              return h.hexdigest()
+
+          def head(repo):
+              return subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
+
+          manifest = json.load(open(os.path.join(stage, 'package.manifest.json')))
+          record = {
+              'created': subprocess.check_output(['date', '-u', '+%Y-%m-%dT%H:%M:%SZ'], text=True).strip(),
+              'runner': os.environ.get('ImageOS', platform.platform()),
+              'xcode': os.environ.get('XCODE_VERSION'),
+              'core_ref': os.environ.get('CORE_REF'),
+              'device_ref': os.environ.get('DEVICE_REF'),
+              'uefi_ref': os.environ.get('UEFI_REF'),
+              'core_head': head('UniXNU'),
+              'device_head': head('UniXNU-sheng'),
+              'uefi_head': head('uefi-sheng'),
+              'builder_head': head('builder'),
+              'os_profile': manifest.get('os_profile'),
+              'configuration': manifest.get('configuration'),
+              'device': manifest.get('device'),
+              'unique_chip_id': os.environ.get('UNIXNU_UNIQUE_CHIP_ID'),
+              'apply_scanout_patch': os.environ.get('APPLY_SCANOUT_PATCH'),
+              'kernel_command_line_bytes': manifest.get('kernel_command_line_bytes'),
+              'device_verified': False,
+              'booted': False,
+              'flashed': False,
+              'note': 'Built from public sources and never booted: this run contacts no device. '
+                      'The porting.toml device-verified flags are unchanged.',
+              'files': {},
+          }
+          for name in sorted(os.listdir(stage)):
+              path = os.path.join(stage, name)
+              if name == 'build-info.json' or not os.path.isfile(path):
+                  continue
+              record['files'][name] = {'bytes': os.path.getsize(path), 'sha256': digest(path)}
+          with open(os.path.join(stage, 'build-info.json'), 'w') as handle:
+              json.dump(record, handle, indent=2, sort_keys=True)
+              handle.write('\n')
+          print(json.dumps(record['files'], indent=2, sort_keys=True))
+          PY
+          ( cd "$STAGE" && shasum -a 256 -- * > SHA256SUMS )
+          ls -lh "$STAGE"
+          echo "STAGE=$STAGE" >> "$GITHUB_ENV"
+
+      - name: Collect the text logs
+        if: always()
+        run: |
+          set -euo pipefail
+          LOGS="$RUNNER_TEMP/build-logs"
+          rm -rf "$LOGS"; mkdir -p "$LOGS"
+          if [ -d UniXNU/out ]; then
+            find UniXNU/out -maxdepth 8 -name '*.log' -exec cp {} "$LOGS/" \; 2>/dev/null || true
+          fi
+          ls -lh "$LOGS" 2>/dev/null || true
+          echo "LOGS=$LOGS" >> "$GITHUB_ENV"
+
+      - name: Compress the userdata root image
+        if: inputs.build_userdata
+        run: |
+          set -euo pipefail
+          IMG="$WORK/userdata/userdata-root.img"
+          [ -f "$IMG" ] || { echo "::error::$IMG was not built"; exit 1; }
+          # The 11.4 GiB AEA archive and the decrypted copies are what the compressed image needs;
+          # the feeds and the tree stay for the cache save at the end.
+          rm -rf UniXNU/out/ipsw
+          df -g /
+          zstd -T0 -9 --long=27 -f "$IMG" -o "$RUNNER_TEMP/userdata-root.img.zst"
+          rm -f "$IMG"
+          size=$(stat -f%z "$RUNNER_TEMP/userdata-root.img.zst")
+          sum=$(shasum -a 256 "$RUNNER_TEMP/userdata-root.img.zst" | awk '{print $1}')
+          printf '%s  userdata-root.img.zst\n' "$sum" > "$RUNNER_TEMP/USERDATA.sha256"
+          printf 'This archive is the userdata root image after\n  zstd -T0 -9 --long=27\nIt must be decompressed before flashing.\n' > "$RUNNER_TEMP/USERDATA.txt"
+          echo "userdata zstd: $((size / 1024 / 1024 / 1024)) GiB ($size bytes)"
+          if [ "$size" -gt 9663676416 ]; then
+            echo "::warning::the compressed image is larger than 9 GiB and will be split into more than three parts"
+          fi
+          ls -lh "$RUNNER_TEMP/userdata-root.img.zst"
+          df -g /
+
+      - name: Split the compressed userdata image
+        if: inputs.build_userdata
+        run: |
+          set -euo pipefail
+          PARTS="$RUNNER_TEMP/userdata-parts"
+          rm -rf "$PARTS"; mkdir -p "$PARTS"
+          split -b 2000m "$RUNNER_TEMP/userdata-root.img.zst" "$PARTS/userdata-root.img.zst.part-"
+          rm -f "$RUNNER_TEMP/userdata-root.img.zst"
+          # Three 2 GiB parts per artifact keep every artifact under GitHub's 10 GB limit.
+          i=0; chunk=1
+          mkdir -p "$RUNNER_TEMP/userdata-chunk-1"
+          mv "$RUNNER_TEMP/USERDATA.sha256" "$RUNNER_TEMP/USERDATA.txt" "$RUNNER_TEMP/userdata-chunk-1/"
+          cat > "$RUNNER_TEMP/userdata-chunk-1/JOIN-THIS.txt" <<'TXT'
+          Join every part of every sheng-userdata-N artifact in N order, then:
+            cat userdata-root.img.zst.part-* > userdata-root.img.zst
+            shasum -a 256 -c USERDATA.sha256
+            zstd -d userdata-root.img.zst -o userdata-root.img
+          The image is the userdata partition as-is; the device repository's cycle script
+          expands it to the full partition geometry before flashing.
+          TXT
+          for part in "$PARTS"/*; do
+            mv "$part" "$RUNNER_TEMP/userdata-chunk-$chunk/"
+            i=$((i + 1))
+            if [ $((i % 3)) -eq 0 ]; then
+              chunk=$((chunk + 1))
+              mkdir -p "$RUNNER_TEMP/userdata-chunk-$chunk"
+            fi
+          done
+          rmdir "$RUNNER_TEMP/userdata-chunk-$chunk" 2>/dev/null || true
+          du -sh "$RUNNER_TEMP"/userdata-chunk-*
+          df -g /
+
+      - name: Upload the image files
+        uses: actions/upload-artifact@v4
+        with:
+          name: sheng-macos27-images
+          path: ${{ runner.temp }}/IMAGES/*
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+      - name: Upload userdata part 1
+        if: inputs.build_userdata
+        uses: actions/upload-artifact@v4
+        with:
+          name: sheng-userdata-1
+          path: ${{ runner.temp }}/userdata-chunk-1
+          if-no-files-found: ignore
+          retention-days: 3
+          compression-level: 0
+
+      - name: Upload userdata part 2
+        if: inputs.build_userdata
+        uses: actions/upload-artifact@v4
+        with:
+          name: sheng-userdata-2
+          path: ${{ runner.temp }}/userdata-chunk-2
+          if-no-files-found: ignore
+          retention-days: 3
+          compression-level: 0
+
+      - name: Upload userdata part 3
+        if: inputs.build_userdata
+        uses: actions/upload-artifact@v4
+        with:
+          name: sheng-userdata-3
+          path: ${{ runner.temp }}/userdata-chunk-3
+          if-no-files-found: ignore
+          retention-days: 3
+          compression-level: 0
+
+      - name: Upload the build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sheng-macos27-logs
+          path: ${{ runner.temp }}/build-logs
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## sheng macOS 27.3 image"
+            echo
+            echo "| Item | Value |"
+            echo "| --- | --- |"
+            echo "| core | \`$CORE_REF\` |"
+            echo "| device | \`$DEVICE_REF\` |"
+            echo "| firmware | \`$UEFI_REF\` |"
+            echo "| profile | \`macos-27.3-26C5035r\` (Mac17,11 / k114cap) |"
+            echo "| platform seed | \`$UNIXNU_UNIQUE_CHIP_ID\` |"
+            echo "| userdata | $BUILD_USERDATA |"
+            echo
+            echo "**No device was contacted.** \`device_verified\`, \`booted\` and \`flashed\` are false in"
+            echo "\`build-info.json\`; nothing was written to \`porting.toml\`."
+            echo
+            echo "- \`sheng-macos27-images\`: \`boot.img\`, \`payload.img\`, \`kernel.macho\`, \`data.dbr\`,"
+            echo "  \`package.manifest.json\`, \`LOGIN.txt\` (user \`unixnu\` and its password),"
+            echo "  \`build-info.json\`, \`SHA256SUMS\`."
+            echo "- \`sheng-userdata-1..3\`: the zstd-compressed \`userdata-root.img\`; see"
+            echo "  \`JOIN-THIS.txt\` in part 1 for the join and decompress commands."
+            echo
+            echo "Artifacts are private to this repository and expire after 3 days."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save build inputs
+        if: always() && steps.build-images.outcome == 'success' && steps.build-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          key: sheng-img-${{ runner.os }}-${{ github.run_id }}
+          path: |
+            UniXNU/out/feeds
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/gpu-reference
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/mesa-work
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/adreno-metal-bridge
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/m2v-target
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/mesa-tu-macos27
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/data.dbr
+            UniXNU-sheng/drivers/Ath12kWifi/deps
+            UniXNU-sheng/.cache/firmware
+
+      - name: Save kernel compile records
+        if: always() && steps.build-images.outcome == 'success' && steps.kernel-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          key: ${{ steps.kernel-sdk.outputs.key }}-${{ github.run_id }}
+          path: |
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/xnu-inputs.json
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/xnu-work
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/fakeroot
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/xnu
+
+      - name: Remove proprietary inputs
+        if: always()
+        run: |
+          rm -rf UniXNU/out/ipsw UniXNU/out/feeds UniXNU-sheng/.cache/firmware
+          rm -rf UniXNU/out/*/*/*/tree/.cache/firmware
+          rm -f "$RUNNER_TEMP/data.dbr" "$RUNNER_TEMP/LOGIN.txt"
+          df -g / || true
