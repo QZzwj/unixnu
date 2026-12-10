@@ -28,7 +28,7 @@
 
 工作区将本机 12 GiB 整合与上游贡献严格分层：通用驱动与系统修复拆分为自包含 PR 提交至上游，完整实机验证数据持续落盘在 [`HANDOFF.md`](HANDOFF.md)，各 fork 同步快照锁定在 [`manifest/repos-sync.json`](manifest/repos-sync.json)。
 
-**🎉 最新进展：** 同 Apple ID **双向隔空投送（AirDrop）**（`awdl0` + `en0` 共存）、WCN7850 Wi-Fi 实测 **528 Mbps** 冒烟 / **443 Mbps** 单流（`39.7 GB` 零错误长稳）、**原生内置 Apple `MTCompactV7` 多指触控板**、壁纸优先有序会话恢复，以及 **NativeMetal** Adreno 740 图形加速均已在真机跑通，对应上游 PR 正在审核中。
+**🎉 最新进展：** **NativeMetal** Adreno 740 图形加速结合 SM8550 GPU LLCC、SYSMEM+LRZ 路由、无锁提交拆分、B2T A2D 硬件拷图与 FastSync L2 UCHE 优化，在真机《赛博朋克 2077》（`1024×768` FSR2 性能模式）基准已跑至 **`19.06 Avg FPS`**（`Min/Max 12.90/28.92`）；同 Apple ID **双向隔空投送（AirDrop）**（`awdl0` + `en0` 共存）、WCN7850 Wi-Fi 实测 **528 Mbps** 冒烟 / **443 Mbps** 单流（`39.7 GB` 零错误长稳）、**原生内置 Apple `MTCompactV7` 多指触控板**与壁纸优先有序会话恢复也均已在真机跑通。
 
 上游文档：[unixnu.com/zh/](https://unixnu.com/zh/)。最新实机里程碑与待办清单：[`HANDOFF.md`](HANDOFF.md)。
 
@@ -39,8 +39,8 @@
 | 子系统 | 状态 | 核心进展与实测数据 |
 | --- | --- | --- |
 | **引导与大内存** | 实机已验证 | `uefi-sheng` 12 GiB 动态 ABL 内存图 + `DarwinBoot` 9 GiB 窗口回收，系统可用物理内存 **10.32 GiB** |
-| **GPU（`NativeMetal` / A740）** | 实机已验证 | macOS 27.3 默认 `gpu_backend = "native"`；桌面与《赛博朋克 2077》稳定运行（720p `10.57 FPS`，`1524×1016` FSR2 `8.56 FPS`） |
-| **CPU 调度与热控** | 实机已验证 | SM8550 ACV BCM + LMh CPUFreq、P 核 SPI 亲和路由、显示等待唤醒 GPU DCVS、多源 `ThermalLevel` 融合（[#171](https://github.com/UniXNU/UniXNU-sheng/pull/171) 已合入） |
+| **GPU（`NativeMetal` / A740）** | 实机已验证 | macOS 27.3 默认 `gpu_backend = "native"` + SM8550 GPU LLCC；桌面与《赛博朋克 2077》稳定运行（`1024×768` FSR2 性能模式 **`19.06 Avg FPS`**，`Min/Max 12.90/28.92`） |
+| **CPU 调度与热控** | 实机已验证 | SM8550 ACV BCM + LMh CPUFreq + `VDD_APC1` 防 LMh 软限频 + 自动热控充电旁路、P 核 SPI 亲和路由、显示等待唤醒 GPU DCVS、多源 `ThermalLevel` 融合（[#171](https://github.com/UniXNU/UniXNU-sheng/pull/171) 已合入） |
 | **Wi-Fi / AirDrop / AirPlay** | 实机已验证 | WCN7850 单跳冒烟 `528.3 Mbps` / 单流 `443.0 Mbps`（`39.7 GB` 零错零泄漏），`awdl0` + `en0` 共存双向 AirDrop，AirPlay 4:2:0 / 软解默认配置 |
 | **输入与音频外设** | 实机已验证 | 原生内置 Apple `MTCompactV7` 多指触控板、Novatek 触控、小米焦点笔 / 2 代笔（磁吸充电 + BLE 压感）、ADSP/CS35L43 扬声器与麦克风、蓝牙 |
 | **休眠与电源管理** | 实机已验证 | `platform-sleep=1` WFI 平台休眠与电源键唤醒（Wi-Fi/蓝牙/SSH 唤醒存活）；AC 同步与 SM8550 `smart_chg` 旁路（[#174](https://github.com/UniXNU/UniXNU-sheng/pull/174)） |
@@ -49,7 +49,7 @@
 
 ## 仓库
 
-本工作区协同维护的 6 个顶层仓库（全部 19 个仓库均已同步至 `huanmeng/sync-20261207` 分支并锁定在 [`manifest/repos-sync.json`](manifest/repos-sync.json)）：
+本工作区协同维护的 6 个顶层仓库（全部 19 个仓库均已同步至 `huanmeng/sync-20261210` 分支并锁定在 [`manifest/repos-sync.json`](manifest/repos-sync.json)）：
 
 | 仓库 | 上游 | 个人 Fork（`zus12873`） | 内容 |
 | --- | --- | --- | --- |
@@ -61,7 +61,7 @@
 | `LLM-Docs` | [UniXNU/LLM-Docs](https://github.com/UniXNU/LLM-Docs) | [zus12873/LLM-Docs](https://github.com/zus12873/LLM-Docs) | UniXNU 跨会话技术文档镜像 |
 
 <details>
-<summary>驱动与工具子模块清单（<code>manifest/repos-sync.json</code> 锁定 13 仓，分支 <code>huanmeng/sync-20261207</code>）</summary>
+<summary>驱动与工具子模块清单（<code>manifest/repos-sync.json</code> 锁定 13 仓，分支 <code>huanmeng/sync-20261210</code>）</summary>
 
 | 子模块路径 | 个人 Fork（`zus12873`） | 说明 |
 | --- | --- | --- |

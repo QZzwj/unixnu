@@ -26,7 +26,7 @@ A personal development workspace for building, booting, and bringing up daily-us
 
 The workspace keeps local 12 GiB hardware integration strictly separated from upstream-ready work: reusable improvements are upstreamed as self-contained pull requests, while this repository tracks hardware verification evidence in [`HANDOFF.md`](HANDOFF.md) and pins reproducible fork snapshots in [`manifest/repos-sync.json`](manifest/repos-sync.json).
 
-**🎉 Latest:** Bidirectional same-Apple-ID **AirDrop** (`awdl0` + `en0` coexistence), **528 Mbps** peak / **443 Mbps** single-stream WCN7850 Wi-Fi (`39.7 GB` zero-error soak), native Apple **`MTCompactV7` multi-touch trackpad**, wallpaper-first ordered session restore, and **NativeMetal** Adreno 740 acceleration are working on hardware; corresponding upstream PR batches are open for review below.
+**🎉 Latest:** **NativeMetal** Adreno 740 acceleration now reaches **`19.06 Avg FPS`** (`Min/Max 12.90/28.92`) in Cyberpunk 2077 (`1024×768`, FSR2 Performance) on hardware via SM8550 GPU LLCC, SYSMEM+LRZ routing, lock-free submit splitting, B2T A2D blits, and FastSync UCHE optimizations; bidirectional same-Apple-ID **AirDrop** (`awdl0` + `en0` coexistence), **528 Mbps** peak / **443 Mbps** single-stream WCN7850 Wi-Fi (`39.7 GB` zero-error soak), native Apple **`MTCompactV7` multi-touch trackpad**, and wallpaper-first ordered session restore are also working on hardware.
 
 Upstream documentation: [unixnu.com](https://unixnu.com). Current hardware milestone and open TODOs: [`HANDOFF.md`](HANDOFF.md).
 
@@ -37,8 +37,8 @@ Verified hardware behavior is kept strictly separate from host-only verification
 | Subsystem | Status | Highlights |
 | --- | --- | --- |
 | **Boot & Memory** | Hardware verified | 12 GiB dynamic ABL memory map (`uefi-sheng`) + 9 GiB `DarwinBoot` window reclaim → **10.32 GiB** usable RAM |
-| **GPU (`NativeMetal` / A740)** | Hardware verified | Default `gpu_backend = "native"` on Adreno 740; desktop + Cyberpunk 2077 (720p `10.57 FPS`, `1524×1016` FSR2 `8.56 FPS`) |
-| **CPU & Thermal** | Hardware verified | SM8550 ACV BCM + LMh CPUFreq, P-core SPI routing, display-wait GPU DCVS, multi-source `ThermalLevel` ([#171](https://github.com/UniXNU/UniXNU-sheng/pull/171) merged) |
+| **GPU (`NativeMetal` / A740)** | Hardware verified | Default `gpu_backend = "native"` on Adreno 740 + SM8550 GPU LLCC; desktop + Cyberpunk 2077 (`1024×768` FSR2 Performance **`19.06 Avg FPS`**, `Min/Max 12.90/28.92`) |
+| **CPU & Thermal** | Hardware verified | SM8550 ACV BCM + LMh CPUFreq + `VDD_APC1` anti-LMh soft cap + thermal charging bypass, P-core SPI routing, display-wait GPU DCVS, multi-source `ThermalLevel` ([#171](https://github.com/UniXNU/UniXNU-sheng/pull/171) merged) |
 | **Wi-Fi / AirDrop / AirPlay** | Hardware verified | WCN7850 `528.3 Mbps` smoke / `443.0 Mbps` single-stream TCP (`39.7 GB` zero-error soak), bidirectional AirDrop over `awdl0` alongside live `en0`, AirPlay 4:2:0 / SW H.264 defaults |
 | **Input & Audio** | Hardware verified | Native built-in Apple `MTCompactV7` multi-touch trackpad, Novatek touch, Focus Pen & Smart Pen Gen 2 (magnetic charge + BLE pressure), ADSP / CS35L43 audio + mic, Bluetooth |
 | **Power & Sleep** | Hardware verified | `platform-sleep=1` WFI suspend & power-key wake with Wi-Fi / BT / SSH survival; AC sync & SM8550 `smart_chg` bypass ([#174](https://github.com/UniXNU/UniXNU-sheng/pull/174)) |
@@ -47,7 +47,7 @@ Verified hardware behavior is kept strictly separate from host-only verification
 
 ## Repositories
 
-Top-level repositories managed alongside this workspace (all 19 repositories synced to branch `huanmeng/sync-20261207` and pinned in [`manifest/repos-sync.json`](manifest/repos-sync.json)):
+Top-level repositories managed alongside this workspace (all 19 repositories synced to branch `huanmeng/sync-20261210` and pinned in [`manifest/repos-sync.json`](manifest/repos-sync.json)):
 
 | Repository | Upstream | Fork (`zus12873`) | Contents |
 | --- | --- | --- | --- |
@@ -59,7 +59,7 @@ Top-level repositories managed alongside this workspace (all 19 repositories syn
 | `LLM-Docs` | [UniXNU/LLM-Docs](https://github.com/UniXNU/LLM-Docs) | [zus12873/LLM-Docs](https://github.com/zus12873/LLM-Docs) | Cross-session UniXNU technical documentation mirror |
 
 <details>
-<summary>Driver &amp; kit submodules pinned in <code>manifest/repos-sync.json</code> (13 repositories, branch <code>huanmeng/sync-20261207</code>)</summary>
+<summary>Driver &amp; kit submodules pinned in <code>manifest/repos-sync.json</code> (13 repositories, branch <code>huanmeng/sync-20261210</code>)</summary>
 
 | Submodule Path | Fork (`zus12873`) | Scope |
 | --- | --- | --- |

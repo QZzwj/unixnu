@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
-  "synced_at": "2026-12-07",
-  "sync_branch": "huanmeng/sync-20261207",
+  "synced_at": "2026-12-10",
+  "sync_branch": "huanmeng/sync-20261210",
   "target_device": "Xiaomi Pad 6S Pro (sheng, SM8550, 12 GiB DRAM)",
   "target_os": "macOS 27.3 (profile macos-27.3-26C5035r)",
-  "latest_milestone": "cd88ax-awdl-roc-coex-on / cd88ay-music-fairplay-on",
+  "latest_milestone": "cd88bt-hazardsp-uche-on (19.06 Avg FPS) / cd88bu-emptyelide-fastsub-on (host-verified)",
   "workspace_repo": "https://github.com/zus12873/unixnu-huanmeng.git",
   "repositories": [
     {
@@ -14,10 +14,10 @@
       "upstream_url": "https://github.com/UniXNU/UniXNU.git",
       "fork_url": "https://github.com/zus12873/UniXNU.git",
       "upstream_branch": "main",
-      "sync_branch": "huanmeng/sync-20261207",
-      "commit": "4655b88d109dccfa8294096f00694d3a8e9ea7bd",
-      "ahead_of_upstream": 108,
-      "summary": "Core UniXNU build system, macOS 27.3 profile, NativeMetal default backend, AirDrop pairing & AirPlay defaults (PR #354), AppleTopCaseDriverV2 prelink (PR #355), ordered session restorer (PR #352), Music.app Widevine (PR #334) + Phase B native FairPlay helper, IDS compat, Focus Pen & fingerprint packaging"
+      "sync_branch": "huanmeng/sync-20261210",
+      "commit": "77b6ba9f91412f4956ebbbb089c567cbd88dbff8",
+      "ahead_of_upstream": 119,
+      "summary": "Core UniXNU build system, macOS 27.3 profile, NativeMetal default backend, AirDrop pairing & AirPlay defaults (PR #354), AppleTopCaseDriverV2 prelink (PR #355), ordered session restorer (PR #352), Music.app Widevine (PR #334) + native FairPlay KSM fallback, >8 GiB VM compressor/swap scaling, locationd deadlock fix, and Adreno740 bump"
     },
     {
       "path": "UniXNU-sheng",
@@ -26,10 +26,10 @@
       "upstream_url": "https://github.com/UniXNU/UniXNU-sheng.git",
       "fork_url": "https://github.com/zus12873/UniXNU-sheng.git",
       "upstream_branch": "main",
-      "sync_branch": "huanmeng/sync-20261207",
-      "commit": "c59b0a2d401b14f16e6b6bb1d472acb6f9fd3074",
-      "ahead_of_upstream": 234,
-      "summary": "Xiaomi Pad 6S Pro (sheng, SM8550, 12 GiB) board package: awdl0/AirDrop & WCN7850 datapath optimizations (PR #178), native Apple MTCompactV7 multitouch trackpad (PR #179), battery AC/smart_chg bypass (PR #174), multi-source ThermalLevel (PR #171 merged), platform sleep, FPC1020/QSEE fingerprint, Focus Pen/Gen 2 stylus, audio & peripherals"
+      "sync_branch": "huanmeng/sync-20261210",
+      "commit": "25d8b33d33b6cc6dc2d2e89f2f6f9289558c9116",
+      "ahead_of_upstream": 247,
+      "summary": "Xiaomi Pad 6S Pro (sheng, SM8550, 12 GiB) board package: SM8550 GPU LLCC + DCVS decoupling + anti-LMh VDD_APC1 soft cap + thermal charging bypass, awdl0/AirDrop & WCN7850 datapath optimizations (PR #178), native Apple MTCompactV7 multitouch trackpad (PR #179), battery AC/smart_chg bypass (PR #174), ACK thermal & Prime X3 scheduling (PR #171/#177), platform sleep, audio & peripherals"
     },
     {
       "path": "UniXNU-sm8550-common",
@@ -38,7 +38,7 @@
       "upstream_url": "https://github.com/UniXNU/UniXNU-sm8550-common.git",
       "fork_url": "https://github.com/zus12873/UniXNU-sm8550-common.git",
       "upstream_branch": "main",
-      "sync_branch": "huanmeng/sync-20261207",
+      "sync_branch": "huanmeng/sync-20261210",
       "commit": "2dc650ca76ae38715cd0712e60a44b14fe251745",
       "ahead_of_upstream": 0,
       "summary": "Shared SM8550 SoC definitions (tracks upstream/main with zero local divergence)"
@@ -50,7 +50,7 @@
       "upstream_url": "https://github.com/UniXNU/uefi-sheng.git",
       "fork_url": "https://github.com/zus12873/uefi-sheng.git",
       "upstream_branch": "sheng",
-      "sync_branch": "huanmeng/sync-20261207",
+      "sync_branch": "huanmeng/sync-20261210",
       "commit": "1f116c586fddd35162da7ecb3cf391cdc64bc436",
       "ahead_of_upstream": 4,
       "summary": "Mu-Silicium UEFI firmware for sheng with 12 GiB dynamic ABL memory map derivation and M6.0 R1 9 GiB window reclaim (10.32 GiB usable RAM)"
@@ -62,10 +62,10 @@
       "upstream_url": "https://github.com/UniXNU/NativeMetal.git",
       "fork_url": "https://github.com/zus12873/NativeMetal.git",
       "upstream_branch": "main",
-      "sync_branch": "huanmeng/sync-20261207",
-      "commit": "8760fe9fd7d39985552ab52e5606a173ece0c42f",
-      "ahead_of_upstream": 10,
-      "summary": "Native Adreno 740 Metal driver stack synced with upstream/main + local A740 stability, rendering, and performance optimizations"
+      "sync_branch": "huanmeng/sync-20261210",
+      "commit": "8a563a882c5ce6e5c9dd337d7d55296d0350c248",
+      "ahead_of_upstream": 26,
+      "summary": "Native Adreno 740 Metal driver stack (upstream PR #69/#70/#71 + A740 SYSMEM+LRZ routing, lock-free inner mutex split, FastSync SP->SP & UBWC4 UCHE coherence, B2T A2D blits, empty-submit elision, scoped MTLFence/render barriers, and HW-VSC groundwork)"
     },
     {
       "path": "LLM-Docs",
@@ -74,10 +74,10 @@
       "upstream_url": "https://github.com/UniXNU/LLM-Docs.git",
       "fork_url": "https://github.com/zus12873/LLM-Docs.git",
       "upstream_branch": "main",
-      "sync_branch": "huanmeng/sync-20261207",
-      "commit": "3eed95ff2841152651df9cc2df71b019025f0fbe",
+      "sync_branch": "huanmeng/sync-20261210",
+      "commit": "cc80d23f6779279b3870669be21cc44d2d6ac165",
       "ahead_of_upstream": 0,
-      "summary": "UniXNU cross-session technical documentation mirror (tracks upstream/main cleanly)"
+      "summary": "UniXNU cross-session technical documentation mirror including sheng 120 FPS Minecraft & ACK roadmap (tracks upstream/main cleanly)"
     },
     {
       "path": "UniXNU/drivers/Adreno740",
@@ -86,10 +86,10 @@
       "upstream_url": "https://github.com/UniXNU/Adreno740.git",
       "fork_url": "https://github.com/zus12873/Adreno740.git",
       "upstream_branch": "main",
-      "sync_branch": "huanmeng/sync-20261207",
-      "commit": "c9fe02ce7ac12a727a80bce6cd16cce016326253",
-      "ahead_of_upstream": 12,
-      "summary": "Bounded snapshot() IB scan (16K dwords / 50 ms, PR #34), Method 21 SubmitManifestFlex (PR #33), lock-free display fence wake, owned-page map & R16 scheduling updates"
+      "sync_branch": "huanmeng/sync-20261210",
+      "commit": "2e7fcc383656049f3fba99371206393086a88730",
+      "ahead_of_upstream": 9,
+      "summary": "Upstream PR #36/#37 (GL drawable broker, coherent WC/WB imports, unlocked retire dc civac) + bounded snapshot() IB scan (PR #34), Method 21 SubmitManifestFlex (PR #33), A740 STOP-edge preempt yield fix, and owned-page map"
     },
     {
       "path": "UniXNU/drivers/AdrenoMetal",
@@ -98,7 +98,7 @@
       "upstream_url": "https://github.com/UniXNU/AdrenoMetal.git",
       "fork_url": "https://github.com/zus12873/AdrenoMetal.git",
       "upstream_branch": "main",
-      "sync_branch": "huanmeng/sync-20261207",
+      "sync_branch": "huanmeng/sync-20261210",
       "commit": "aa461d29ba9a619cd7c58fca9f54c0e89569c6b8",
       "ahead_of_upstream": 8,
       "summary": "Fallback m2v Metal frontend/bridge optimizations, HDR argument encoder support, compact GPU pools"
@@ -110,7 +110,7 @@
       "upstream_url": "https://github.com/UniXNU/AppleKeyStoreState.git",
       "fork_url": "https://github.com/zus12873/AppleKeyStoreState.git",
       "upstream_branch": "main",
-      "sync_branch": "huanmeng/sync-20261207",
+      "sync_branch": "huanmeng/sync-20261210",
       "commit": "9de5dbd032c8bf4abe178c0c2732e0b5345f9258",
       "ahead_of_upstream": 2,
       "summary": "macOS soft screen-lock latch (sel 8/32 -> sel 9 kIOReturnNotPermitted on empty passcode) + per-user NotFound"
@@ -122,7 +122,7 @@
       "upstream_url": "https://github.com/UniXNU/ArmCpu.git",
       "fork_url": "https://github.com/zus12873/ArmCpu.git",
       "upstream_branch": "main",
-      "sync_branch": "huanmeng/sync-20261207",
+      "sync_branch": "huanmeng/sync-20261210",
       "commit": "d5d84ebd435e62fddaae09e65eaad27fdb8df451",
       "ahead_of_upstream": 2,
       "summary": "Post-SMP round-robin peripheral SPI IRQ retargeting to online P-cores + R16 updates"
@@ -134,7 +134,7 @@
       "upstream_url": "https://github.com/UniXNU/DarwinBoot.git",
       "fork_url": "https://github.com/zus12873/DarwinBoot.git",
       "upstream_branch": "main",
-      "sync_branch": "huanmeng/sync-20261207",
+      "sync_branch": "huanmeng/sync-20261210",
       "commit": "2f804f726e42c5d04030dafb6bb5cc8e07979daf",
       "ahead_of_upstream": 5,
       "summary": "9 GiB DarwinBoot memory window, /chosen/darwinboot-memory-floor, and relocated DxeCore HOB list size recovery"
@@ -146,7 +146,7 @@
       "upstream_url": "https://github.com/UniXNU/GopFramebuffer.git",
       "fork_url": "https://github.com/zus12873/GopFramebuffer.git",
       "upstream_branch": "main",
-      "sync_branch": "huanmeng/sync-20261207",
+      "sync_branch": "huanmeng/sync-20261210",
       "commit": "530edd8ab21add281e624b60c148b7941405f82b",
       "ahead_of_upstream": 9,
       "summary": "Display-wait GPU DCVS wakeup hint, lock-free ring fence fallback, 8 ms IRQ safety timer, panel-off export & display perf fixes"
@@ -158,7 +158,7 @@
       "upstream_url": "https://github.com/UniXNU/SoftwareAES.git",
       "fork_url": "https://github.com/zus12873/SoftwareAES.git",
       "upstream_branch": "main",
-      "sync_branch": "huanmeng/sync-20261207",
+      "sync_branch": "huanmeng/sync-20261210",
       "commit": "94767e2cc32b2f4eebae20c83e003b556bd04cf6",
       "ahead_of_upstream": 3,
       "summary": "Per-device FairPlay Streaming key 0x89c derivation and refusal telemetry"
@@ -170,7 +170,7 @@
       "upstream_url": "https://github.com/UniXNU/XnuPrelink.git",
       "fork_url": "https://github.com/zus12873/XnuPrelink.git",
       "upstream_branch": "main",
-      "sync_branch": "huanmeng/sync-20261207",
+      "sync_branch": "huanmeng/sync-20261210",
       "commit": "cece654a0d2eb258acd6ec0d221ff0ccf7a47b64",
       "ahead_of_upstream": 1,
       "summary": "Prune IOKitPersonalities targeting bundles outside prelink closure (PR #10)"
@@ -182,7 +182,7 @@
       "upstream_url": "https://github.com/UniXNU/Ath12kWifi.git",
       "fork_url": "https://github.com/zus12873/Ath12kWifi.git",
       "upstream_branch": "main",
-      "sync_branch": "huanmeng/sync-20261207",
+      "sync_branch": "huanmeng/sync-20261210",
       "commit": "9f32a5e3ea0f67072be63605d5d1c45edfe0416e",
       "ahead_of_upstream": 58,
       "summary": "WCN7850 AWDL/AirDrop engine, nonblocking ROC, REO mode-0 recovery & dedup, HE MCS 12/13 clamp, 4096/2048 RXDMA + 2048-slot TX ring & coexistence pacing (PR #18)"
@@ -194,7 +194,7 @@
       "upstream_url": "https://github.com/UniXNU/QcaBluetooth.git",
       "fork_url": "https://github.com/zus12873/QcaBluetooth.git",
       "upstream_branch": "main",
-      "sync_branch": "huanmeng/sync-20261207",
+      "sync_branch": "huanmeng/sync-20261210",
       "commit": "34db3aed7a73ccc3834c2b5b413c2ad053065487",
       "ahead_of_upstream": 1,
       "summary": "2.4 GHz Wi-Fi/AWDL LE scan window and duty-cycle coexistence cap (PR #7)"
@@ -206,7 +206,7 @@
       "upstream_url": "https://github.com/UniXNU/ShengHidInput.git",
       "fork_url": "https://github.com/zus12873/ShengHidInput.git",
       "upstream_branch": "main",
-      "sync_branch": "huanmeng/sync-20261207",
+      "sync_branch": "huanmeng/sync-20261210",
       "commit": "06d783cfaeb5a2020423fe55038ab51aec813229",
       "ahead_of_upstream": 4,
       "summary": "Focus Pen digitizer/BLE/3-key intake (PR #7), Xiaomi Smart Pen Gen 2 BLE discovery fallback, hover & touch lift/idle fixes"
@@ -218,7 +218,7 @@
       "upstream_url": "https://github.com/UniXNU/ShengNovatekTouch.git",
       "fork_url": "https://github.com/zus12873/ShengNovatekTouch.git",
       "upstream_branch": "main",
-      "sync_branch": "huanmeng/sync-20261207",
+      "sync_branch": "huanmeng/sync-20261210",
       "commit": "c5987b839cee3317afe277fbbc72717b0d28bd93",
       "ahead_of_upstream": 3,
       "summary": "Common-mode noise frame isolation, lid/hover reference rebuild, 64-byte frame header peek"
@@ -230,7 +230,7 @@
       "upstream_url": "https://github.com/UniXNU/ShengUfs.git",
       "fork_url": "https://github.com/zus12873/ShengUfs.git",
       "upstream_branch": "main",
-      "sync_branch": "huanmeng/sync-20261207",
+      "sync_branch": "huanmeng/sync-20261210",
       "commit": "da1a072a0a17960b2c30723edfe952dbec1a5ff8",
       "ahead_of_upstream": 6,
       "summary": "Cached coherent CPU mapping for WCN7850 96 MiB DMA window (PR #15) and non-quarantining shared QSEE RPMB pass-through"
