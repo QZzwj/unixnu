@@ -11,3 +11,13 @@ jobs:
     timeout-minutes: 5
     steps:
       - run: echo ok
+  mac14:
+    runs-on: macos-14
+    timeout-minutes: 10
+    steps:
+      - run: echo ok
+  mac26:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - run: echo ok
