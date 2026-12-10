@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-10 09:58
+更新时间：2026-12-10 10:48
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,27 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0-cd88bu. 冲刺 `20.0+ Avg FPS` 仅 payload 镜像 `cd88bu-emptyelide-fastsub-on`（空 `CP_NOP` submit 省略 + A740 submit 边界/静态初始化冗余清刷收敛 + `MTLFence`/Render `memoryBarrier`/`synchronizeResource` 阶段化 + `P0-1` 跨 submit GPU 间隙 & `512×384` LRZ 未命中诊断）构建与离线审计完成（2026-12-10 10:48；Not run on hardware，待实机 RAM 启动验证）
+
+- **查重与实机前探结论（开始开发前）**：
+  - 查过 `UniXNU/NativeMetal`（`main` 及 PR `#71`）、`UniXNU/LLM-Docs`（`main`）及本地固定 `UniXNU/drivers/Adreno740/NativeAdrenoRing.cpp` 与 Mesa `freedreno_lrz.h`：上游 `NativeMetal` 尚未实现零命令/零段空 submit 省略、A740 末段/首段与内核环 prologue/epilogue 去重同步，或 `MTLFence`/Render `memoryBarrier`/`synchronizeResource` 阶段化。
+  - **在驻留 `cd88bt` 上先完成零重编摸底（`UserSettings.json` 已恢复 `1524×1016` `cmp OK`）**：实测 `NATIVE_METAL_SCHEDULED_PRESENT=1` 仅 **`12.59 Avg FPS`**（`Min/Max 7.83/24.16`、`P50/P95/P99 77.07/127.48/157.38 ms`、`1% Low 5.14`、8 切片 `[10.6, 11.2, 14.9, 19.4, 18.3, 11.5, 8.9, 12.6]`、`therm_cap=0`、`panel_off=0`），较默认 `19.06 Avg FPS` 退步 `-34%`（未完成 drawable 过早提交触发 Ring 0 / `WindowServer` 抢占抖动），明确在 A740 上永久保持关闭。
+  - **深度审计 `cd88bt` `P0-1` 与实机 `10,291` 份 Cyberpunk `.nmir3` 缓存**：
+    1. 完整帧节奏为 `43` Cyberpunk submits + `1` WindowServer submit = `44 submits/帧`，其中 **`8/43`（`18.6%`）** 为 `entries=0, draws=0, bar=0, total=0.00ms` 空 `CP_NOP` submit（每帧白烧 8 次内核 prologue 全 L2 清空 + epilogue IRQ）；且其余 35 次有效 submit 每次边界都经历 `close_current_segment()` → 内核 epilogue → 内核 prologue → `ensure_a740_3d_static_init()` **四重冗余缓存清刷**（`zero` 屏障中约 `20k/37.7k` 与 `81%` 剩余 `uche_clean(zero)` 来自此处）；
+    2. 审计全部 `157/157` 份重型 `HAS_KILL` `fs=32/48` `instrlen>=250` 着色器均为 `writes_depth=0, no_earlyz=0`（100% 满足 LRZ 条件），但 `sub #31243 #01`（`064a581dac913d37.nmir3`）存在条件投影 + `rcp` 改写深度分支，且 Mesa `fd_lrzfc_layout<A7XX>::metadata[512]` 为硬件不透明格式，因此放弃不安全的 `ds=f260 -> ds=f252` 盲拷 LRZ，改为内置零开销开关 `NATIVE_METAL_LOG_LRZ_MISS=1` 上机查明 `sub #31257 #03/#06` 与 `sub #31255 #01` 的精确 VA/失效原因。
+- **已合入本地的提交（零 AI 署名；未 push；未开 PR）**：
+  - **`NativeMetal`（`local/integration-20261202-2077 @ 8a563a882c5ce6e5c9dd337d7d55296d0350c248`，叠加在 `0c9f0bf` 之上）**：
+    - **空 submit 省略（`batch_builder.rs`、`lib.rs`）**：`CommandPlan::is_empty()` 与 `PreparedSubmit::into_leases()` 配合 `batch_commit_impl` Phase 1/Phase 3 快路径，当零命令或零段且 `last_submitted_fence > 0 && poll_status().is_ok()` 时直接复用上次 fence、归还 lease 并解除 pin，避免向内核提交空 `CP_NOP`（开关 `NATIVE_METAL_DISABLE_EMPTY_BATCH_ELIDE=1`），并在 `command_count == 0` 时跳过 `P0-1` 剖析器强开空段；
+    - **A740 submit 边界与静态初始化去重（`ib_writer.hpp`、`ib_writer.cpp`、`sysmem_3d.cpp`）**：`IbWriter::finish()` 末段调用 `emit_a740_submit_end_sync()`（仅 A740 末段；段间切分与 A750 保持全屏障；开关 `NATIVE_METAL_DISABLE_FAST_SUBMIT_END=1`），仅在内核 epilogue `CCU_INVALIDATE_*` 前清洗脏 CCU/Blit 并排空挂起 `CP_REG_TO_MEM`/`CP_COND_WRITE5`/`LRZ_FLUSH_INVALIDATE`/`ZPASS_DONE`，纯计算 submit 发 `0` 包（交由内核 epilogue `CACHE_CLEAN (0x31)+IRQ` 顺序刷出 UCHE）；A740 0 号非续段 `ensure_a740_3d_static_init()` 跳过已被内核 prologue/epilogue 执行的 `CCU_INVALIDATE_*`/`CACHE_INVALIDATE7`/首个 `WFI`（开关 `NATIVE_METAL_DISABLE_FAST_STATIC_INIT=1`），并新增精确 `last_pkt_was_wfi_` 追踪确保 `sysmem_3d.cpp` 写 `RB_CCU_CNTL` 严格紧跟 `CP_WAIT_FOR_IDLE`；
+    - **阶段化 `MTLFence` / Render `memoryBarrier` / `synchronizeResource`（`NativeMetalV2FFI.h`、`NativeAdrenoMetalV2.mm`、`batch_builder.rs`、`lib.rs`、`emitter.cpp`）**：新增 `nm_v2_batch_fence_sync_scoped` 与 `nm_v2_batch_barrier_scoped`（并修复 `emitter.cpp` 渲染通道内 `fb_fetch_only` 与 `NM_STAGE_TOP_OF_PIPE == 1` 的编码冲突），使 Compute/Blit/Render `updateFence:`/`waitForFence:` 与非 `RenderTargets` 的 Render `memoryBarrierWithScope` 按实际阶段传播（Compute/Vertex `SP->SP` 命中 Fast Path A 零清 L2；开关 `NATIVE_METAL_DISABLE_SCOPED_FENCE_SYNC=1`）；`NMV2BlitCommandEncoder::synchronizeResource:` 改为仅 GPU→CPU 刷写（`invalidate=0`，不清空 L2 UCHE；开关 `NATIVE_METAL_DISABLE_SYNC_RES_NO_INV=1`）；
+    - **诊断增强**：`P0-1` 输出跨 submit GPU 间隙 `gap_us`/`gap_ms` 与 `elided_empty`，`NATIVE_METAL_LOG_FAST_SYNC=1` 增加 ObjC `SyncDiag`（`event_waits`/`fence_syncs`/`render_mb`/`sync_res`），新增零开销 `NATIVE_METAL_LOG_LRZ_MISS=1` 记录 `512×384` 深度面 `CLEAR`/`MISS_LOAD`/`INVAL_CMD`。
+    - **主机测试 ALL PASS（Not run on hardware）**：`verify_mesa_pin.py`（11/11）、`verify_schemas.py`（4/34，C++ ASan/UBSan + 4 Rust tests）、`cargo test -p metal-plan --lib`（**49/49**，含 `cd88bu_empty_plan_scoped_fence_and_render_barrier`）、`cargo test -p backend-xnu-adreno --lib`（21/21）、`cargo test -p native-metal-v2-ffi --features host-mock --lib`（`test_cd88bu_empty_batch_elision_and_scoped_sync_ffi`、`test_cd88bp_lock_split_batch_pools_pending_destroys_and_pin_disarm`、`phase5_arena_ffi_bindless_vbo_and_ro_compute_access` 3/3 PASS）、`cargo check -p native-metal-v2-ffi --release` 零新增警告、`pm4_a740_test` ASan/UBSan `-Werror` **全 11 模式 PASS**（含新增 `Track G cd88bu` 6 项子测与 `RB_CCU_CNTL` WFI 不变量校验）。
+- **仅 payload 启动镜像 `cd88bu-emptyelide-fastsub-on` 构建与离线审计 ALL PASS（复用 `cd88bm` 内核 `7273fedd…`，`kernel-text-budget.py` `0x1d758e` 余量 `+14,962 B`、`__TEXT` 增量 `0 B`，308 份 `v35` AIR 种子 `45b05480…` 零重编，Data 种子 `39f9ad3f…` 保留；Not run on hardware）**：
+  - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bu-emptyelide-fastsub-on.img`（`210,907,136` B，SHA-256 **`524b6317f1dccd2f7c611c584ba381471b8ee4a0488b8524ac457a0a2743cd4a`**，`bootimg-contents.py` PASS）；
+  - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88bu-emptyelide-fastsub-on.img`（`209,715,200` B，SHA-256 **`a511573a7036608ac03a2e536ea97154ecc7537f3b5d219b9bcc510bd440fb25`**，`unixnu.toml` 与 `cd88bt` 逐字节一致，`args: awdl=1`）；
+  - **驱动与溯源**：`driver_rev=8a563a882c5ce6e5c9dd337d7d55296d0350c248`、`signed_executable_sha256=dcdc34972e01a303a344f27743d2633fbc64c9eeab10eebca12192d99c03e78d`、`cdhash=339a55563592c6a79a26241b903d8c94201a5b49`（`objc_sync_imports=0` / `objc_msgsend_stubs=0` / `cxx_objc_personality_imports=0`；`codesign --verify --deep --strict` PASS，已写入 `kernel.macho.trustcache` `451,820` B）；溯源 `UniXNU/out/provenance/cd88bu-emptyelide-fastsub-on{,-images}.json`；OS DMG `/private/tmp/unixnu-os-26C5035r` 已干净卸载。
+- **下一步**：待用户将平板进 fastboot 并确认同意当次 RAM 启动后，`fastboot boot` `boot-v4-payload.bigwin-cd88bu-emptyelide-fastsub-on.img`：① 跑断电凉机无剖析器 `1024×768` 基准冲击 **`20.0+ Avg FPS`**；② 跑 `P0-1 + NATIVE_METAL_LOG_FAST_SYNC=1 + NATIVE_METAL_LOG_LRZ_MISS=1` 核实 `elided_empty`、`gap_us`、`zero`/`uche_clean` 降幅、`ObjC SyncDiag` 以及 `ds=f252` `#06` LRZ 未命中的精确根因。当前所有本地提交均未 push。
 
 ### 0-cd88bt. 冲刺 `20+ Avg FPS` 仅 payload 镜像 `cd88bt-hazardsp-uche-on`（修复 `cd88bs` 混合 submit 中 `dirty_ccu_or_blit` 死锁）实机验证完成：`FastSync` `uche_clean(cs_tex)` `39,300 -> 0`、`cs_buf_only +41.1%`、全 L2 清空 `-34.3%`、断电凉机 **`19.06 Avg FPS`**（Max FPS `28.92` / Slice 4 `25.6` 新高），且 `PasswordBreachAgent` 跨重启 50 分钟零拉起（2026-12-10 09:58；已 RAM 启动稳态 `cd88bt`）
 
