@@ -49,7 +49,7 @@
 
 ## 仓库
 
-本工作区协同维护的 6 个顶层仓库（全部 19 个仓库均已同步至 `huanmeng/sync-20261210` 分支并锁定在 [`manifest/repos-sync.json`](manifest/repos-sync.json)）：
+本工作区协同维护的 6 个顶层仓库（全部 19 个仓库均已同步至 `huanmeng/main` 分支并锁定在 [`manifest/repos-sync.json`](manifest/repos-sync.json)）：
 
 | 仓库 | 上游 | 个人 Fork（`zus12873`） | 内容 |
 | --- | --- | --- | --- |
@@ -61,7 +61,7 @@
 | `LLM-Docs` | [UniXNU/LLM-Docs](https://github.com/UniXNU/LLM-Docs) | [zus12873/LLM-Docs](https://github.com/zus12873/LLM-Docs) | UniXNU 跨会话技术文档镜像 |
 
 <details>
-<summary>驱动与工具子模块清单（<code>manifest/repos-sync.json</code> 锁定 13 仓，分支 <code>huanmeng/sync-20261210</code>）</summary>
+<summary>驱动与工具子模块清单（<code>manifest/repos-sync.json</code> 锁定 13 仓，分支 <code>huanmeng/main</code>）</summary>
 
 | 子模块路径 | 个人 Fork（`zus12873`） | 说明 |
 | --- | --- | --- |

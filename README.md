@@ -47,7 +47,7 @@ Verified hardware behavior is kept strictly separate from host-only verification
 
 ## Repositories
 
-Top-level repositories managed alongside this workspace (all 19 repositories synced to branch `huanmeng/sync-20261210` and pinned in [`manifest/repos-sync.json`](manifest/repos-sync.json)):
+Top-level repositories managed alongside this workspace (all 19 repositories synced to branch `huanmeng/main` and pinned in [`manifest/repos-sync.json`](manifest/repos-sync.json)):
 
 | Repository | Upstream | Fork (`zus12873`) | Contents |
 | --- | --- | --- | --- |
@@ -59,7 +59,7 @@ Top-level repositories managed alongside this workspace (all 19 repositories syn
 | `LLM-Docs` | [UniXNU/LLM-Docs](https://github.com/UniXNU/LLM-Docs) | [zus12873/LLM-Docs](https://github.com/zus12873/LLM-Docs) | Cross-session UniXNU technical documentation mirror |
 
 <details>
-<summary>Driver &amp; kit submodules pinned in <code>manifest/repos-sync.json</code> (13 repositories, branch <code>huanmeng/sync-20261210</code>)</summary>
+<summary>Driver &amp; kit submodules pinned in <code>manifest/repos-sync.json</code> (13 repositories, branch <code>huanmeng/main</code>)</summary>
 
 | Submodule Path | Fork (`zus12873`) | Scope |
 | --- | --- | --- |
