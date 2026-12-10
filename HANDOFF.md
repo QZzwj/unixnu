@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-10 08:32
+更新时间：2026-12-10 08:44
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,7 +14,7 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88bt. 冲刺 `20+ Avg FPS` 仅 payload 镜像 `cd88bt-hazardsp-uche-on`（修复 `cd88bs` 混合 submit 中 `dirty_ccu_or_blit` 死锁导致的 `39,300` 次冗余 `CACHE_FLUSH7`）已构建并通过全量主机与离线审计——待平板唤醒后同步收尾 `PasswordBreachAgent` 根因修复并获同意 RAM 启动实测（2026-12-10 08:32；Not run on hardware）
+### 0-cd88bt. 冲刺 `20+ Avg FPS` 仅 payload 镜像 `cd88bt-hazardsp-uche-on`（修复 `cd88bs` 混合 submit 中 `dirty_ccu_or_blit` 死锁导致的 `39,300` 次冗余 `CACHE_FLUSH7`）已构建并通过全量主机与离线审计 + `PasswordBreachAgent` 空载高 CPU 根因定位与持久化修复已完成（2026-12-10 08:44；`cd88bt` Not run on hardware，`PasswordBreachAgent` 修复已在实机生效并验证）
 
 - **已合入本地的提交（零 AI 署名；未 push；未开 PR）**：
   - **`NativeMetal`（`local/integration-20261202-2077 @ 0c9f0bfae09405b9c5d390109c721fffccac6616`，叠加在 `06331be3` 之上）**：
@@ -25,10 +25,17 @@
   - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bt-hazardsp-uche-on.img`（`210,907,136` B，SHA-256 **`0be45dfc014a0613320e20fb6c6785292b9188b7721ba7e39bb8dc825154b6f8`**，`bootimg-contents.py` PASS）；
   - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88bt-hazardsp-uche-on.img`（`209,715,200` B，SHA-256 **`4e265752779371ff8e85f33ed6a7c7b6def24ed852d5323383bf94963cf366b7`**，`unixnu.toml` 与 `cd88br`/`cd88bq` 逐字节一致，`args: awdl=1`）；
   - **驱动与溯源**：`driver_rev=0c9f0bfae09405b9c5d390109c721fffccac6616`、`signed_executable_sha256=40ac55d8443bd180ce7ac3ce8dfd3be2ede11024ac386c9ee06625cf879cc707`、`cdhash=ba2a656cbd6147588561756a5de0448279512832`（`objc_sync_imports=0` / `objc_msgsend_stubs=0` / `cxx_objc_personality_imports=0`；`codesign --verify --deep --strict` PASS，已写入 `kernel.macho.trustcache` `451,820` B）；溯源 `UniXNU/out/provenance/cd88bt-hazardsp-uche-on{,-images}.json`；OS DMG `/private/tmp/unixnu-os-26C5035r` 已干净卸载。
-- **`PasswordBreachAgent` 空载高 CPU 排查进展（待平板唤醒后验证日志并落盘修复）**：
-  - 实机已核实：`com.apple.Safari.PasswordBreachAgent`（`/System/Cryptexes/App/usr/libexec/PasswordBreachAgent`，`gui/501` 用户态 LaunchAgent）由 `com.apple.Safari.PasswordBreachHelper.PeriodicLookupActivity`（`Delay=300 s`、允许电池运行 `AllowBattery=true`、`Interval=604800 s`）于登录后 5 分钟经 XPC 事件拉起，单次突发吃掉 **`53.19` CPU 秒**（满载单核将空载 SoC 顶至 `76.5 °C` / `-2005 mA`），随后回到 `0.0%` `S` 态休眠（非无限死循环）；
-  - 嵌入式沙箱配置显示其读 `~/Library/Safari/PasswordBreachStore.plist`、`~/Library/Safari/PasswordBreachAwarenessConfigurationBag.plist` 及 Safari 偏好 `PasswordBreachDetectionOn`；当前平板休眠/离线（非 fastboot），待唤醒后先读取上述 plist 与 `log show --predicate 'process == "PasswordBreachAgent"'` 确认是正常 scrypt 扫描还是失败重试循环，再通过关闭 `PasswordBreachDetectionOn` 及 `launchctl disable gui/501/com.apple.Safari.PasswordBreachAgent`（持久化在 `/var/db/com.apple.xpc.launchd/disabled.501.plist`）根治。
-- **下一步（Not run on hardware）**：① 平板唤醒进入桌面后读取 `PasswordBreachStore.plist` 与日志并完成 `PasswordBreachAgent` 持久化修复；② 进入 fastboot 并获用户当次明确同意后，执行 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88bt-hazardsp-uche-on.img`，验证 `FastSync` `cs_buf_only` 跃升、`uche_clean(cs_tex)` 清零并断电凉机冲击 `20+ Avg FPS`。当前所有本地提交均未 push。
+- **`PasswordBreachAgent` 空载高 CPU 根因定位与实机持久化修复完成（2026-12-10；已实机验证生效，待重启 `cd88bt` 后复验跨重启持久化）**：
+  - **上游查重**：查过 `UniXNU/AppleKeyStoreState` 与 `UniXNU/*` PR/Issue（关键词 `AppleKeyStore` / `aks_ref_key` / `PasswordBreach` / `25291`），无对应上游修复或 Issue；`UniXNU/drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp` 明确设计为不模拟 SEP `aks_ref_key`（共 41 个 `aks_ref_key_*` 符号），仅提供软件 `aks_wrap_key`/`aks_unwrap_key`。
+  - **完整实机根因链（统一日志 + `SafariCore`/`SafariShared` 反汇编 + `secd` 统计 100% 实证）**：
+    1. 每次开机后 5 分钟（`PeriodicLookupActivity`，`Delay=300 s` / `Interval=604800 s` / `AllowBattery=true`），`dasd`/`UserEventAgent` 拉起 `com.apple.Safari.PasswordBreachAgent`（前一次 `cd88br` 启动 `PID 1101` 与本次 `cd88bs` 启动 `PID 1419` 均复现）；`WBSPasswordBreachSettings.isPasswordBreachDetectionEnabled` 缺省返回 `YES`。
+    2. `+[WBSPasswordBreachStore _createPersistentIdentifierCanary]` 调用 `SecItemAdd` 创建带 `<SecAccessControlRef: cku;dacl(true)>`（`class 10`, `bag: -3`）的 canary 钥匙串项；因含 `dacl` 访问控制，`secd` 走 `aks_ref_key` 路径，被 `AppleKeyStoreState` 按设计返回 `kAksUnsupported (0xe00002c7)`，导致 `secd` 报 `OSStatus -25291`（`"aks_ref_key: e00002c7 failed to 'encrypt' item (class 10, bag: -3)"`，单次启动失败 **`26` 次**；最近 9 小时全系统 `secd` `aks_ref_key` 失败 **`52/52`（100%）** 全部来自 `PasswordBreachAgent` 的 `PID 1101` 与 `PID 1419`）。
+    3. `_createPersistentIdentifierCanary` 失败返回 `nil` → `WBSPasswordBreachStore` 的 `createEmptyStore` 闭包（`__61-[WBSPasswordBreachStore initWithBackingStoreURL:accessMode:]_block_invoke`）直接返回 `nil` → 触发 `NSCocoaErrorDomain Code=3851 ("Failed to encode backing store")`（单次启动 `8` 次），**`~/Library/Safari/PasswordBreachStore.plist` 永远无法落盘**（`lastSessionCompletionDate == nil`、`resultRecords` 恒为空）。
+    4. 因此**每次开机**都误以为零密码检查过：对全部钥匙串密码重跑 CPU 密集型 scrypt（首条 HTTPS 请求前纯吃 CPU `~42 s`，`09:00:16–09:06:36` 累计 **`53.20` CPU 秒**，把空载 SoC 顶到 `76.5 °C / -2,005 mA`），下载 `65 × 566,605 B ≈ 36.8 MB` 泄露前缀桶，写盘全部失败丢弃结果，下次重启继续从头白跑。
+  - **实机持久化修复与验证（零内核改动、零 `__TEXT` 占用、避免伪造 41 个 SEP `aks_ref_key_*` 破坏现有钥匙串/LA/Passkeys、完全可逆）**：
+    1. 调用系统官方接口 `+[WBSPasswordBreachSettings setPasswordBreachDetectionEnabled:NO]`，已写入 `~/Library/Containers/com.apple.Safari/Data/Library/Preferences/com.apple.Safari.plist` 的 `PasswordBreachDetectionOn = 0`（独立新进程复测 `WBSPasswordBreachSettings.isPasswordBreachDetectionEnabled = False`）；
+    2. 执行 `launchctl disable gui/501/com.apple.Safari.PasswordBreachAgent` + `launchctl bootout gui/501/com.apple.Safari.PasswordBreachAgent`：实机核实 `launchctl print-disabled gui/501` 为 `disabled`、`/var/db/com.apple.xpc.launchd/disabled.501.plist`（位于持久化 Data 卷且不被 `BootWatchdogPolicy.c` 覆写）已写入 `"com.apple.Safari.PasswordBreachAgent" => true`、`pgrep -la PasswordBreachAgent` 为空、服务已干净卸载。
+- **下一步（Not run on hardware）**：进入 fastboot 并获用户当次明确同意后，执行 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88bt-hazardsp-uche-on.img`，开机后核实驱动 SHA-256 `40ac55d8…` 与 `PasswordBreachAgent` 跨重启保持禁用（零拉起），随后验证 `FastSync` `cs_buf_only` 跃升、`uche_clean(cs_tex)` 清零并断电凉机（`caffeinate -d -i -u`）冲击 `20+ Avg FPS`。当前所有本地提交均未 push。
 
 ### 0-cd88bs. 仅 payload 镜像 `cd88bs-uche-indclean-on`（`UseResource` 去 `ALL_COMMANDS` + 计算纹理 `memoryBarrier` 打标 + A740 纯 UCHE UBWC4 一致性 + Mesa `INDIRECT_READ` `CACHE_CLEAN` 零清 L2）实机诊断完成——抓出 `dirty_ccu_or_blit` 死锁（`39,300` 次冗余 `CACHE_FLUSH7`）并已由 `cd88bt` 修复（2026-12-10 01:05；已 RAM 启动，实机诊断完毕）
 
