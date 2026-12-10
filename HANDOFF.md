@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-10 00:31
+更新时间：2026-12-10 08:32
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,7 +14,23 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88bs. 冲刺 `20+ Avg FPS` 仅 payload 镜像 `cd88bs-uche-indclean-on`（`UseResource` 去 `ALL_COMMANDS` + 计算纹理 `memoryBarrier` 打标 + A740 纯 UCHE UBWC4 一致性 + Mesa `INDIRECT_READ` `CACHE_CLEAN` 零清 L2）已构建并通过全量主机与离线审计——待获用户同意后 RAM 启动实测（2026-12-10 00:31；Not run on hardware）
+### 0-cd88bt. 冲刺 `20+ Avg FPS` 仅 payload 镜像 `cd88bt-hazardsp-uche-on`（修复 `cd88bs` 混合 submit 中 `dirty_ccu_or_blit` 死锁导致的 `39,300` 次冗余 `CACHE_FLUSH7`）已构建并通过全量主机与离线审计——待平板唤醒后同步收尾 `PasswordBreachAgent` 根因修复并获同意 RAM 启动实测（2026-12-10 08:32；Not run on hardware）
+
+- **已合入本地的提交（零 AI 署名；未 push；未开 PR）**：
+  - **`NativeMetal`（`local/integration-20261202-2077 @ 0c9f0bfae09405b9c5d390109c721fffccac6616`，叠加在 `06331be3` 之上）**：
+    - `rust/metal-plan/src/batch_builder.rs`：将未追踪显式计算纹理/堆屏障 `cs_tex_scope` 额外打标 bit 5（`32u`，`[COMPUTE, COMPUTE, 1|2|32]`）；
+    - `cpp/pm4-a740/src/ib_writer.cpp`：对 `HazardTracker` 已证明 `src_stages` 与 `dst_stages` 均不含 `COLOR_OUTPUT`/`DEPTH_STENCIL`/`BLIT` 的 `SP -> SP` 屏障（`(resource_hints & 32u) == 0`），不再被无关 render target 的 `NM_DIRTY_CCU_*` 阻断 Fast Path A（同时保留 `NM_DIRTY_CCU_*` 留待该 RT 自己的 `COLOR_OUTPUT/DEPTH_STENCIL` 屏障清洗；开关 `NATIVE_METAL_DISABLE_HAZARD_SP_FAST_SYNC=1`）；对未追踪显式屏障（`bit 5`），若因脏 CCU 跌出 Fast Path A 则不再被 `stages_exclude_ccu` 拦住 CCU 清洗，根治死锁；
+    - **主机测试 ALL PASS（Not run on hardware）**：`cargo test -p metal-plan --lib`（48/48）、`cargo check --release` 零新增警告、`pm4_a740_test` ASan/UBSan `-Werror` **全 10 模式 PASS**（含新增 `2a/2b` 脏 CCU 清洗防死锁与无关 RT 保留 `NM_DIRTY_CCU_COLOR` 单测）。
+- **仅 payload 启动镜像 `cd88bt-hazardsp-uche-on` 构建与离线审计 ALL PASS（复用 `cd88bm` 内核 `7273fedd…` / 封装内核 `b8cc5eb5…`，`kernel-text-budget.py` `0x1d758e` 余量 `+14,962 B`、`__TEXT` 增量 `0 B`，308 份 `v35` AIR 种子 `45b05480…` 零重编，Data 种子 `39f9ad3f…` 保留；Not run on hardware）**：
+  - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bt-hazardsp-uche-on.img`（`210,907,136` B，SHA-256 **`0be45dfc014a0613320e20fb6c6785292b9188b7721ba7e39bb8dc825154b6f8`**，`bootimg-contents.py` PASS）；
+  - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88bt-hazardsp-uche-on.img`（`209,715,200` B，SHA-256 **`4e265752779371ff8e85f33ed6a7c7b6def24ed852d5323383bf94963cf366b7`**，`unixnu.toml` 与 `cd88br`/`cd88bq` 逐字节一致，`args: awdl=1`）；
+  - **驱动与溯源**：`driver_rev=0c9f0bfae09405b9c5d390109c721fffccac6616`、`signed_executable_sha256=40ac55d8443bd180ce7ac3ce8dfd3be2ede11024ac386c9ee06625cf879cc707`、`cdhash=ba2a656cbd6147588561756a5de0448279512832`（`objc_sync_imports=0` / `objc_msgsend_stubs=0` / `cxx_objc_personality_imports=0`；`codesign --verify --deep --strict` PASS，已写入 `kernel.macho.trustcache` `451,820` B）；溯源 `UniXNU/out/provenance/cd88bt-hazardsp-uche-on{,-images}.json`；OS DMG `/private/tmp/unixnu-os-26C5035r` 已干净卸载。
+- **`PasswordBreachAgent` 空载高 CPU 排查进展（待平板唤醒后验证日志并落盘修复）**：
+  - 实机已核实：`com.apple.Safari.PasswordBreachAgent`（`/System/Cryptexes/App/usr/libexec/PasswordBreachAgent`，`gui/501` 用户态 LaunchAgent）由 `com.apple.Safari.PasswordBreachHelper.PeriodicLookupActivity`（`Delay=300 s`、允许电池运行 `AllowBattery=true`、`Interval=604800 s`）于登录后 5 分钟经 XPC 事件拉起，单次突发吃掉 **`53.19` CPU 秒**（满载单核将空载 SoC 顶至 `76.5 °C` / `-2005 mA`），随后回到 `0.0%` `S` 态休眠（非无限死循环）；
+  - 嵌入式沙箱配置显示其读 `~/Library/Safari/PasswordBreachStore.plist`、`~/Library/Safari/PasswordBreachAwarenessConfigurationBag.plist` 及 Safari 偏好 `PasswordBreachDetectionOn`；当前平板休眠/离线（非 fastboot），待唤醒后先读取上述 plist 与 `log show --predicate 'process == "PasswordBreachAgent"'` 确认是正常 scrypt 扫描还是失败重试循环，再通过关闭 `PasswordBreachDetectionOn` 及 `launchctl disable gui/501/com.apple.Safari.PasswordBreachAgent`（持久化在 `/var/db/com.apple.xpc.launchd/disabled.501.plist`）根治。
+- **下一步（Not run on hardware）**：① 平板唤醒进入桌面后读取 `PasswordBreachStore.plist` 与日志并完成 `PasswordBreachAgent` 持久化修复；② 进入 fastboot 并获用户当次明确同意后，执行 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88bt-hazardsp-uche-on.img`，验证 `FastSync` `cs_buf_only` 跃升、`uche_clean(cs_tex)` 清零并断电凉机冲击 `20+ Avg FPS`。当前所有本地提交均未 push。
+
+### 0-cd88bs. 仅 payload 镜像 `cd88bs-uche-indclean-on`（`UseResource` 去 `ALL_COMMANDS` + 计算纹理 `memoryBarrier` 打标 + A740 纯 UCHE UBWC4 一致性 + Mesa `INDIRECT_READ` `CACHE_CLEAN` 零清 L2）实机诊断完成——抓出 `dirty_ccu_or_blit` 死锁（`39,300` 次冗余 `CACHE_FLUSH7`）并已由 `cd88bt` 修复（2026-12-10 01:05；已 RAM 启动，实机诊断完毕）
 
 - **查重结论（开始开发前）**：`git fetch upstream` 核对 `UniXNU/NativeMetal`（仅开放 PR `#71`）、`UniXNU/LLM-Docs`（`cc80d23`）及本地固定 Mesa Turnip（`freedreno_devices.py:788` `has_coherent_ubwc_flag_caches = True`、`freedreno_gpu_event.h:113` `FD_CACHE_CLEAN -> CACHE_CLEAN (0x31)`、`tu_cmd_buffer.cc:6097,6225,6315-6325`）。上游 `NativeMetal` 尚未收敛 `PlannedOp::UseResource` 阶段掩码、计算编码器含纹理/堆 `memoryBarrierWithScope` 零阶段退化、A740 纯 UCHE UBWC4 一致性或 `DispatchComputeIndirect` `INDIRECT_READ` 仅 clean 路径。
 - **问题定位铁证（`cd88br` 满频 `P0-1` + `FastSync` 日志）**：
@@ -30,7 +46,12 @@
   - **启动镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bs-uche-indclean-on.img`（`210,907,136` B，SHA-256 **`31bf9dfd3bf3af7ace4ccb7193a5b8d96519cf874fea3d63e3e0fe5d22136a8d`**，`bootimg-contents.py` PASS）；
   - **载荷**：`/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.cd88bs-uche-indclean-on.img`（`209,715,200` B，SHA-256 **`6254e1e0b3077d70a71eef1cd17e69cf583e2c1c22450586c10aadb27fd4f880`**，`unixnu.toml` 与 `cd88br`/`cd88bq` 逐字节一致，`args: awdl=1`）；
   - **驱动与溯源**：`driver_rev=06331be365de5ff648a61a78b29ed19db08e0a28`、`signed_executable_sha256=60adf9c6b7d5547bcf36c8f33923274a0cb7cb9f46beecbde49b4f967b76a0ef`、`cdhash=a73f0a7e95548db519f5caf78e4719b90953d1d2`（`objc_sync_imports=0` / `objc_msgsend_stubs=0` / `cxx_objc_personality_imports=0`；`codesign --verify --deep --strict` PASS，已写入 `kernel.macho.trustcache` `451,820` B）；溯源 `UniXNU/out/provenance/cd88bs-uche-indclean-on{,-images}.json`；OS DMG `/private/tmp/unixnu-os-26C5035r` 已干净卸载。
-- **下一步（Not run on hardware）**：平板进入 fastboot 并获用户当次明确同意后，执行 `fastboot boot UniXNU/out/flash/boot-v4-payload.bigwin-cd88bs-uche-indclean-on.img`；进桌面核实驱动 SHA-256 `60adf9c6…` 与 `WindowServer` 正常后，断电凉机（`caffeinate -d -i -u` 全程锁亮屏）先跑干净无剖析器 Cyberpunk 2077 `1024×768` 冲击 **`20+ Avg FPS`**，再跑 `P0-1 + NATIVE_METAL_LOG_FAST_SYNC=1` 验证 `FastSync` 命中率跃升与 `COMPUTE/CS_IND` 降幅，并确认画面（尤其灯光/粒子/FSR2）零伪影。当前所有本地提交均未 push。
+- **实机诊断结果（2026-12-10，`fastboot boot` RAM 启动 `cd88bs-uche-indclean-on`，`product=sheng`、`current-slot=a`、`slot-retry-count:a=6`；驱动 SHA-256 `60adf9c6…` 核实一致，全程零 fault / 零复位，`UserSettings.json` 恢复 `1524×1016` `cmp OK`）**：
+  1. **Run 1（`benchmark_2026-12-09_08-58-20`，`usb=0 / 82% / bat 27.2 °C`，受开机后 `PasswordBreachAgent` 100% CPU 与下方死锁双重拖累）**：`18.03 Avg FPS`（`P50/P95/P99 52.68/87.76/113.19 ms`，`1% Low 7.10`，8 切片 `[15.9, 16.1, 21.6, 24.3, 22.4, 13.6, 12.1, 18.2]`）；
+  2. **满频 `P0-1 + NATIVE_METAL_LOG_FAST_SYNC=1`（`/tmp/nm_prof_cd88bs_p01.txt`，`total=106.40 ms / 100 submits`，`9,746` draws）**：
+     - 发现精确死锁：`UseResource` 去 `ALL_COMMANDS` 后暴露出 `cs_tex=47,169` + `cs_ubwc=7,917`，但在混合渲染+计算 submit 中被 `ib_writer.cpp` 的 `!dirty_ccu_or_blit` 拒出 Fast Path A，又被 `stages_exclude_ccu` 拒清 `NM_DIRTY_CCU_COLOR`，引发 **`39,300` 次死锁 `CACHE_FLUSH7 + CACHE_INVALIDATE7`**（`uche_clean` 从 `24,282` 飙升至 `51,879`，`cs_buf_only` 从 `40,139` 跌至 `8,091`）；
+     - 即使带着该死锁，`P0-1` 中 `COMPUTE` 仍由 `cd88bq` 的 `33.17 ms -> 29.02 ms`（`-4.15 ms`），`BLIT` 保持 `1.31 ms`（`-12.30 ms`）；
+  3. **对照实证（`NATIVE_METAL_DISABLE_USERESOURCE_SP_STAGES=1`，`benchmark_2026-12-09_09-03-50`，余温 `bat 33.6 °C`，`therm_cap +41`）**：`cs_buf_only` 立即从 `7,079` 恢复至 `36,454`（100% 证实死锁根因），余温下 `18.11 Avg FPS`。该死锁已由上方 `0-cd88bt` 修复。
 
 ### 0-cd88br. 冲刺 `20+ Avg FPS` 仅 payload 镜像 `cd88br-b2ta2d-clipclear-shaderuche-on`（A7XX 非对齐/宽带化 `BLIT_B2T` 硬件 A2D + SYSMEM 清屏裁切 + `FastSync` 全着色器阶段 L2 UCHE）实机验证完成——`BLIT_B2T` `25.8×` 暴降（`4.27 -> 0.17 ms/帧`）、阴影清屏 `-28%`、同温 A/B 净胜 **`+0.54 FPS`（`+3.0%`）且 GPU `therm_cap` `135 -> 0`**、凉机补跑 **`18.98 Avg FPS`**（2026-12-10 00:18；已 RAM 启动稳态 `cd88br`，目测酒吧电视与阴影画质正常）
 
